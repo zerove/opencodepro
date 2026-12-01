@@ -528,6 +528,10 @@ pub(crate) struct App {
     pub(crate) stream_events: Vec<StreamEvent>,
     pub(crate) stream_show: bool,
     pub(crate) stream_scroll: usize,
+
+    // 拓扑视图状态
+    pub(crate) topology_sel: usize,
+    pub(crate) topology_nodes: Vec<crate::tui::topology::TopologyNode>,
 }
 
 const MAX_LOG_ENTRIES: usize = 1000;
@@ -694,6 +698,8 @@ impl App {
             stream_events: Vec::new(),
             stream_show: false,
             stream_scroll: 0,
+            topology_sel: 0,
+            topology_nodes: Vec::new(),
         }
     }
 

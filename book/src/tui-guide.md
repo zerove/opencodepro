@@ -49,6 +49,7 @@ Sisyphus 包含基于 ratatui 构建的全功能终端用户界面（Terminal Us
 | `/bridge` | 检查 bridge 健康状态 |
 | `/home` | 返回主页屏幕 |
 | `/search` | 在会话中搜索消息 |
+| `/topology` | 打开拓扑视图 |
 
 ### 导航
 

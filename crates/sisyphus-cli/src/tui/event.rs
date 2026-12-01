@@ -208,6 +208,16 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                 View::Topology => {
                     if key.code == KeyCode::Esc || key.code == KeyCode::Char('q') {
                         app.view = View::Home;
+                    } else if key.code == KeyCode::Char(' ') {
+                        // 触发拓扑图节点的展开/收起切换
+                        let sel = app.topology_sel; // 假设 App 有此字段
+                        if sel < app.topology_nodes.len() {
+                            app.topology_nodes[sel].is_expanded =
+                                !app.topology_nodes[sel].is_expanded;
+                            app.add_log(LogEntry::Info(
+                                "Topology node expand/collapse toggled".into(),
+                            ));
+                        }
                     }
                 },
             }

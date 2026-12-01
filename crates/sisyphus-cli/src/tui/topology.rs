@@ -128,11 +128,13 @@ pub fn render_topology_visualization(
         ]));
 
         // 展示子节点连线
-        for child in &node.children {
-            list_lines.push(Line::from(vec![
-                Span::raw("       └── 🔗 "),
-                Span::styled(child, Style::default().fg(Color::DarkGray)),
-            ]));
+        if node.is_expanded {
+            for child in &node.children {
+                list_lines.push(Line::from(vec![
+                    Span::raw("       └── 🔗 "),
+                    Span::styled(child, Style::default().fg(Color::DarkGray)),
+                ]));
+            }
         }
     }
 
@@ -148,6 +150,11 @@ pub fn render_topology_visualization(
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         ),
         Span::raw("Select Node  "),
+        Span::styled(
+            " [Space] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("Expand/Collapse  "),
         Span::styled(
             " [Enter] ",
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
