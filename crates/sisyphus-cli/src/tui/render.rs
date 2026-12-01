@@ -24,6 +24,57 @@ pub(crate) fn ui(frame: &mut ratatui::Frame, app: &App) {
         View::Home => crate::tui::home::render_home(frame, content_area, app),
         View::Session => crate::tui::sessions::render_sessions(frame, content_area, app),
         View::Dashboard => crate::tui::dashboard::render_dashboard(frame, content_area, app),
+        View::Topology => {
+            // 构造示例拓扑节点展示系统架构与认知循环 DAG
+            let sample_nodes = vec![
+                crate::tui::topology::TopologyNode {
+                    id: "core-loop".into(),
+                    name: "Cognitive Loop".into(),
+                    status: crate::tui::topology::NodeStatus::Running,
+                    role: "Predict->Execute->Reflect->Evolve".into(),
+                    children: vec![],
+                    is_expanded: false,
+                },
+                crate::tui::topology::TopologyNode {
+                    id: "dag-executor".into(),
+                    name: "DAG Executor".into(),
+                    status: crate::tui::topology::NodeStatus::Completed,
+                    role: "Task Dependency Graph".into(),
+                    children: vec![],
+                    is_expanded: false,
+                },
+                crate::tui::topology::TopologyNode {
+                    id: "sop-engine".into(),
+                    name: "SOP Orchestrator".into(),
+                    status: crate::tui::topology::NodeStatus::Completed,
+                    role: "Multi-agent Workflow".into(),
+                    children: vec![],
+                    is_expanded: false,
+                },
+                crate::tui::topology::TopologyNode {
+                    id: "sandbox".into(),
+                    name: "Wasm SandboxD".into(),
+                    status: crate::tui::topology::NodeStatus::Running,
+                    role: "Secure Isolation & Metering".into(),
+                    children: vec![],
+                    is_expanded: false,
+                },
+                crate::tui::topology::TopologyNode {
+                    id: "bridge".into(),
+                    name: "gRPC Bridge".into(),
+                    status: crate::tui::topology::NodeStatus::Running,
+                    role: "Tonic Services".into(),
+                    children: vec![],
+                    is_expanded: false,
+                },
+            ];
+            crate::tui::topology::render_topology_visualization(
+                frame,
+                content_area,
+                &sample_nodes,
+                0,
+            );
+        },
     }
 
     // 若对话框激活，将其渲染为覆盖层
@@ -144,6 +195,7 @@ pub(crate) fn render_status(app: &App) -> Line<'static> {
         View::Home => " HOME ",
         View::Session => " SESSION ",
         View::Dashboard => " DASHBOARD ",
+        View::Topology => " TOPOLOGY ",
     };
 
     let help: String = match app.view {
@@ -151,6 +203,7 @@ pub(crate) fn render_status(app: &App) -> Line<'static> {
             "Enter: start session | Ctrl+K: palette | Ctrl+L: sessions | type prompt".into()
         },
         View::Dashboard => "Ctrl+H home | Ctrl+D toggle dashboard".into(),
+        View::Topology => "Esc: back to home | ↑/↓: select node".into(),
         View::Session => {
             if app.session_detail.is_some() {
                 let mode_label = if app.session_mode == Mode::Input {
@@ -291,5 +344,72 @@ fn render_toasts(frame: &mut ratatui::Frame, app: &App) {
         .block(Block::default().borders(Borders::NONE).style(Style::default().bg(bg)));
         frame.render_widget(ratatui::widgets::Clear, inner[i]);
         frame.render_widget(label, inner[i]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tui::app::{App, MessageDetail, SessionDetail};
+    use sisyphus_types::LspDiagnostic;
+
+    #[test]
+    fn test_diag_counts() {
+        let mut app = App::default();
+        app.lsp_diagnostics = vec![
+            LspDiagnostic {
+                severity: Some(1),
+                ..Default::default()
+            },
+            LspDiagnostic {
+                severity: Some(2),
+                ..Default::default()
+            },
+            LspDiagnostic {
+                severity: Some(3),
+                ..Default::default()
+            },
+            LspDiagnostic {
+                severity: Some(4),
+                ..Default::default()
+            },
+            LspDiagnostic {
+                severity: Some(99),
+                ..Default::default()
+            }, // Unknown
+        ];
+
+        let (errs, warns, infos) = diag_counts(&app);
+        assert_eq!(errs, 1);
+        assert_eq!(warns, 1);
+        assert_eq!(infos, 3);
+    }
+
+    #[test]
+    fn test_context_pct() {
+        let mut app = App::default();
+        // Empty session
+        assert_eq!(context_pct(&app), 0);
+
+        // Session with some tokens
+        app.session_detail = Some(SessionDetail {
+            messages: vec![
+                MessageDetail {
+                    estimated_tokens: 64_000,
+                    ..Default::default()
+                },
+                MessageDetail {
+                    estimated_tokens: 64_000,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        assert_eq!(context_pct(&app), 100);
+
+        // Session with half tokens
+        app.session_detail.as_mut().unwrap().messages[0].estimated_tokens = 32_000;
+        app.session_detail.as_mut().unwrap().messages.remove(1);
+        assert_eq!(context_pct(&app), 25);
     }
 }

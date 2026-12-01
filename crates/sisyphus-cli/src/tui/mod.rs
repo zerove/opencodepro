@@ -14,6 +14,7 @@ mod home;
 mod render;
 mod sessions;
 mod theme;
+pub(crate) mod topology;
 mod widgets;
 
 use crate::permission::CliPermission;

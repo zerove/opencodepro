@@ -1,0 +1,164 @@
+use ratatui::{
+    layout::{Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, Borders, Paragraph},
+    Frame,
+};
+
+/// 拓扑节点结构
+#[derive(Clone, Debug)]
+#[allow(dead_code)]
+pub struct TopologyNode {
+    pub id: String,
+    pub name: String,
+    pub status: NodeStatus,
+    pub role: String,
+    pub children: Vec<String>,
+    pub is_expanded: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub enum NodeStatus {
+    Running,
+    Completed,
+    Failed,
+    Pending,
+}
+
+/// 渲染系统架构与认知循环 DAG 拓扑可视化面板
+pub fn render_topology_visualization(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    nodes: &[TopologyNode],
+    selected_index: usize,
+) {
+    let block = Block::default()
+        .title(" System & Cognitive Loop Topology ")
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::Cyan));
+
+    let inner_area = block.inner(area);
+    frame.render_widget(block, area);
+
+    if nodes.is_empty() {
+        let empty_msg = Paragraph::new("No topology nodes registered. System running normal.")
+            .style(Style::default().fg(Color::DarkGray));
+        frame.render_widget(empty_msg, inner_area);
+        return;
+    }
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(5),
+            Constraint::Length(3),
+        ])
+        .split(inner_area);
+
+    // 1. 顶部状态摘要
+    let running_count = nodes.iter().filter(|n| n.status == NodeStatus::Running).count();
+    let completed_count = nodes.iter().filter(|n| n.status == NodeStatus::Completed).count();
+    let failed_count = nodes.iter().filter(|n| n.status == NodeStatus::Failed).count();
+
+    let summary_line = Line::from(vec![
+        Span::styled(" Nodes: ", Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{}", nodes.len()),
+            Style::default().fg(Color::White),
+        ),
+        Span::raw(" | "),
+        Span::styled("Running: ", Style::default().fg(Color::Green)),
+        Span::styled(
+            format!("{running_count}"),
+            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" | "),
+        Span::styled("Completed: ", Style::default().fg(Color::Blue)),
+        Span::styled(
+            format!("{completed_count}"),
+            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" | "),
+        Span::styled("Failed: ", Style::default().fg(Color::Red)),
+        Span::styled(
+            format!("{failed_count}"),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ),
+    ]);
+    let summary_para =
+        Paragraph::new(summary_line).block(Block::default().borders(Borders::BOTTOM));
+    frame.render_widget(summary_para, chunks[0]);
+
+    // 2. 中部节点树状/网格拓扑列表
+    let mut list_lines = Vec::new();
+    for (idx, node) in nodes.iter().enumerate() {
+        let is_selected = idx == selected_index;
+        let status_symbol = match node.status {
+            NodeStatus::Running => "⚡ [RUNNING]",
+            NodeStatus::Completed => "✔ [DONE]",
+            NodeStatus::Failed => "✘ [FAIL]",
+            NodeStatus::Pending => "· [PENDING]",
+        };
+        let status_color = match node.status {
+            NodeStatus::Running => Color::Green,
+            NodeStatus::Completed => Color::Blue,
+            NodeStatus::Failed => Color::Red,
+            NodeStatus::Pending => Color::DarkGray,
+        };
+
+        let prefix = if is_selected { " ▸ " } else { "   " };
+        let line_style = if is_selected {
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::default().fg(Color::White)
+        };
+
+        list_lines.push(Line::from(vec![
+            Span::styled(prefix, line_style),
+            Span::styled(format!("{:<16}", node.name), line_style),
+            Span::raw(" "),
+            Span::styled(
+                status_symbol,
+                Style::default().fg(status_color).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(format!(" (Role: {})", node.role)),
+        ]));
+
+        // 展示子节点连线
+        for child in &node.children {
+            list_lines.push(Line::from(vec![
+                Span::raw("       └── 🔗 "),
+                Span::styled(child, Style::default().fg(Color::DarkGray)),
+            ]));
+        }
+    }
+
+    let topo_para = Paragraph::new(Text::from(list_lines))
+        .block(Block::default().borders(Borders::NONE))
+        .scroll((0, 0));
+    frame.render_widget(topo_para, chunks[1]);
+
+    // 3. 底部快捷键提示
+    let help_line = Line::from(vec![
+        Span::styled(
+            " [↑/↓] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("Select Node  "),
+        Span::styled(
+            " [Enter] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("Inspect Details  "),
+        Span::styled(
+            " [Esc] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("Close Topology"),
+    ]);
+    let help_para = Paragraph::new(help_line).block(Block::default().borders(Borders::TOP));
+    frame.render_widget(help_para, chunks[2]);
+}

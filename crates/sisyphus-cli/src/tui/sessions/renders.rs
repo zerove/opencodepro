@@ -243,9 +243,9 @@ fn render_session_detail(
     frame.render_widget(paragraph, history_area);
 
     // 保存布局信息用于点击定位消息与滚动钳制
-    app.last_detail_area.set(history_area);
-    app.last_effective_scroll.set(effective_scroll);
-    app.last_detail_max_scroll.set(max_scroll as usize);
+    app.last_detail_area_set(history_area);
+    app.last_effective_scroll_set(effective_scroll);
+    app.last_detail_max_scroll_set(max_scroll as usize);
 
     let mode_tag = match app.session_mode {
         Mode::Input => " [INPUT]",

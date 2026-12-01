@@ -310,6 +310,7 @@ pub(crate) enum View {
     Home,
     Session,
     Dashboard,
+    Topology,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -472,11 +473,8 @@ pub(crate) struct App {
     // 其他
     pub(crate) confirm_delete: Option<String>,
     pub(crate) expanded_thoughts: HashSet<usize>,
-    /// 会话详情中历史区域的 Y 坐标（保存用于点击定位消息）。
     pub(crate) last_detail_area: std::cell::Cell<ratatui::layout::Rect>,
-    /// 上次渲染时的有效滚动偏移（保存用于点击定位消息）。
     pub(crate) last_effective_scroll: std::cell::Cell<usize>,
-    /// 上次渲染时的最大滚动值（保存用于滚动边界钳制）。
     pub(crate) last_detail_max_scroll: std::cell::Cell<usize>,
     pub(crate) create_buf: String,
     /// 当前为剪贴板操作选中/高亮的消息。
@@ -641,9 +639,9 @@ impl App {
             confirm_delete: None,
             create_buf: String::new(),
             expanded_thoughts: HashSet::new(),
+            last_detail_max_scroll: std::cell::Cell::new(0),
             last_detail_area: std::cell::Cell::new(ratatui::layout::Rect::default()),
             last_effective_scroll: std::cell::Cell::new(0),
-            last_detail_max_scroll: std::cell::Cell::new(0),
             notification: None,
             selected_msg: None,
             search_active: false,
@@ -779,7 +777,17 @@ impl App {
         self.boulder_dirty = true;
     }
 
-    // ── 思考块辅助 ────────────────────────────
+    pub(crate) fn last_detail_area_set(&self, area: ratatui::layout::Rect) {
+        self.last_detail_area.set(area);
+    }
+
+    pub(crate) fn last_effective_scroll_set(&self, scroll: usize) {
+        self.last_effective_scroll.set(scroll);
+    }
+
+    pub(crate) fn last_detail_max_scroll_set(&self, max: usize) {
+        self.last_detail_max_scroll.set(max);
+    }
 
     pub(crate) fn is_thought_expanded(&self, msg_idx: usize) -> bool {
         self.expanded_thoughts.contains(&msg_idx)

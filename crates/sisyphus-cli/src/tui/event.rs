@@ -145,6 +145,7 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                             app.home_cursor += pasted.chars().count();
                         },
                         View::Dashboard => {},
+                        View::Topology => {},
                         View::Session if app.session_detail.is_some() => {
                             app.session_input.push_str(&pasted);
                         },
@@ -204,6 +205,11 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                 View::Home => handle_home_key(key, app),
                 View::Session => handle_sessions_key(key, app),
                 View::Dashboard => crate::tui::dashboard::handle_dashboard_key(key, app),
+                View::Topology => {
+                    if key.code == KeyCode::Esc || key.code == KeyCode::Char('q') {
+                        app.view = View::Home;
+                    }
+                },
             }
 
             if app.exit_immediately {
