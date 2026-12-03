@@ -657,10 +657,11 @@ impl MfsStore {
             Some(pid) => format!("{}:{}%", pid, prefix),
             None => format!("%{}%", prefix),
         };
-        let rows: Vec<(String,)> = sqlx::query_as("SELECT key FROM state WHERE key LIKE ?")
-            .bind(prefix_query)
-            .fetch_all(&self.l2)
-            .await?;
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT key FROM state WHERE key LIKE ? ORDER BY key")
+                .bind(prefix_query)
+                .fetch_all(&self.l2)
+                .await?;
 
         let results = rows
             .into_iter()
@@ -1938,6 +1939,34 @@ mod snapshot_version_delta_tests {
         assert_eq!(
             store.get_state_json("p", "k").await.unwrap(),
             Some(json!(1))
+        );
+    }
+}
+
+#[cfg(test)]
+mod list_keys_with_prefix_order_tests {
+    use super::*;
+    use sisyphus_types::StateStore;
+
+    #[tokio::test]
+    async fn list_keys_with_prefix_is_ordered_by_key() {
+        let store = MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+            .await
+            .unwrap();
+        store.set_state_json("p", "proposal:c", serde_json::json!(3)).await.unwrap();
+        store.set_state_json("p", "proposal:a", serde_json::json!(1)).await.unwrap();
+        store.set_state_json("p", "proposal:b", serde_json::json!(2)).await.unwrap();
+        store.set_state_json("p", "other", serde_json::json!(9)).await.unwrap();
+        store.flush().await.unwrap();
+
+        let keys = store.list_keys_with_prefix(Some("p"), "proposal:").await.unwrap();
+        assert_eq!(
+            keys,
+            vec![
+                "proposal:a".to_string(),
+                "proposal:b".to_string(),
+                "proposal:c".to_string()
+            ]
         );
     }
 }
