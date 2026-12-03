@@ -668,3 +668,49 @@ mod fuel_truth_tests {
         assert!(ctx.get_measurement("burn_node").is_none());
     }
 }
+
+#[cfg(test)]
+mod executor_router_measured_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    struct Measured;
+    #[async_trait]
+    impl ToolExecutor for Measured {
+        async fn execute(&self, _t: &str, _a: Vec<u8>, _f: u64) -> Result<Vec<u8>, TypesError> {
+            Ok(Vec::new())
+        }
+        async fn execute_measured(
+            &self,
+            _t: &str,
+            _a: Vec<u8>,
+            _f: u64,
+        ) -> Result<(Vec<u8>, Option<ExecutionMeasurement>), TypesError> {
+            Ok((
+                Vec::new(),
+                Some(ExecutionMeasurement {
+                    fuel_consumed: 7,
+                    duration_ms: 3,
+                    peak_memory_bytes: Some(9),
+                }),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn executor_router_forwards_execute_measured() {
+        let router = ExecutorRouter::new(Arc::new(Measured));
+        router.register("p", Arc::new(Measured));
+
+        // default executor
+        let (_, m) = router.execute_measured("t", vec![], 100).await.unwrap();
+        assert_eq!(m.map(|x| x.fuel_consumed), Some(7));
+
+        // prefixed sub-executor；路由同 execute，measurement 不丢
+        let (_, m) = router.execute_measured("p:t", vec![], 100).await.unwrap();
+        let m = m.expect("measurement must be forwarded");
+        assert_eq!(m.fuel_consumed, 7);
+        assert_eq!(m.duration_ms, 3);
+        assert_eq!(m.peak_memory_bytes, Some(9));
+    }
+}
