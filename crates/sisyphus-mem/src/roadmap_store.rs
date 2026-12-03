@@ -115,9 +115,11 @@ impl RoadmapSqlStore {
     }
 
     /// List all project ids known to the roadmap, sorted alphabetically.
+    /// `ORDER BY id` 让排序不依赖 SQLite insertion order。
     pub async fn list_projects(&self) -> Result<Vec<String>> {
-        let rows =
-            sqlx::query_as::<_, (String,)>("SELECT id FROM projects").fetch_all(&self.pool).await?;
+        let rows = sqlx::query_as::<_, (String,)>("SELECT id FROM projects ORDER BY id")
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
@@ -460,5 +462,26 @@ impl RoadmapSqlStore {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod list_projects_tests {
+    use super::*;
+    use sisyphus_types::Project;
+
+    #[tokio::test]
+    async fn list_projects_is_sorted_alphabetically() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let store = RoadmapSqlStore::new(pool).await.unwrap();
+        store.init_schema().await.unwrap();
+
+        // 插入无序；ORDER BY id 保证字母序，不依赖 insertion order。
+        store.insert_project(&Project::new("c".into(), "c".into(), String::new())).await.unwrap();
+        store.insert_project(&Project::new("a".into(), "a".into(), String::new())).await.unwrap();
+        store.insert_project(&Project::new("b".into(), "b".into(), String::new())).await.unwrap();
+
+        let ids = store.list_projects().await.unwrap();
+        assert_eq!(ids, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
     }
 }
