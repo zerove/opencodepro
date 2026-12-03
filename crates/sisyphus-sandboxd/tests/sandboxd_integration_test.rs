@@ -565,22 +565,21 @@ fn test_fuel_limit_actually_bounds_a_runaway_guest() {
         elapsed
     }
 
-    // 第一次调用顺便把模块编进缓存，第二次才是纯执行时间。
-    let warmup = timed_execute(&mut stdout, &mut stdin, 1, small_budget);
-    let measured = timed_execute(&mut stdout, &mut stdin, 2, large_budget);
+    // 第一次调用单独用于把模块编进缓存，不参与耗时比较。
+    // 后两次都命中模块缓存，只比较同一 daemon 中纯执行时间。
+    let _compile_warmup = timed_execute(&mut stdout, &mut stdin, 1, small_budget);
+    let measured_small = timed_execute(&mut stdout, &mut stdin, 2, small_budget);
+    let measured_large = timed_execute(&mut stdout, &mut stdin, 3, large_budget);
 
     assert!(
-        measured < wall_clock,
-        "fuel_limit={large_budget} took {measured:?}, past the wall-clock bound {wall_clock:?} — \
+        measured_large < wall_clock,
+        "fuel_limit={large_budget} took {measured_large:?}, past the wall-clock bound {wall_clock:?} — \
          the budget was too large to distinguish fuel from the clock"
     );
-    // 放宽判定阈值：在极速 CPU（如某些 CI 或高性能主机）上，无限循环的单次迭代开销极小，
-    // 且 WASM 编译/调度开销占据了绝大部分时间，导致 1000x 燃料差异在绝对墙钟上表现为 0.39s vs 1.9s，
-    // 这里将其放宽为大于 1.5 倍或只要确保它确实大于 warmup 即可。
     assert!(
-        measured > warmup,
+        measured_large > measured_small,
         "a 1000x fuel budget ({large_budget}) must take longer than \
-         {small_budget}, but they took {measured:?} vs {warmup:?} — fuel_limit is \
+         {small_budget}, but they took {measured_large:?} vs {measured_small:?} — fuel_limit is \
          not driving execution time, so it is probably not driving fuel accounting \
          either"
     );
