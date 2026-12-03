@@ -11,10 +11,13 @@
 # 用法：
 #   ./scripts/t3-2-provider-onboarding.sh [--cli ./target/debug/sisyphus]
 #
-# 环境变量：
-#   LLM_ENDPOINT  真实 provider 的 OpenAI 兼容端点（默认 ollama 本地端点）
-#   LLM_MODEL     模型名（默认 qwen2.5-coder:3b）
-#   LLM_API_KEY   API key（默认 ollama，本地服务不校验）
+# 环境变量（优先 SISYPHUS_LLM_*，兼容旧名 LLM_*）：
+#   SISYPHUS_LLM_ENDPOINT / LLM_ENDPOINT  真实 provider 的 OpenAI 兼容端点
+#                                         （默认 ollama 本地端点）
+#   SISYPHUS_LLM_MODEL    / LLM_MODEL     模型名（默认 qwen2.5-coder:3b）
+#   SISYPHUS_LLM_API_KEY  / LLM_API_KEY   API key（默认 ollama，本地服务不校验）
+#
+# A0 可达性探测会带上 Authorization: Bearer，因此需要密钥的云端点不会被误判为不可达。
 #
 # 退出码：0 = 全部断言通过；1 = 有断言失败。
 
@@ -28,9 +31,15 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-LLM_ENDPOINT="${LLM_ENDPOINT:-http://127.0.0.1:11434/v1/chat/completions}"
-LLM_MODEL="${LLM_MODEL:-qwen2.5-coder:3b}"
-LLM_API_KEY="${LLM_API_KEY:-ollama}"
+if [ ! -x "$CLI" ]; then
+  echo "error: CLI not found or not executable: $CLI" >&2
+  echo "hint: cargo build -p sisyphus-cli, or pass --cli <path>" >&2
+  exit 2
+fi
+
+LLM_ENDPOINT="${SISYPHUS_LLM_ENDPOINT:-${LLM_ENDPOINT:-http://127.0.0.1:11434/v1/chat/completions}}"
+LLM_MODEL="${SISYPHUS_LLM_MODEL:-${LLM_MODEL:-qwen2.5-coder:3b}}"
+LLM_API_KEY="${SISYPHUS_LLM_API_KEY:-${LLM_API_KEY:-ollama}}"
 
 TMP_ROOT="${TMPDIR:-/tmp}/opencode"
 mkdir -p "$TMP_ROOT"
@@ -85,11 +94,23 @@ log
 
 # ── A. 成功路径 ────────────────────────────────────────────────
 log "== A. 成功路径（真实调用） =="
-if ! curl -sf --max-time 3 -o /dev/null "${LLM_ENDPOINT%/chat/completions}/models" 2>/dev/null \
-   && ! curl -sf --max-time 3 -o /dev/null -X POST -H 'content-type: application/json' \
+
+# 探测必须带凭据：需要密钥的云端点对匿名请求返回 401，
+# 不带 Authorization 会把「端点可达但需要鉴权」误判成「不可达」。
+probe_with_auth() {
+  if [ -n "$LLM_API_KEY" ]; then
+    curl -sf --max-time 3 -o /dev/null \
+      -H "Authorization: Bearer $LLM_API_KEY" "$@" 2>/dev/null
+  else
+    curl -sf --max-time 3 -o /dev/null "$@" 2>/dev/null
+  fi
+}
+
+if ! probe_with_auth "${LLM_ENDPOINT%/chat/completions}/models" \
+   && ! probe_with_auth -X POST -H 'content-type: application/json' \
         -d "{\"model\":\"$LLM_MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":1}" \
-        "$LLM_ENDPOINT" 2>/dev/null; then
-  skip "A0 真实 provider 不可达（$LLM_ENDPOINT）—— 设 LLM_ENDPOINT 指向可用服务后重跑"
+        "$LLM_ENDPOINT"; then
+  skip "A0 真实 provider 不可达（$LLM_ENDPOINT）—— 设 SISYPHUS_LLM_ENDPOINT/LLM_ENDPOINT 指向可用服务后重跑"
 else
   ok "A0 真实 provider 可达"
 

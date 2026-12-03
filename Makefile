@@ -805,8 +805,10 @@ sop-embed-eval:
 .PHONY: sop-embed-eval
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
-# 默认打本机 ollama；用 LLM_ENDPOINT/LLM_MODEL 指向其它 OpenAI 兼容服务。
+# 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容
+# LLM_ENDPOINT/LLM_MODEL）指向其它 OpenAI 兼容服务。
 provider-acceptance:
+	cargo build -p sisyphus-cli
 	./scripts/t3-2-provider-onboarding.sh
 
 clean:
