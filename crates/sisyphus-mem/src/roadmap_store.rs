@@ -87,12 +87,28 @@ impl RoadmapSqlStore {
 
     // ── Project Operations ────────────────────────────────────────────────
 
-    /// Insert or replace a [`Project`] record keyed by `project.id`.
+    /// Insert a [`Project`] keyed by `project.id`.
+    ///
+    /// **不是 upsert**：若 `id` 已存在返回错误（`UNIQUE constraint failed: projects.id`）。
+    /// `RoadmapManager::create_project` 依赖该错误映射 `DuplicateProject`；
+    /// 更新已有项目请用 [`Self::update_project`]。（原 doc 误写 "Insert or replace".）
     pub async fn insert_project(&self, project: &Project) -> Result<()> {
         sqlx::query("INSERT INTO projects (id, name, description) VALUES (?, ?, ?)")
             .bind(&project.id)
             .bind(&project.name)
             .bind(&project.description)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// 更新已有 [`Project`] 的 `name`/`description`（按 `id`）。不删除/重建 roadmap。
+    /// 项目不存在时无操作（调用方负责 `ProjectNotFound`）。**保留 `trajectory`。**
+    pub async fn update_project(&self, project: &Project) -> Result<()> {
+        sqlx::query("UPDATE projects SET name = ?, description = ? WHERE id = ?")
+            .bind(&project.name)
+            .bind(&project.description)
+            .bind(&project.id)
             .execute(&self.pool)
             .await?;
         Ok(())

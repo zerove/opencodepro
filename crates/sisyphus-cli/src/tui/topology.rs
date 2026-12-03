@@ -169,3 +169,26 @@ pub fn render_topology_visualization(
     let help_para = Paragraph::new(help_line).block(Block::default().borders(Borders::TOP));
     frame.render_widget(help_para, chunks[2]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_topology_node_expansion_toggle() {
+        let mut node = TopologyNode {
+            id: "node-1".into(),
+            name: "Core Engine".into(),
+            status: NodeStatus::Running,
+            role: "Engine".into(),
+            children: vec!["sub-1".into()],
+            is_expanded: false,
+        };
+
+        assert!(!node.is_expanded);
+        node.is_expanded = !node.is_expanded;
+        assert!(node.is_expanded);
+        node.is_expanded = !node.is_expanded;
+        assert!(!node.is_expanded);
+    }
+}

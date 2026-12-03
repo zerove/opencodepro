@@ -703,6 +703,24 @@ pub struct AnomalyRequest {
     pub sop_id: String,
 }
 
+// --- Topology Visualization Types ---
+/// 单个拓扑节点（供 TUI 拓扑视图消费）。
+#[derive(Serialize)]
+pub struct TopologyNodeResponse {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub role: String,
+    pub children: Vec<String>,
+}
+
+/// 拓扑列表响应。
+#[derive(Serialize)]
+pub struct TopologyListResponse {
+    pub nodes: Vec<TopologyNodeResponse>,
+    pub updated_at: u64,
+}
+
 // --- Delete Workspace ---
 #[derive(Deserialize)]
 /// Delete Workspace Request.

@@ -25,54 +25,13 @@ pub(crate) fn ui(frame: &mut ratatui::Frame, app: &App) {
         View::Session => crate::tui::sessions::render_sessions(frame, content_area, app),
         View::Dashboard => crate::tui::dashboard::render_dashboard(frame, content_area, app),
         View::Topology => {
-            // 构造示例拓扑节点展示系统架构与认知循环 DAG
-            let sample_nodes = vec![
-                crate::tui::topology::TopologyNode {
-                    id: "core-loop".into(),
-                    name: "Cognitive Loop".into(),
-                    status: crate::tui::topology::NodeStatus::Running,
-                    role: "Predict->Execute->Reflect->Evolve".into(),
-                    children: vec![],
-                    is_expanded: false,
-                },
-                crate::tui::topology::TopologyNode {
-                    id: "dag-executor".into(),
-                    name: "DAG Executor".into(),
-                    status: crate::tui::topology::NodeStatus::Completed,
-                    role: "Task Dependency Graph".into(),
-                    children: vec![],
-                    is_expanded: false,
-                },
-                crate::tui::topology::TopologyNode {
-                    id: "sop-engine".into(),
-                    name: "SOP Orchestrator".into(),
-                    status: crate::tui::topology::NodeStatus::Completed,
-                    role: "Multi-agent Workflow".into(),
-                    children: vec![],
-                    is_expanded: false,
-                },
-                crate::tui::topology::TopologyNode {
-                    id: "sandbox".into(),
-                    name: "Wasm SandboxD".into(),
-                    status: crate::tui::topology::NodeStatus::Running,
-                    role: "Secure Isolation & Metering".into(),
-                    children: vec![],
-                    is_expanded: false,
-                },
-                crate::tui::topology::TopologyNode {
-                    id: "bridge".into(),
-                    name: "gRPC Bridge".into(),
-                    status: crate::tui::topology::NodeStatus::Running,
-                    role: "Tonic Services".into(),
-                    children: vec![],
-                    is_expanded: false,
-                },
-            ];
+            // 渲染真实拓扑状态（来自 bridge `GET /api/topology`），
+            // 不再使用硬编码 `sample_nodes`。空数据时显示占位而非假数据。
             crate::tui::topology::render_topology_visualization(
                 frame,
                 content_area,
-                &sample_nodes,
-                0,
+                &app.topology_nodes,
+                app.topology_sel,
             );
         },
     }
@@ -203,7 +162,7 @@ pub(crate) fn render_status(app: &App) -> Line<'static> {
             "Enter: start session | Ctrl+K: palette | Ctrl+L: sessions | type prompt".into()
         },
         View::Dashboard => "Ctrl+H home | Ctrl+D toggle dashboard".into(),
-        View::Topology => "Esc: back to home | ↑/↓: select node".into(),
+        View::Topology => "Ctrl+T open | Esc back | ↑/↓ select | Space expand | r refresh".into(),
         View::Session => {
             if app.session_detail.is_some() {
                 let mode_label = if app.session_mode == Mode::Input {
@@ -388,10 +347,8 @@ mod tests {
     #[test]
     fn test_context_pct() {
         let mut app = App::default();
-        // Empty session
         assert_eq!(context_pct(&app), 0);
 
-        // Session with some tokens
         app.session_detail = Some(SessionDetail {
             messages: vec![
                 MessageDetail {
@@ -407,7 +364,6 @@ mod tests {
         });
         assert_eq!(context_pct(&app), 100);
 
-        // Session with half tokens
         app.session_detail.as_mut().unwrap().messages[0].estimated_tokens = 32_000;
         app.session_detail.as_mut().unwrap().messages.remove(1);
         assert_eq!(context_pct(&app), 25);

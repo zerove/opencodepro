@@ -1475,6 +1475,19 @@ impl App {
                     self.add_log(LogEntry::Info(format!("OpUpdate [{op_id}]: {status}")));
                 }
             },
+            crate::tui::background::BgOp::TopologyFetched { nodes } => {
+                self.topology_nodes = nodes;
+                // 选区不越界
+                if self.topology_sel >= self.topology_nodes.len() {
+                    self.topology_sel = self.topology_nodes.len().saturating_sub(1);
+                }
+                self.add_log(LogEntry::Info(
+                    "System & Cognitive Loop Topology updated from Bridge.".into(),
+                ));
+            },
+            crate::tui::background::BgOp::TopologyFailed(err) => {
+                self.add_log(LogEntry::Error(format!("Failed to fetch topology: {err}")));
+            },
         }
     }
     pub(crate) fn fetch_sop_trace(&mut self, sop_id: String) {

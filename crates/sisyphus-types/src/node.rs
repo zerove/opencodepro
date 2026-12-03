@@ -468,6 +468,25 @@ impl ToolExecutor for ExecutorRouter {
         // No prefix match or no ':' — use default
         self.default.execute(tool_id, args, fuel_limit).await
     }
+
+    /// 转发到被路由的 executor 的 `execute_measured`，不丢失 `ExecutionMeasurement`
+    ///（fuel_consumed / duration_ms / peak_memory_bytes，即 "P2-9 fuel truth"）。
+    /// 路由规则与 `execute` 一致：先按 `prefix:` 匹配子 executor，否则 `default`。
+    async fn execute_measured(
+        &self,
+        tool_id: &str,
+        args: Vec<u8>,
+        fuel_limit: u64,
+    ) -> Result<(Vec<u8>, Option<ExecutionMeasurement>), TypesError> {
+        if let Some(pos) = tool_id.find(':') {
+            let prefix = &tool_id[..pos];
+            let remainder = &tool_id[pos + 1..];
+            if let Some(executor) = self.routers.get(prefix) {
+                return executor.execute_measured(remainder, args, fuel_limit).await;
+            }
+        }
+        self.default.execute_measured(tool_id, args, fuel_limit).await
+    }
 }
 
 /// Visual Node.

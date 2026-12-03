@@ -92,16 +92,40 @@ impl ProposalManager {
     }
 
     /// 列出特定项目的全部提案。
+    ///
+    /// 提案以 `proposal:{id}` 为 key、按 `project_id` 命名空间存储。
+    /// 先 `flush()` 确保 `submit_proposal` 的异步写已落库，再用
+    /// `list_keys_with_prefix` 扫描 `proposal:` 前缀并逐条读取。
+    /// 不再"返回空列表"。无提案返回 `Ok(vec![])`.
     pub async fn list_proposals(
         &self,
-        _project_id: &str,
+        project_id: &str,
     ) -> Result<Vec<StrategicProposal>, RoadmapError> {
-        // 由于 MfsStore 不支持复杂查询，我们采用简化的
-        // 方式：假定提案通过项目专属索引列出
-        // （若有）。目前实现基础过滤（这是原型）。
+        // 确保已缓冲的 `proposal:*` 写入已持久化到 L2，再按前缀扫描。
+        self.store
+            .flush()
+            .await
+            .map_err(|e| RoadmapError::Internal(format!("Store flush failed: {e}")))?;
 
-        // 在生产系统中，我们会维护 'project:proposals' 列表。
-        // 当前实现返回空列表或执行基础扫描。
-        Ok(vec![])
+        let keys = self
+            .store
+            .list_keys_with_prefix(Some(project_id), "proposal:")
+            .await
+            .map_err(|e| RoadmapError::Internal(format!("Store list failed: {e}")))?;
+
+        let mut proposals = Vec::with_capacity(keys.len());
+        for key in keys {
+            let val = self
+                .store
+                .get_state_json(project_id, &key)
+                .await
+                .map_err(|e| RoadmapError::Internal(format!("Store load failed: {e}")))?;
+            if let Some(v) = val {
+                let proposal: StrategicProposal = serde_json::from_value(v)
+                    .map_err(|e| RoadmapError::Internal(format!("Deserialization failed: {e}")))?;
+                proposals.push(proposal);
+            }
+        }
+        Ok(proposals)
     }
 }

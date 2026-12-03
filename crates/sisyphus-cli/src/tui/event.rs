@@ -155,6 +155,17 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                 return Ok(false);
             }
 
+            // Ctrl+T → 打开拓扑视图并从 bridge `GET /api/topology` 拉取数据
+            if key.code == KeyCode::Char('t')
+                && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
+            {
+                app.view = View::Topology;
+                app.topology_sel = 0;
+                let rest = app.rest_base.clone();
+                app.pending_op = Some(crate::tui::background::spawn_fetch_topology(rest));
+                return Ok(false);
+            }
+
             // 引导键：Ctrl+X → leader 模式
             if key.code == KeyCode::Char('x')
                 && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL)
@@ -210,7 +221,7 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                         app.view = View::Home;
                     } else if key.code == KeyCode::Char(' ') {
                         // 触发拓扑图节点的展开/收起切换
-                        let sel = app.topology_sel; // 假设 App 有此字段
+                        let sel = app.topology_sel;
                         if sel < app.topology_nodes.len() {
                             app.topology_nodes[sel].is_expanded =
                                 !app.topology_nodes[sel].is_expanded;
@@ -218,6 +229,18 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                                 "Topology node expand/collapse toggled".into(),
                             ));
                         }
+                    } else if key.code == KeyCode::Up {
+                        // 选中上一个节点
+                        app.topology_sel = app.topology_sel.saturating_sub(1);
+                    } else if key.code == KeyCode::Down {
+                        // 选中下一个节点（不越界）
+                        if app.topology_sel + 1 < app.topology_nodes.len() {
+                            app.topology_sel += 1;
+                        }
+                    } else if key.code == KeyCode::Char('r') {
+                        // 重新从 bridge 拉取拓扑
+                        let rest = app.rest_base.clone();
+                        app.pending_op = Some(crate::tui::background::spawn_fetch_topology(rest));
                     }
                 },
             }

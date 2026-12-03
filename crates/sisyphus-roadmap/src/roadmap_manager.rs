@@ -74,10 +74,11 @@ impl RoadmapManager {
         self.sql_store.get_project(id).await.map_err(|e| RoadmapError::Internal(e.to_string()))
     }
 
-    /// 更新已有项目（替换完整文档）。
+    /// 更新已有项目（`name`/`description`；保留 `trajectory` 与 roadmap）。
+    /// 原实现调用 `insert_project`（普通 `INSERT`）对已存在 id 失败。
     pub async fn update_project(&self, project: &Project) -> Result<(), RoadmapError> {
         self.sql_store
-            .insert_project(project)
+            .update_project(project)
             .await
             .map_err(|e| RoadmapError::Internal(e.to_string()))
     }

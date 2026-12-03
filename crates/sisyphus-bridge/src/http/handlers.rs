@@ -2108,6 +2108,94 @@ pub(super) async fn health_ready_handler(State(state): State<RestApiState>) -> i
     (code, Json(body))
 }
 
+/// 拓扑视图数据端点：返回当前可用的拓扑节点列表（供 TUI 消费）。
+/// 逻辑：遍历内核中的活跃执行 / 认知映射，合成为扁平节点列表。
+pub(super) async fn topology_handler(State(state): State<RestApiState>) -> impl IntoResponse {
+    let kernel = state.bridge.kernel();
+    let mut nodes = Vec::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    // 从活跃执行中收集节点
+    for entry in kernel.execution_manager.active_executions.iter() {
+        let goal_id = entry.key();
+        let exec = entry.value();
+        // 以 goal_id 为根节点
+        nodes.push(crate::http::types::TopologyNodeResponse {
+            id: format!("goal:{}", goal_id),
+            name: goal_id.clone(),
+            status: exec.status.clone(),
+            role: "goal".to_string(),
+            children: exec.current_node.iter().map(|n| format!("node:{}", n)).collect(),
+        });
+
+        // 如果有当前节点，添加为子节点
+        if let Some(current) = &exec.current_node {
+            nodes.push(crate::http::types::TopologyNodeResponse {
+                id: format!("node:{}", current),
+                name: current.clone(),
+                status: "running".to_string(),
+                role: "node".to_string(),
+                children: vec![],
+            });
+        }
+    }
+
+    // 从认知映射中补充节点
+    for entry in kernel.execution_manager.cognitive_maps.iter() {
+        let sop_id = entry.key();
+        let cogmap = entry.value();
+        let root_id = format!("sop:{}", sop_id);
+        let has_root = nodes.iter().any(|n| n.id == root_id);
+        if !has_root {
+            nodes.push(crate::http::types::TopologyNodeResponse {
+                id: root_id.clone(),
+                name: sop_id.clone(),
+                status: if cogmap.iteration > 0 {
+                    "evolving"
+                } else {
+                    "initialized"
+                }
+                .to_string(),
+                role: "sop".to_string(),
+                children: cogmap.nodes.iter().map(|n| format!("cognode:{}", n.id)).collect(),
+            });
+        }
+
+        for cog_node in &cogmap.nodes {
+            let node_id = format!("cognode:{}", cog_node.id);
+            let has_node = nodes.iter().any(|n| n.id == node_id);
+            if !has_node {
+                nodes.push(crate::http::types::TopologyNodeResponse {
+                    id: node_id,
+                    name: cog_node.id.clone(),
+                    status: match cog_node.status.as_str() {
+                        "pending" => "pending",
+                        "running" => "running",
+                        "completed" => "completed",
+                        "failed" => "failed",
+                        _ => "unknown",
+                    }
+                    .to_string(),
+                    role: "cognode".to_string(),
+                    children: vec![],
+                });
+            }
+        }
+    }
+
+    // 如果没有任何数据，返回空列表而非 404（前端可据此显示「暂无数据」）
+    (
+        StatusCode::OK,
+        Json(crate::http::types::TopologyListResponse {
+            nodes,
+            updated_at: now,
+        }),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // 单元测试：health_deep_assess 纯函数（无需完整桥接服务）
 // ---------------------------------------------------------------------------

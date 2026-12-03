@@ -884,7 +884,11 @@ impl SqlStore {
             duration_ms = duration.as_millis(),
             "SqlStore snapshot taken"
         );
-        Ok(crate::types::Snapshot { data })
+        Ok(crate::types::Snapshot {
+            version: 1,
+            delta: std::collections::HashMap::new(),
+            data,
+        })
     }
 
     /// Restores the state from a given snapshot.
