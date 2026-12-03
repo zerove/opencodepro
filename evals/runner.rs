@@ -213,6 +213,7 @@ impl EvalRunner {
                 llm_client,
                 feedback_store: Arc::new(FeedbackStore::default_dir()),
                 file_mutation_sink: None,
+                permission_checker: None,
             },
         }
     }

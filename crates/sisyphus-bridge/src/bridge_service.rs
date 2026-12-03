@@ -447,6 +447,7 @@ impl MySisyphusBridge {
             },
             feedback_store: Arc::new(FeedbackStore::new(".omo/feedback")),
             file_mutation_sink: None,
+            permission_checker: None,
         });
 
         // Build router: WASM = default (backward compat), builtin = "builtin:" prefix

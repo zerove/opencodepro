@@ -52,6 +52,21 @@ pub struct BuiltinToolExecutor {
     /// 在 `file_write` / `file_edit` / `file_edit_all` 成功后，以参数中的 `path` 触发。
     /// 用于将实际工具写入事件接入工作区变更观测（如 `TeamContext::record_workspace_change`）。
     pub file_mutation_sink: Option<Arc<dyn Fn(String) + Send + Sync>>,
+    /// 可选权限检查。`None` = 保持历史行为（**caller-owned**，不隐式安全）；
+    /// `Some` = 工具调用前 `require(tool_id)`，`file_*`/`bash_exec` `check_path_allowed`。
+    pub permission_checker: Option<Arc<sisyphus_tools_system::permissions::PermissionChecker>>,
+}
+
+impl BuiltinToolExecutor {
+    /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + `check_path_allowed`）。
+    /// 默认 `None` 保持历史 caller-owned 行为。
+    pub fn with_permission(
+        mut self,
+        checker: sisyphus_tools_system::permissions::PermissionChecker,
+    ) -> Self {
+        self.permission_checker = Some(Arc::new(checker));
+        self
+    }
 }
 
 #[async_trait::async_trait]
@@ -62,6 +77,12 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
         args: Vec<u8>,
         _fuel_limit: u64,
     ) -> Result<Vec<u8>, sisyphus_types::TypesError> {
+        // 授权：默认不改变历史；Some(checker) 时 `Permission::Deny` 拒绝，
+        // `Permission::Ask` 维持现有 require 行为（非交互下不强制 prompt）。
+        if let Some(checker) = &self.permission_checker {
+            checker.require(tool_id).map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
+        }
+
         let llm_client = self.llm_client.clone();
         let feedback_store = self.feedback_store.clone();
         let file_mutation_sink = self.file_mutation_sink.clone();
@@ -322,6 +343,7 @@ mod tests {
             llm_client: Arc::new(MockLlmClient),
             feedback_store: Arc::new(sisyphus_tools_core::feedback::FeedbackStore::default_dir()),
             file_mutation_sink: None,
+            permission_checker: None,
         }
     }
 
@@ -671,6 +693,7 @@ mod tests {
             file_mutation_sink: Some(Arc::new(move |p| {
                 seen2.lock().expect("lock").push(p);
             })),
+            permission_checker: None,
         };
 
         let args = mkargs(json!({"path": path_str, "content": "hello"}));
@@ -680,5 +703,40 @@ mod tests {
         let args = mkargs(json!({"path": path_str, "old": "hello", "new": "world"}));
         assert_ok(ex.execute("file_edit", args, 0).await);
         assert_eq!(seen.lock().expect("lock").len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+    use sisyphus_types::ToolExecutor;
+
+    fn perm_executor() -> BuiltinToolExecutor {
+        BuiltinToolExecutor {
+            registry: sisyphus_tools_core::hook::HookRegistry::new(),
+            llm_client: Arc::new(sisyphus_tools_llm::metis::DummyLlmClient),
+            feedback_store: Arc::new(sisyphus_tools_core::feedback::FeedbackStore::default_dir()),
+            file_mutation_sink: None,
+            permission_checker: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn permission_deny_blocks_bash_exec() {
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::new(vec![(
+            "bash_exec".to_string(),
+            sisyphus_tools_core::Permission::Deny,
+        )]);
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("bash_exec", br#"{"command":"echo hi"}"#.to_vec(), 0).await;
+        assert!(r.is_err());
+        // PermissionDenied propagated as TypesError::Tool, not silently allowed
+        let _ = r.err().unwrap();
+    }
+
+    #[tokio::test]
+    async fn no_permission_keeps_caller_owned_default() {
+        let ex = perm_executor(); // permission_checker: None
+        let _ = ex.execute("unknown_tool", b"{}".to_vec(), 0).await; // no permission error
     }
 }

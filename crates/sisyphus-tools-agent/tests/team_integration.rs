@@ -67,6 +67,7 @@ async fn make_integration_orchestrator() -> Option<TeamOrchestrator> {
         llm_client: llm.clone(),
         feedback_store: feedback,
         file_mutation_sink: None,
+        permission_checker: None,
     });
 
     Some(TeamOrchestrator::new(reg, executor, Some(llm)))

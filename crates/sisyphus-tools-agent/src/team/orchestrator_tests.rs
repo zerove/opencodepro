@@ -30,6 +30,7 @@ fn make_executor() -> Arc<dyn ToolExecutor> {
         llm_client: dummy,
         feedback_store: feedback,
         file_mutation_sink: None,
+        permission_checker: None,
     })
 }
 

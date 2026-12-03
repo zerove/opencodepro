@@ -211,6 +211,7 @@ pub async fn run_team_with_config(
         llm_client: dummy_llm,
         feedback_store: feedback,
         file_mutation_sink,
+        permission_checker: None,
     });
 
     // 用规划 LLM 创建编排器（共享上下文，便于工具回调与调度层统一观测）
