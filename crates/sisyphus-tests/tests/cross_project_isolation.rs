@@ -392,11 +392,11 @@ async fn test_roadmap_sql_store_cross_project_isolation() {
     // Add goals with same ID to different phases/projects
     let goal_id = "goal_1";
     roadmap_store
-        .insert_goal(project_a, goal_id, phase_id, "Goal Alpha", "Pending")
+        .insert_goal(project_a, goal_id, phase_id, "Goal Alpha", "Pending", None)
         .await
         .expect("Insert goal A failed");
     roadmap_store
-        .insert_goal(project_b, goal_id, phase_id, "Goal Beta", "Completed")
+        .insert_goal(project_b, goal_id, phase_id, "Goal Beta", "Completed", None)
         .await
         .expect("Insert goal B failed");
 

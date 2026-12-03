@@ -63,7 +63,7 @@ else
 fi
 
 step "CLI 本地冒烟"
-run "sisyphus exec" env -u RUSTUP_TOOLCHAIN cargo run -q -p sisyphus-cli -- exec 'echo smoke-ok'
+run "sisyphus exec" env -u RUSTUP_TOOLCHAIN cargo run -q -p sisyphus-cli -- exec --yes 'echo smoke-ok'
 TMPD=$(mktemp -d)
 if env -u RUSTUP_TOOLCHAIN cargo run -q -p sisyphus-cli -- --data-dir "$TMPD" session create smoke >/tmp/sn-smoke.out 2>&1 \
    && env -u RUSTUP_TOOLCHAIN cargo run -q -p sisyphus-cli -- --data-dir "$TMPD" session list >/tmp/sn-smoke.out 2>&1; then
