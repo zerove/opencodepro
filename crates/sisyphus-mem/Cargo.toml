@@ -26,7 +26,7 @@ anyhow = { workspace = true }
 tracing = { workspace = true }
 sisyphus-tools-llm = { version = "0.4.2", path = "../sisyphus-tools-llm" }
 md5 = "0.8.0"
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 hex = "0.4"
 reqwest = { version = "0.12", features = ["json"] }
 thiserror = "1.0"
