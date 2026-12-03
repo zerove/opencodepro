@@ -1222,6 +1222,7 @@ async fn test_cognitive_loop_receives_goal_text_not_project_id() {
                 goal_id: sop_id.to_string(),
                 description: unique_goal.to_string(),
                 status: sisyphus_types::MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await

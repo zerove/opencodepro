@@ -96,6 +96,7 @@ async fn setup_milestones_with_goals(
                 goal_id: g1_id.clone(),
                 description: "Goal 1".to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -109,6 +110,7 @@ async fn setup_milestones_with_goals(
                 goal_id: g2_id.clone(),
                 description: "Goal 2".to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -122,6 +124,7 @@ async fn setup_milestones_with_goals(
                 goal_id: g3_id.clone(),
                 description: "Goal 3".to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -137,6 +140,7 @@ async fn setup_milestones_with_goals(
                 goal_id: g4_id.clone(),
                 description: "Goal 4".to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await

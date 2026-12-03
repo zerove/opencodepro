@@ -100,6 +100,7 @@ async fn test_propose_refinements_returns_suggestions() {
         goal_id: "g1".into(),
         description: "Implement feature X".into(),
         status: MilestoneStatus::Blocked,
+        priority: None,
     };
     let phase = Phase {
         id: "ph1".into(),

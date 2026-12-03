@@ -39,6 +39,7 @@ fn goal(id: &str, status: MilestoneStatus) -> GoalRef {
         goal_id: id.to_string(),
         description: format!("goal {id}"),
         status,
+        priority: None,
     }
 }
 
@@ -206,6 +207,7 @@ fn goal_ref_field_assignment() {
         goal_id: "g1".into(),
         description: "do the thing".into(),
         status: MilestoneStatus::Completed,
+        priority: None,
     };
     assert_eq!(g.goal_id, "g1");
     assert_eq!(g.status, MilestoneStatus::Completed);
@@ -322,6 +324,7 @@ fn phase_with_unicode() {
             goal_id: "目标-1".into(),
             description: "描述".into(),
             status: MilestoneStatus::Pending,
+            priority: None,
         }],
         depends_on: vec!["依赖-1".into()],
     };
@@ -336,6 +339,7 @@ fn goal_ref_serde() {
         goal_id: "g".into(),
         description: "d".into(),
         status: MilestoneStatus::Completed,
+        priority: None,
     };
     let j = serde_json::to_string(&g).unwrap();
     let back: GoalRef = serde_json::from_str(&j).unwrap();
@@ -452,6 +456,7 @@ fn goal_ref_with_unicode() {
         goal_id: "目标-α".into(),
         description: "描述-β".into(),
         status: MilestoneStatus::Pending,
+        priority: None,
     };
     let j = serde_json::to_string(&g).unwrap();
     let back: GoalRef = serde_json::from_str(&j).unwrap();
@@ -475,6 +480,7 @@ fn calculate_progress_single_goal_completed() {
                 goal_id: "g".into(),
                 description: "d".into(),
                 status: MilestoneStatus::Completed,
+                priority: None,
             }],
             depends_on: vec![],
         }],
@@ -497,21 +503,25 @@ fn calculate_progress_three_of_four_completed() {
                     goal_id: "g1".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 },
                 GoalRef {
                     goal_id: "g2".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 },
                 GoalRef {
                     goal_id: "g3".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 },
                 GoalRef {
                     goal_id: "g4".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 },
             ],
             depends_on: vec![],
@@ -535,6 +545,7 @@ fn calculate_progress_with_three_phases() {
                     goal_id: "g1".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 }],
                 depends_on: vec![],
             },
@@ -545,6 +556,7 @@ fn calculate_progress_with_three_phases() {
                     goal_id: "g2".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 }],
                 depends_on: vec![],
             },
@@ -555,6 +567,7 @@ fn calculate_progress_with_three_phases() {
                     goal_id: "g3".into(),
                     description: "d".into(),
                     status: MilestoneStatus::InProgress,
+                    priority: None,
                 }],
                 depends_on: vec![],
             },
@@ -580,11 +593,13 @@ fn calculate_progress_with_blocked_goals() {
                     goal_id: "g1".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Blocked,
+                    priority: None,
                 },
                 GoalRef {
                     goal_id: "g2".into(),
                     description: "d".into(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 },
             ],
             depends_on: vec![],

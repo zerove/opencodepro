@@ -22,6 +22,8 @@ impl RoadmapSqlStore {
 
     /// Initializes the relational schema for the roadmap.
     pub async fn init_schema(&self) -> Result<()> {
+        // existing DB migration: add priority; ignore 'duplicate column'.
+        let _ = sqlx::query("ALTER TABLE goals ADD COLUMN priority TEXT").execute(&self.pool).await;
         let schema = r#"
             CREATE TABLE IF NOT EXISTS projects (
                 id TEXT PRIMARY KEY,
@@ -35,6 +37,7 @@ impl RoadmapSqlStore {
                 project_id TEXT NOT NULL,
                 name TEXT NOT NULL,
                 status TEXT NOT NULL,
+                priority TEXT,
                 PRIMARY KEY (id, project_id),
                 FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE
             );
@@ -55,6 +58,7 @@ impl RoadmapSqlStore {
                 phase_id TEXT NOT NULL,
                 description TEXT,
                 status TEXT NOT NULL,
+                priority TEXT,
                 PRIMARY KEY (id, project_id),
                 FOREIGN KEY(phase_id, project_id) REFERENCES phases(id, project_id) ON DELETE CASCADE
             );
@@ -162,8 +166,8 @@ impl RoadmapSqlStore {
         .fetch_all(&self.pool)
         .await?;
 
-        let goals_rows = sqlx::query_as::<_, (String, String, String, String)>(
-            "SELECT id, description, status, phase_id FROM goals WHERE project_id = ?",
+        let goals_rows = sqlx::query_as::<_, (String, String, String, String, Option<String>)>(
+            "SELECT id, description, status, phase_id, priority FROM goals WHERE project_id = ?",
         )
         .bind(id)
         .fetch_all(&self.pool)
@@ -177,11 +181,12 @@ impl RoadmapSqlStore {
         };
 
         let mut goals_by_phase: HashMap<String, Vec<GoalRef>> = HashMap::new();
-        for (g_id, g_desc, g_status, phase_id) in goals_rows {
+        for (g_id, g_desc, g_status, phase_id, g_priority) in goals_rows {
             goals_by_phase.entry(phase_id).or_default().push(GoalRef {
                 goal_id: g_id,
                 description: g_desc,
                 status: decode_status(&g_status),
+                priority: g_priority,
             });
         }
 
@@ -298,14 +303,16 @@ impl RoadmapSqlStore {
         phase_id: &str,
         description: &str,
         status: &str,
+        priority: Option<&str>,
     ) -> Result<()> {
-        sqlx::query("INSERT INTO goals (id, project_id, phase_id, description, status) VALUES (?, ?, ?, ?, ?) 
-                     ON CONFLICT(id, project_id) DO UPDATE SET description=excluded.description, status=excluded.status")
+        sqlx::query("INSERT INTO goals (id, project_id, phase_id, description, status, priority) VALUES (?, ?, ?, ?, ?, ?) 
+                     ON CONFLICT(id, project_id) DO UPDATE SET description=excluded.description, status=excluded.status, priority=excluded.priority")
             .bind(id)
             .bind(project_id)
             .bind(phase_id)
             .bind(description)
             .bind(status)
+            .bind(priority)
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -354,15 +361,16 @@ impl RoadmapSqlStore {
 
             for goal in &phase.goals {
                 sqlx::query(
-                    "INSERT INTO goals (id, project_id, phase_id, description, status)
-                     VALUES (?, ?, ?, ?, ?)
-                     ON CONFLICT(id, project_id) DO UPDATE SET description=excluded.description, status=excluded.status",
+                    "INSERT INTO goals (id, project_id, phase_id, description, status, priority)
+                     VALUES (?, ?, ?, ?, ?, ?)
+                     ON CONFLICT(id, project_id) DO UPDATE SET description=excluded.description, status=excluded.status, priority=excluded.priority",
                 )
                 .bind(&goal.goal_id)
                 .bind(project_id)
                 .bind(&phase.id)
                 .bind(&goal.description)
                 .bind(goal.status.to_string())
+                .bind(goal.priority.as_deref())
                 .execute(&mut *tx)
                 .await?;
             }
@@ -410,6 +418,22 @@ impl RoadmapSqlStore {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.and_then(|r| r.0))
+    }
+
+    /// Update a goal's priority (`None` clears it). No-op if goal/project absent.
+    pub async fn update_goal_priority(
+        &self,
+        project_id: &str,
+        goal_id: &str,
+        new_priority: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query("UPDATE goals SET priority = ? WHERE id = ? AND project_id = ?")
+            .bind(new_priority)
+            .bind(goal_id)
+            .bind(project_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     // ── Analytics Queries (The "Reason" for structured storage) ────────────────
@@ -570,6 +594,7 @@ mod execution_outcomes_tests {
                             goal_id: "g".into(),
                             description: String::new(),
                             status: MilestoneStatus::Pending,
+                            priority: None,
                         }],
                         depends_on: vec![],
                     }],

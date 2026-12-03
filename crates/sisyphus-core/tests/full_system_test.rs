@@ -192,6 +192,7 @@ async fn test_full_system_integration_flow() {
                 goal_id: goal_id.to_string(),
                 description: goal_text.to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             }],
             depends_on: vec![],
         }],

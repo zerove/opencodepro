@@ -145,6 +145,7 @@ async fn test_add_and_update_goal() {
         goal_id: "g-1".into(),
         description: "First goal".into(),
         status: MilestoneStatus::Pending,
+        priority: None,
     };
     manager.add_goal("goal-test", "ms-1", "ph-1", goal).await.unwrap();
 
@@ -202,6 +203,7 @@ async fn test_calculate_progress() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -215,6 +217,7 @@ async fn test_calculate_progress() {
                 goal_id: "g-2".into(),
                 description: "Goal 2".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -276,6 +279,7 @@ async fn test_progress_report() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -328,6 +332,7 @@ async fn test_project_context_synthesis() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -377,6 +382,7 @@ async fn test_goal_status_propagation() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -390,6 +396,7 @@ async fn test_goal_status_propagation() {
                 goal_id: "g-2".into(),
                 description: "Goal 2".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -462,6 +469,7 @@ async fn test_auto_propagate_all() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -475,6 +483,7 @@ async fn test_auto_propagate_all() {
                 goal_id: "g-2".into(),
                 description: "Goal 2".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -534,6 +543,7 @@ async fn test_get_next_goal() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -547,6 +557,7 @@ async fn test_get_next_goal() {
                 goal_id: "g-2".into(),
                 description: "Goal 2".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -606,6 +617,7 @@ async fn test_get_goal_context() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -653,6 +665,7 @@ async fn test_predict_completion() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -701,6 +714,7 @@ async fn test_record_and_get_outcomes() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -763,6 +777,7 @@ async fn test_evaluate_health() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -810,6 +825,7 @@ async fn test_apply_blocking() {
                 goal_id: "g-1".into(),
                 description: "Goal 1".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -823,6 +839,7 @@ async fn test_apply_blocking() {
                 goal_id: "g-2".into(),
                 description: "Goal 2".into(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await
@@ -848,5 +865,62 @@ async fn test_apply_blocking() {
     assert_eq!(
         project.roadmap.milestones[0].phases[0].goals[1].status,
         MilestoneStatus::Blocked
+    );
+}
+
+#[tokio::test]
+async fn test_goal_priority_field_and_reprioritize() {
+    let mgr = setup_manager().await;
+    mgr.create_project("p", "p", "").await.unwrap();
+    mgr.add_milestone(
+        "p",
+        sisyphus_types::Milestone {
+            id: "m".into(),
+            name: "m".into(),
+            phases: vec![sisyphus_types::Phase {
+                id: "ph".into(),
+                name: "ph".into(),
+                goals: vec![],
+                depends_on: vec![],
+            }],
+            status: sisyphus_types::MilestoneStatus::Pending,
+        },
+    )
+    .await
+    .unwrap();
+    mgr.add_goal(
+        "p",
+        "m",
+        "ph",
+        sisyphus_types::GoalRef {
+            goal_id: "g".into(),
+            description: String::new(),
+            status: sisyphus_types::MilestoneStatus::Pending,
+            priority: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // 直接 no-op 现在真的持久化
+    mgr.update_goal_priority("p", "g", "high").await.unwrap();
+    let proj = mgr.get_project("p").await.unwrap().unwrap();
+    let goal = &proj.roadmap.milestones[0].phases[0].goals[0];
+    assert_eq!(goal.priority.as_deref(), Some("high"));
+
+    // ProposalAction::Reprioritize 生效
+    mgr.apply_proposal_action(
+        "p",
+        &crate::strategic_reflection::ProposalAction::Reprioritize {
+            target_id: "g".into(),
+            new_priority: "low".into(),
+        },
+    )
+    .await
+    .unwrap();
+    let proj = mgr.get_project("p").await.unwrap().unwrap();
+    assert_eq!(
+        proj.roadmap.milestones[0].phases[0].goals[0].priority.as_deref(),
+        Some("low")
     );
 }

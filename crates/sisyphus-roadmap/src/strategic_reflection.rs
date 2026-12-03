@@ -331,6 +331,7 @@ mod tests {
             goal_id: id.to_string(),
             description: desc.to_string(),
             status,
+            priority: None,
         }
     }
 

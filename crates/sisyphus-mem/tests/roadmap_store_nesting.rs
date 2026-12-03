@@ -36,6 +36,7 @@ async fn seed(s: &RoadmapSqlStore) {
                                 goal_id: "g1".into(),
                                 description: "goal one".into(),
                                 status: MilestoneStatus::Completed,
+                                priority: None,
                             }],
                         },
                         Phase {
@@ -64,7 +65,7 @@ async fn seed(s: &RoadmapSqlStore) {
     s.insert_phase("p1", "ph1", "m1", "P1", None).await.expect("insert ph1");
     s.insert_phase("p1", "ph2", "m1", "P2", Some("ph1".into())).await.expect("insert ph2");
 
-    s.insert_goal("p1", "g1", "ph1", "goal one", "Completed").await.expect("insert g1");
+    s.insert_goal("p1", "g1", "ph1", "goal one", "Completed", None).await.expect("insert g1");
 }
 
 #[tokio::test]
@@ -124,11 +125,13 @@ async fn insert_milestone_tree_persists_all_levels() {
                     goal_id: "g9a".into(),
                     description: "a".into(),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 },
                 GoalRef {
                     goal_id: "g9b".into(),
                     description: "b".into(),
                     status: MilestoneStatus::Blocked,
+                    priority: None,
                 },
             ],
         }],

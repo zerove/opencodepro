@@ -61,6 +61,7 @@ async fn test_strategic_governance_loop_detection() {
             goal_id: goal_id.clone(),
             description: "Implement Core Engine".into(),
             status: MilestoneStatus::InProgress,
+            priority: None,
         }],
         depends_on: vec![],
     };

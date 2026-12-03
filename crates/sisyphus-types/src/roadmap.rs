@@ -26,6 +26,9 @@ pub struct GoalRef {
     pub goal_id: String,
     pub description: String,
     pub status: MilestoneStatus,
+    /// 目标优先级；`None` = 未设置。`#[serde(default)]` 保留向后兼容。
+    #[serde(default)]
+    pub priority: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

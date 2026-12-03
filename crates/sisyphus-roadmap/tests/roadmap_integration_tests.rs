@@ -143,6 +143,7 @@ async fn setup_milestones_with_goals(
                     goal_id: gid.to_string(),
                     description: desc.to_string(),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 },
             )
             .await
@@ -712,6 +713,7 @@ async fn test_persistence_across_restart() {
                     goal_id: "g1".to_string(),
                     description: "Goal 1".to_string(),
                     status: MilestoneStatus::Completed,
+                    priority: None,
                 },
             )
             .await
@@ -808,6 +810,7 @@ async fn test_concurrent_roadmap_access() {
                     goal_id: gid.clone(),
                     description: format!("Concurrent goal {}", i),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 },
             )
             .await

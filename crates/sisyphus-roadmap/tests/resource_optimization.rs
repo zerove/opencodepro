@@ -107,6 +107,7 @@ async fn setup_milestones_with_goals(
                     goal_id: gid.clone(),
                     description: desc.to_string(),
                     status: MilestoneStatus::Pending,
+                    priority: None,
                 },
             )
             .await
@@ -123,6 +124,7 @@ async fn setup_milestones_with_goals(
                 goal_id: "g7".to_string(),
                 description: "Goal 7".to_string(),
                 status: MilestoneStatus::Pending,
+                priority: None,
             },
         )
         .await

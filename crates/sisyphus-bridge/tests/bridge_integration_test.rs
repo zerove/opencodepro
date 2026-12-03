@@ -418,6 +418,7 @@ async fn test_execute_tool_strategic_next_goal_records_kernel_outcome_with_dummy
                         goal_id: goal_id.into(),
                         description: "Explain this project".into(),
                         status: MilestoneStatus::Pending,
+                        priority: None,
                     }],
                 }],
             },

@@ -133,6 +133,7 @@ Respond ONLY with valid JSON matching this structure:
                         goal_id: gp.id,
                         description: gp.description,
                         status: MilestoneStatus::Pending,
+                        priority: None,
                     })
                     .collect();
                 phases.push(Phase {
@@ -325,6 +326,7 @@ Respond ONLY with valid JSON matching the standard roadmap proposal format:
                         goal_id: gp.id,
                         description: gp.description,
                         status: MilestoneStatus::Pending,
+                        priority: None,
                     })
                     .collect();
                 phases.push(Phase {

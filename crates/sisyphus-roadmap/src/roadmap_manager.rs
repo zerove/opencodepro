@@ -184,6 +184,7 @@ impl RoadmapManager {
                     &phase.id,
                     &goal.description,
                     &goal.status.to_string(),
+                    goal.priority.as_deref(),
                 )
                 .await
                 .map_err(|e| RoadmapError::Internal(e.to_string()))?;
@@ -262,6 +263,7 @@ impl RoadmapManager {
                 _phase_id,
                 &goal.description,
                 &goal.status.to_string(),
+                goal.priority.as_deref(),
             )
             .await
             .map_err(|e| RoadmapError::Internal(e.to_string()))
@@ -380,15 +382,18 @@ impl RoadmapManager {
             .map_err(|e| RoadmapError::Internal(e.to_string()))
     }
 
-    /// 更新目标优先级（简化实现）。
+    /// 更新目标优先级。
     pub async fn update_goal_priority(
         &self,
         project_id: &str,
         goal_id: &str,
         new_priority: &str,
     ) -> Result<(), RoadmapError> {
-        // 在当前 GoalRef 中，优先级不是一等字段。
-        // 我们通过更新描述或记录日志来模拟。
+        // `GoalRef.priority` 现为一等字段；持久化 `goals.priority`，不再 no-op。
+        self.sql_store
+            .update_goal_priority(project_id, goal_id, Some(new_priority))
+            .await
+            .map_err(|e| RoadmapError::Internal(e.to_string()))?;
         tracing::info!(project_id, goal_id, new_priority, "Goal reprioritised");
         Ok(())
     }
@@ -448,6 +453,7 @@ impl RoadmapManager {
                                     &phase.id,
                                     &goal.description,
                                     &goal.status.to_string(),
+                                    goal.priority.as_deref(),
                                 )
                                 .await?;
                         }
