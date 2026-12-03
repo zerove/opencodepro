@@ -191,4 +191,29 @@ mod tests {
         node.is_expanded = !node.is_expanded;
         assert!(!node.is_expanded);
     }
+
+    #[test]
+    fn render_topology_empty_and_real_state_not_sample() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        // empty: no panic, no invented sample nodes
+        term.draw(|f| render_topology_visualization(f, f.area(), &[], 0)).unwrap();
+
+        let nodes = vec![TopologyNode {
+            id: "goal:g".into(),
+            name: "real".into(),
+            status: NodeStatus::Completed,
+            role: "goal".into(),
+            children: vec![],
+            is_expanded: false,
+        }];
+        term.draw(|f| render_topology_visualization(f, f.area(), &nodes, 0)).unwrap();
+
+        let s = term.backend().to_string();
+        assert!(s.contains("real"));
+        assert!(!s.contains("Cognitive Loop")); // not hardcoded sample
+    }
 }
