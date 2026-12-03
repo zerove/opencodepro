@@ -129,3 +129,65 @@ impl ProposalManager {
         Ok(proposals)
     }
 }
+
+#[cfg(test)]
+mod list_proposals_tests {
+    use super::*;
+    use crate::strategic_reflection::{ProposalAction, ProposalStatus, StrategicReflection};
+    use sisyphus_types::CacheConfig;
+
+    fn proposal(id: &str, project: &str) -> StrategicProposal {
+        StrategicProposal {
+            proposal_id: id.to_string(),
+            project_id: project.to_string(),
+            timestamp: 0,
+            trigger_reflection: StrategicReflection {
+                project_id: project.to_string(),
+                project_name: project.to_string(),
+                health_assessment: "ok".into(),
+                trajectory: "stable".into(),
+                risk_factors: vec![],
+                recommendations: vec![],
+                confidence: 0.9,
+            },
+            action: ProposalAction::PivotTrajectory {
+                new_trajectory: "x".into(),
+                rationale: "y".into(),
+            },
+            expected_impact: String::new(),
+            status: ProposalStatus::Pending,
+            reviewer: None,
+        }
+    }
+
+    async fn store() -> Arc<MfsStore> {
+        Arc::new(MfsStore::new("sqlite::memory:", &CacheConfig::default()).await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn list_proposals_empty_then_after_submit_and_per_project() {
+        let mgr = ProposalManager::new(store().await);
+
+        // 无提案 -> Ok(vec![]), 不是"恒空实现"
+        assert!(mgr.list_proposals("p1").await.unwrap().is_empty());
+
+        mgr.submit_proposal("p1", proposal("a", "p1")).await.unwrap();
+        mgr.submit_proposal("p1", proposal("b", "p1")).await.unwrap();
+        mgr.submit_proposal("p2", proposal("c", "p2")).await.unwrap();
+
+        let p1 = mgr.list_proposals("p1").await.unwrap();
+        assert_eq!(p1.len(), 2);
+        assert!(p1.iter().all(|p| p.project_id == "p1"));
+        let mut ids: Vec<_> = p1.iter().map(|p| p.proposal_id.clone()).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
+
+        // per-project 隔离
+        assert_eq!(mgr.list_proposals("p2").await.unwrap().len(), 1);
+        assert!(mgr.list_proposals("none").await.unwrap().is_empty());
+
+        // approve 后仍可列出
+        mgr.approve_proposal("p1", "a", "reviewer").await.unwrap();
+        assert_eq!(mgr.list_proposals("p1").await.unwrap().len(), 2);
+    }
+}
