@@ -421,7 +421,8 @@ impl RoadmapSqlStore {
              FROM execution_outcomes 
              WHERE success = 0 
              GROUP BY goal_id 
-             HAVING failure_count >= ?",
+             HAVING failure_count >= ?
+             ORDER BY failure_count DESC, goal_id",
         )
         .bind(min_failures)
         .fetch_all(&self.pool)
