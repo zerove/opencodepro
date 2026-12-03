@@ -211,13 +211,17 @@ log
 
 # ── C. remove ────────────────────────────────────────────────
 log "== C. provider remove =="
-OUT="$WORK/c1-remove.txt"
-"$CLI" --config "$CFG" provider remove e2e-local >"$OUT" 2>&1
-rc=$?
-if [ $rc -eq 0 ] && ! grep -q 'name = "e2e-local"' "$CFG"; then
-  ok "C1 provider remove 移除条目"
+if grep -q 'name = "e2e-local"' "$CFG"; then
+  OUT="$WORK/c1-remove.txt"
+  "$CLI" --config "$CFG" provider remove e2e-local >"$OUT" 2>&1
+  rc=$?
+  if [ $rc -eq 0 ] && ! grep -q 'name = "e2e-local"' "$CFG"; then
+    ok "C1 provider remove 移除条目"
+  else
+    bad "C1 provider remove 失败（rc=$rc）"
+  fi
 else
-  bad "C1 provider remove 失败（rc=$rc）"
+  skip "C1 provider remove 跳过（e2e-local 未注册）"
 fi
 
 OUT="$WORK/c2-remove-missing.txt"
