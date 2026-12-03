@@ -494,6 +494,18 @@ fn build_document() -> Result<serde_json::Value, String> {
                 }
             },
 
+            // ── Topology Visualization (TUI) ──────────────────────────────
+            "/api/topology": {
+                "get": {
+                    "summary": "Get topology nodes for visualization",
+                    "description": "Flat list of topology nodes synthesized from active executions and cognitive maps, for TUI / dashboard consumers. Returns `nodes` (empty list if no data) plus `updated_at` (unix seconds).",
+                    "operationId": "getTopology",
+                    "responses": {
+                        "200": {"description": "Topology list", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TopologyListResponse"}}}}
+                    }
+                }
+            },
+
             // ── Cognitive Trace (Explainability) ──────────────────────────
             "/api/cognitive/trace": {
                 "get": {
@@ -1609,6 +1621,26 @@ fn build_document() -> Result<serde_json::Value, String> {
                     "properties": {
                         "map": {"description": "Cognitive map object or null"},
                         "status": {"type": "string"}
+                    }
+                },
+
+                "TopologyListResponse": {
+                    "type": "object",
+                    "required": ["nodes", "updated_at"],
+                    "properties": {
+                        "nodes": {"type": "array", "items": {"$ref": "#/components/schemas/TopologyNodeResponse"}},
+                        "updated_at": {"type": "integer", "format": "int64", "description": "Unix seconds"}
+                    }
+                },
+                "TopologyNodeResponse": {
+                    "type": "object",
+                    "required": ["id", "name", "status", "role", "children"],
+                    "properties": {
+                        "id": {"type": "string"},
+                        "name": {"type": "string"},
+                        "status": {"type": "string"},
+                        "role": {"type": "string"},
+                        "children": {"type": "array", "items": {"type": "string"}}
                     }
                 },
 
