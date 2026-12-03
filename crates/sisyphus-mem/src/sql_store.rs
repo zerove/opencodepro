@@ -1020,7 +1020,8 @@ impl SqlStore {
              FROM execution_traces 
              WHERE status = 'error' 
              GROUP BY node_id 
-             HAVING failure_count >= ?",
+             HAVING failure_count >= ?
+             ORDER BY failure_count DESC, node_id",
         )
         .bind(min_failures)
         .fetch_all(&self.pool)
