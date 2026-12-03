@@ -214,6 +214,6 @@ mod tests {
 
         let s = term.backend().to_string();
         assert!(s.contains("real"));
-        assert!(!s.contains("Cognitive Loop")); // not hardcoded sample
+        assert!(!s.contains("DAG Executor")); // not hardcoded sample node
     }
 }
