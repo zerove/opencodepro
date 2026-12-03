@@ -72,13 +72,21 @@ fi
 log "generating dashboard index at $OUTPUT_DIR/index.html"
 mkdir -p "$OUTPUT_DIR"
 
-# Collect bench list
-BENCH_LIST=$(find "$CRITERION_DIR" -mindepth 2 -maxdepth 2 -type d | sort)
+# Collect bench list from criterion's `new/` output directories.
+# 不用「group/bench 两级目录」：bench ID 可以嵌套（如
+# v2_adaptive_depth/convergence_ramp/5），而两级目录还会把
+# <group>/report 这类组级报告目录误当成 bench。`new/` 只由真实测量产生。
+BENCH_LIST=$(find "$CRITERION_DIR" -type d -name new \
+    | sed "s#^$CRITERION_DIR/##; s#/new\$##" | sort)
 
 if [[ -z "$BENCH_LIST" ]]; then
-    err "no bench directories found in $CRITERION_DIR"
+    err "no criterion results (new/ dirs) found in $CRITERION_DIR"
     exit 1
 fi
+
+# 表头要显示数量，必须在写 HTML 之前算好：
+# set -u 下引用未定义变量会直接退出（曾导致该步骤在 CI 中静默失败）。
+BENCH_COUNT=$(printf '%s\n' "$BENCH_LIST" | wc -l | tr -d ' ')
 
 # Write index.html with embedded bench list
 {
@@ -125,17 +133,13 @@ code { background: #f6f8fa; padding: 0.1em 0.4em; border-radius: 3px;
 EOF
 
 # Iterate benches and emit table rows
-BENCH_COUNT=0
-while IFS= read -r bench_dir; do
-    REL="${bench_dir#$CRITERION_DIR/}"
+while IFS= read -r REL; do
     GROUP="${REL%%/*}"
-    NAME="${REL##*/}"
-    BENCH_COUNT=$((BENCH_COUNT + 1))
 
-    # criterion writes estimates.json with mean (in ns)
+    # criterion writes new/estimates.json with mean (in ns)
     ESTIMATE="—"
-    if [[ -f "$bench_dir/estimate.json" ]]; then
-        POINT_EST=$(grep -o '"point_estimate":[[:space:]]*[0-9.eE+-]*' "$bench_dir/estimate.json" \
+    if [[ -f "$CRITERION_DIR/$REL/new/estimates.json" ]]; then
+        POINT_EST=$(grep -o '"point_estimate":[[:space:]]*[0-9.eE+-]*' "$CRITERION_DIR/$REL/new/estimates.json" \
                     | head -1 | cut -d: -f2 | tr -d ' ' || echo "")
         if [[ -n "$POINT_EST" ]]; then
             # Format: ns → µs if ≥ 1000ns
@@ -158,8 +162,8 @@ else:
 
     cat <<ROW
 <tr>
-<td><code>${GROUP} / ${NAME}</code></td>
-<td><a href="${GROUP}/${NAME}/report/index.html">view report →</a></td>
+<td><code>${GROUP} / ${REL#*/}</code></td>
+<td><a href="${REL}/report/index.html">view report →</a></td>
 <td>${ESTIMATE}</td>
 </tr>
 ROW
