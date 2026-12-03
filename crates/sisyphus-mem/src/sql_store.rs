@@ -864,17 +864,18 @@ impl SqlStore {
         let _enter = span.enter();
 
         let start = std::time::Instant::now();
-        let rows = sqlx::query("SELECT key, value FROM state")
+        let rows = sqlx::query("SELECT project_id, key, value FROM state ORDER BY project_id, key")
             .fetch_all(&self.pool)
             .await
             .context("Failed to fetch state for snapshot")?;
 
         let mut data = std::collections::HashMap::new();
         for row in &rows {
+            let project_id: String = row.get("project_id");
             let key: String = row.get("key");
             let value_str: String = row.get("value");
             if let Ok(value) = serde_json::from_str(&value_str) {
-                data.insert(key, value);
+                data.insert(format!("{}:{}", project_id, key), value);
             }
         }
 
@@ -907,13 +908,25 @@ impl SqlStore {
             .context("Failed to clear state table")?;
 
         // 3. Restore from snapshot
-        let keys_values: Vec<(String, serde_json::Value)> =
-            snapshot.data.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // snapshot data key = `project_id:key`（take_snapshot 输出）；
+        // splitn(2, ':') 允许 project_id 含 ':'。恢复 per-project，不写 'default'。
+        let keys_values: Vec<(String, String, serde_json::Value)> = snapshot
+            .data
+            .iter()
+            .map(|(k, v)| {
+                let (pid, key) = match k.split_once(':') {
+                    Some((p, rest)) => (p.to_string(), rest.to_string()),
+                    None => ("default".to_string(), k.clone()),
+                };
+                (pid, key, v.clone())
+            })
+            .collect();
 
         let mut tx = self.pool.begin().await?;
-        for (key, value) in &keys_values {
+        for (project_id, key, value) in &keys_values {
             let value_str = serde_json::to_string(&value)?;
-            sqlx::query("INSERT INTO state (project_id, key, value) VALUES ('default', ?, ?)")
+            sqlx::query("INSERT INTO state (project_id, key, value) VALUES (?, ?, ?)")
+                .bind(project_id)
                 .bind(key)
                 .bind(&value_str)
                 .execute(&mut *tx)
@@ -921,11 +934,11 @@ impl SqlStore {
         }
         tx.commit().await?;
 
-        // Update L1
+        // Update L1; cache key `project_id:key`.
         {
             let mut cache = self.l1.lock();
-            for (key, value) in keys_values {
-                cache.put(key, CacheEntry { value });
+            for (project_id, key, value) in keys_values {
+                cache.put(format!("{}:{}", project_id, key), CacheEntry { value });
             }
         }
 
@@ -947,10 +960,11 @@ impl SqlStore {
             Some(pid) => format!("{}:{}%", pid, prefix),
             None => format!("%{}%", prefix),
         };
-        let rows: Vec<(String,)> = sqlx::query_as("SELECT key FROM state WHERE key LIKE ?")
-            .bind(prefix_query)
-            .fetch_all(&self.pool)
-            .await?;
+        let rows: Vec<(String,)> =
+            sqlx::query_as("SELECT key FROM state WHERE key LIKE ? ORDER BY key")
+                .bind(prefix_query)
+                .fetch_all(&self.pool)
+                .await?;
 
         let results = rows
             .into_iter()
