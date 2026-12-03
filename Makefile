@@ -1,4 +1,4 @@
-BRIDGE_DEPS = crates/sisyphus-bridge/src/main.rs crates/sisyphus-bridge/Cargo.toml crates/sisyphus-bridge/proto/bridge.proto
+BRIDGE_DEPS = crates/sisyphus-bridge/src/main.rs crates/sisyphus-bridge/Cargo.toml crates/sisyphus-bridge-api/proto/bridge.proto
 # Build targets for crates excluded from workspace commands.
 #
 # Memory notes:
