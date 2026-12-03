@@ -1901,3 +1901,43 @@ mod cognitive_trace_tests {
         assert_eq!(limited.last_timestamp_ms, 1003);
     }
 }
+
+#[cfg(test)]
+mod snapshot_version_delta_tests {
+    use super::*;
+    use serde_json::json;
+    use sisyphus_types::StateStore;
+    use std::collections::HashMap;
+
+    async fn mem() -> MfsStore {
+        MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn snapshot_version_delta_and_restore_use_data() {
+        let store = mem().await;
+        store.set_state_json("p", "k", json!(1)).await.unwrap();
+
+        // full snapshot: version=1, empty delta, full data
+        let base = store.take_snapshot().await.unwrap();
+        assert_eq!(base.version, 1);
+        assert!(base.delta.is_empty());
+        assert_eq!(base.data.get("p:k"), Some(&json!(1)));
+
+        // incremental: version=base+1, delta carried; data still full snapshot
+        let mut changes = HashMap::new();
+        changes.insert("k".to_string(), Some(json!(2)));
+        changes.insert("gone".to_string(), None);
+        let inc = store.take_incremental_snapshot(base.version, changes).await.unwrap();
+        assert_eq!(inc.version, base.version + 1);
+        assert_eq!(inc.delta.get("k"), Some(&Some(json!(2))));
+        assert_eq!(inc.delta.get("gone"), Some(&None));
+
+        // restore uses snapshot.data; version/delta not needed
+        store.restore_snapshot(base).await.unwrap();
+        assert_eq!(
+            store.get_state_json("p", "k").await.unwrap(),
+            Some(json!(1))
+        );
+    }
+}
