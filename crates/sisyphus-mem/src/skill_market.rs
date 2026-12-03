@@ -18,6 +18,10 @@ pub struct SkillRegistryEntry {
     /// Public key fingerprint (hex) of the signer.
     #[serde(default)]
     pub signer_fingerprint: String,
+    /// Signer Ed25519 public key (hex-encoded 32-byte). If present, used for
+    /// verification; must match a key in `trusted_public_keys`.
+    #[serde(default)]
+    pub signer_public_key: String,
     pub size_bytes: u64,
     pub downloads: u64,
     pub rating: f32,
@@ -224,34 +228,56 @@ impl SkillMarket {
         // We trust any key in `trusted_public_keys`; if none configured we
         // refuse signed entries but allow unsigned ones iff !require_signatures.
         if !entry.signature.is_empty() {
-            if entry.signer_fingerprint.is_empty() {
+            if entry.signer_public_key.is_empty() && entry.signer_fingerprint.is_empty() {
                 return Err(SkillMarketError::SignatureInvalid(
-                    "signature present but signer_fingerprint missing".into(),
+                    "signature present but signer key missing".into(),
                 ));
             }
+            // 真实 Ed25519 验签（不是 SipHash/HMAC stub）。
+            // 签名 scope 与字段文档一致：hex(metadata_json)+"|"+hex(checksum)。
+            // public key = `signer_public_key`(hex 32B) 或 `signer_fingerprint`；
+            // 必须 ∈ `trusted_public_keys`. 无 trusted key -> 拒绝 signed entry.
             let trusted = &self.config.trusted_public_keys;
-            if !trusted.iter().any(|k| k == &entry.signer_fingerprint) {
+            let key_hex = if !entry.signer_public_key.is_empty() {
+                &entry.signer_public_key
+            } else {
+                &entry.signer_fingerprint
+            };
+            let key_bytes = hex::decode(key_hex).map_err(|e| {
+                SkillMarketError::SignatureInvalid(format!("invalid public key hex: {e}"))
+            })?;
+            let key_array: [u8; 32] = key_bytes.as_slice().try_into().map_err(|_| {
+                SkillMarketError::SignatureInvalid("public key must be 32 bytes".into())
+            })?;
+            let verifying_key =
+                ed25519_dalek::VerifyingKey::from_bytes(&key_array).map_err(|e| {
+                    SkillMarketError::SignatureInvalid(format!("invalid public key: {e}"))
+                })?;
+            // trusted check：key_hex ∈ trusted_public_keys (hex)
+            if !trusted.iter().any(|k| k.eq_ignore_ascii_case(key_hex)) {
                 return Err(SkillMarketError::SignatureInvalid(format!(
-                    "signer fingerprint {} not in trusted set",
-                    entry.signer_fingerprint
+                    "public key {} not in trusted set",
+                    key_hex
                 )));
             }
-            // HMAC-SHA256 stub over (metadata|checksum) — production
-            // would use a proper Ed25519 verify. The fingerprint check
-            // remains the primary trust gate; this prevents payload
-            // tampering even without a full crypto dep.
-            use std::collections::hash_map::DefaultHasher;
-            use std::hash::{Hash, Hasher};
-            let mut hasher = DefaultHasher::new();
-            entry.metadata.id.hash(&mut hasher);
-            entry.metadata.version.hash(&mut hasher);
-            entry.checksum.hash(&mut hasher);
-            let expected = format!("{:016x}", hasher.finish());
-            if entry.signature != expected {
-                return Err(SkillMarketError::SignatureInvalid(format!(
-                    "signature mismatch: expected {expected}"
-                )));
-            }
+            let sig_bytes = hex::decode(&entry.signature).map_err(|e| {
+                SkillMarketError::SignatureInvalid(format!("invalid signature hex: {e}"))
+            })?;
+            let signature = ed25519_dalek::Signature::from_slice(&sig_bytes).map_err(|e| {
+                SkillMarketError::SignatureInvalid(format!("invalid signature: {e}"))
+            })?;
+            let metadata_json = serde_json::to_vec(&entry.metadata).map_err(|e| {
+                SkillMarketError::SignatureInvalid(format!("metadata serialize: {e}"))
+            })?;
+            let signed_payload = format!(
+                "{}|{}",
+                hex::encode(metadata_json),
+                hex::encode(entry.checksum.as_bytes())
+            );
+            use ed25519_dalek::Verifier;
+            verifying_key.verify(signed_payload.as_bytes(), &signature).map_err(|_| {
+                SkillMarketError::SignatureInvalid("Ed25519 verification failed".into())
+            })?;
         } else if self.config.require_signatures {
             return Err(SkillMarketError::SignatureInvalid(
                 "unsigned entry rejected (require_signatures=true)".into(),
@@ -434,6 +460,7 @@ mod tests {
             checksum: "abc".into(),
             signature: String::new(),
             signer_fingerprint: String::new(),
+            signer_public_key: String::new(),
             size_bytes: 0,
             downloads: 0,
             rating: 0.0,
