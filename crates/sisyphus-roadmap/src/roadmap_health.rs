@@ -19,6 +19,23 @@ impl RoadmapManager {
         let value = serde_json::to_value(outcome)?;
         self.store.set_state_json(&outcome.project_id, &key, value).await?;
 
+        // 同时写入 SQL `execution_outcomes`，供 `get_bottleneck_goals` 使用。
+        // per `(project,milestone,phase,goal)` 保留最近一次；目标不存在时 OR IGNORE，
+        // **不破坏** MfsStore 写入。不改变 `get_outcomes` / progress 语义。
+        self.sql_store
+            .record_execution_outcome(
+                &outcome.goal_id,
+                &outcome.project_id,
+                &outcome.milestone_id,
+                &outcome.phase_id,
+                outcome.success,
+                outcome.actual_cost,
+                outcome.duration_secs,
+                outcome.timestamp as i64,
+            )
+            .await
+            .map_err(|e| RoadmapError::Internal(e.to_string()))?;
+
         // 更新结果索引（(project,ms,ph,goal) 元组的去重列表）
         let idx_key = format!("roadmap:outcomes:{}", outcome.project_id);
         let mut ids: Vec<String> =

@@ -414,6 +414,66 @@ impl RoadmapSqlStore {
 
     // ── Analytics Queries (The "Reason" for structured storage) ────────────────
 
+    /// Record one execution outcome into the SQL `execution_outcomes` table.
+    ///
+    /// `RoadmapManager::record_outcome` 同时保留 MfsStore 的 latest-per-tuple 语义；
+    /// 这里为 analytics 写入 SQL。语义选择：**per `(project,milestone,phase,goal)` 保留最近一次**
+    ///（`DELETE` + `INSERT` 事务），与 `record_outcome` 文档一致；**不是 append-all**。
+    ///
+    /// `execution_outcomes` 对 `(goal_id, project_id)` 有 FK；目标不存在时
+    /// `INSERT OR IGNORE` 不写、不破坏 `record_outcome` 的 MfsStore 写入。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_execution_outcome(
+        &self,
+        goal_id: &str,
+        project_id: &str,
+        milestone_id: &str,
+        phase_id: &str,
+        success: bool,
+        cost: f64,
+        duration_secs: f64,
+        timestamp: i64,
+    ) -> Result<()> {
+        // FK (goal_id, project_id) -> goals；目标不存在则跳过 SQL
+        let exists: Option<(i64,)> =
+            sqlx::query_as("SELECT 1 FROM goals WHERE id = ? AND project_id = ?")
+                .bind(goal_id)
+                .bind(project_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        if exists.is_none() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(
+            "DELETE FROM execution_outcomes
+             WHERE goal_id = ? AND project_id = ? AND milestone_id = ? AND phase_id = ?",
+        )
+        .bind(goal_id)
+        .bind(project_id)
+        .bind(milestone_id)
+        .bind(phase_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO execution_outcomes
+             (goal_id, project_id, milestone_id, phase_id, success, cost, duration, timestamp)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(goal_id)
+        .bind(project_id)
+        .bind(milestone_id)
+        .bind(phase_id)
+        .bind(success)
+        .bind(cost)
+        .bind(duration_secs)
+        .bind(timestamp)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Directly find goals that are bottlenecks (high failure rate) using SQL.
     pub async fn get_bottleneck_goals(&self, min_failures: i64) -> Result<Vec<(String, i64)>> {
         let rows = sqlx::query_as::<_, (String, i64)>(
@@ -484,5 +544,71 @@ mod list_projects_tests {
 
         let ids = store.list_projects().await.unwrap();
         assert_eq!(ids, vec!["a".to_string(), "b".to_string(), "c".to_string()]);
+    }
+}
+
+#[cfg(test)]
+mod execution_outcomes_tests {
+    use super::*;
+    use sisyphus_types::{GoalRef, Milestone, MilestoneStatus, Phase, Project};
+
+    async fn store_with_goal() -> RoadmapSqlStore {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        let store = RoadmapSqlStore::new(pool).await.unwrap();
+        store.init_schema().await.unwrap();
+        store.insert_project(&Project::new("p".into(), "p".into(), String::new())).await.unwrap();
+        store
+            .insert_milestone_tree(
+                "p",
+                &Milestone {
+                    id: "m".into(),
+                    name: "m".into(),
+                    phases: vec![Phase {
+                        id: "ph".into(),
+                        name: "ph".into(),
+                        goals: vec![GoalRef {
+                            goal_id: "g".into(),
+                            description: String::new(),
+                            status: MilestoneStatus::Pending,
+                        }],
+                        depends_on: vec![],
+                    }],
+                    status: MilestoneStatus::Pending,
+                },
+            )
+            .await
+            .unwrap();
+        store
+    }
+
+    #[tokio::test]
+    async fn record_execution_outcome_and_get_bottleneck() {
+        let store = store_with_goal().await;
+
+        // no goal -> skip SQL, no FK error
+        store
+            .record_execution_outcome("missing", "p", "m", "ph", false, 1.0, 1.0, 0)
+            .await
+            .unwrap();
+
+        // latest-per-tuple wins: record failure then success for same tuple; then failure for same goal other phase
+        store.record_execution_outcome("g", "p", "m", "ph", false, 1.0, 1.0, 1).await.unwrap();
+        store.record_execution_outcome("g", "p", "m", "ph", true, 1.0, 1.0, 2).await.unwrap();
+
+        // currently latest=success -> no bottleneck at min_failures=1
+        assert!(store.get_bottleneck_goals(1).await.unwrap().is_empty());
+
+        // make it failure again
+        store.record_execution_outcome("g", "p", "m", "ph", false, 1.0, 1.0, 3).await.unwrap();
+        let b = store.get_bottleneck_goals(1).await.unwrap();
+        assert_eq!(b, vec![("g".to_string(), 1)]);
+
+        // non-existent goal didn't write
+        let n: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM execution_outcomes WHERE goal_id='missing'")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(n, 0);
     }
 }
