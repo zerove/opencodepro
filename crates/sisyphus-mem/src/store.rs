@@ -1098,6 +1098,7 @@ impl MfsStore {
         if success_only {
             query_str.push_str(" AND outcome_success = 1");
         }
+        query_str.push_str(" ORDER BY timestamp DESC");
 
         let mut query = sqlx::query_as::<_, ExperienceRowTuple>(&query_str);
 
