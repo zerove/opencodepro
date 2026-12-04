@@ -348,6 +348,10 @@ registry）。未放宽断言、未跳过测试。
 breaking changes 影响（移除 AdoptOpenJDK、`jdkFile` → `jdk-file`）。变更仅
 `ci.yml` 一行，由 `Toolchain E2E (go/python/maven)` job 验证。
 
+验证：远程 CI run `47403483829`（`34fe151a`）的
+`Toolchain E2E (go/python/maven)` job 成功——Maven 探针在 v6 下正常安装
+JDK 17 并完成编译/测试。
+
 ### 8.3 P4：sandboxd 集成测试定向重复扫描
 
 sandboxd 有 12 个真实 spawn daemon + wasmtime 的集成用例，其中 wall-clock
@@ -366,5 +370,23 @@ sandboxd 有 12 个真实 spawn daemon + wasmtime 的集成用例，其中 wall-
 
 - 单次运行：12/12 通过（构建 3m23s，测试 20.2s）；
 - `make scan-flaky-sandboxd ROUNDS=8`：8 轮串行全部通过，206s（约 25.7s/轮）；
+- 默认 lib 套件回归（`_integration_binaries` 重构后）：`--suite lib
+  --rounds 1`，16 个 crate 全部通过，45s；
+- 远程 Flaky Scan run `47403508770`（`workflow_dispatch`，rounds=4）：
+  `Sandboxd integration flaky scan` job 成功——构建约 96s，4 轮串行约
+  101s（约 25s/轮），全部通过；Summary step 正常输出，失败上传 step 按
+  预期跳过（无失败）；
 - 默认 lib 扫描对 sandboxd 的排除保持不变（构建内存约束真实存在），新 job
   只构建这一个 crate，不触碰 workspace 全量构建。
+
+### 8.4 远程 CI 汇总
+
+- CI run `47403483829`（`34fe151a`，P3+P4）：最终 **success**。首轮
+  `Build (macOS)` 未分配到 runner（`runner_name` 为空、无任何 step 记录），
+  排队 15 分钟后被 GitHub 取消——基础设施问题，与变更无关；`gh run rerun
+  --failed` 重跑后该 job 成功。`Release` job 按设计跳过（非 tag 推送）。
+- Flaky Scan run `47403508770`（`workflow_dispatch`，rounds=4）：三个 job
+  （lib / bridge / sandboxd）全部 success。
+- 注：P2 单独的 run `47401708212` 也遇到同一次 macOS runner 取消；其
+  `Audit sources` 与 `Toolchain E2E` 等 job 均成功，且后续 run `47403483829`
+  已包含 P2 全部变更并通过。
