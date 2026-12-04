@@ -383,7 +383,13 @@ mod security_tests {
     /// 改为 argv 传参后，元字符只会被当成普通文件名字符。
     #[tokio::test]
     async fn git_blame_does_not_execute_shell_metacharacters_in_path() {
-        let marker = std::env::temp_dir().join("sisyphus_blame_injection_marker");
+        // 固定 marker 名在并发实例下会互踩：另一个实例的
+        // `remove_file` 可能删掉本实例刚 touch 的标记，或反之。
+        // 加 pid 让每个进程用自己的 marker。
+        let marker = std::env::temp_dir().join(format!(
+            "sisyphus_blame_injection_marker_{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&marker);
 
         let hostile_path = format!("nonexistent; touch {}", marker.display());

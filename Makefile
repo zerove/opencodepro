@@ -345,6 +345,15 @@ audit-ignored:
 audit-test-state:
 	@python3 scripts/audit_test_global_state.py
 
+# 测试固定可写路径审计：写调用（fs::write/create_dir/remove_dir_all/...）
+# 的路径必须唯一化（tempdir/pid/时间戳）。相对路径写入会落在 crate 根，
+# 并发实例互踩；断言 panic 时 cleanup 被跳过，文件残留在源码树。
+# 本项目已因此付出三次实价：router_test 的相对路径、handle_metrics 的
+# 固定 temp 目录、cluster_integration 的 per-node meta 目录污染（1f14374e）。
+audit-test-paths:
+	@python3 scripts/audit_test_paths.py
+	@python3 scripts/audit_test_paths.py --self-check
+
 # workflow 引用审计：检测引用了未声明 id 的 step。
 # GitHub 只为显式声明 id 的 step 暴露 outputs，无来源的引用会**静默**
 # 展开成空字符串——不会让 CI 变红，只在渲染结果里表现为空链接或缺值。
@@ -421,7 +430,7 @@ audit-links:
 	@python3 scripts/audit_links.py --self-check
 
 # 全部结构审计（不需编译）
-audit: audit-orphans audit-ignored audit-test-state audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool
+audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool
 
 # 版本 bump 脚本的判别用例。版本号在仓库里出现上百处（27 个 [package]
 # version + 内部 path 依赖约束；精确计数以脚本输出为准），手改必漏；而脚本
@@ -431,7 +440,7 @@ version-tool:
 	@python3 scripts/bump_version.py --check
 	@python3 scripts/bump_version.py --self-check
 
-.PHONY: audit-orphans audit-ignored audit-test-state audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
+.PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
 
 # 统一 bump workspace 版本号（[package] version + 内部 path 依赖约束）。
 # 先 --dry-run 看改动，再实际写入，最后 `make release-check` 复核。

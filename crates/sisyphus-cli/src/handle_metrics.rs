@@ -167,38 +167,35 @@ mod tests {
 
     #[test]
     fn aggregates_records_from_directory() {
-        let dir = std::env::temp_dir().join("sisyphus_metrics_records_test");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("创建目录");
+        // 唯一临时目录：固定名在并发实例下会互踩（一个实例的
+        // remove_dir_all 会删掉另一个正在写的目录）。
+        let tmp = tempfile::tempdir().expect("创建临时目录");
+        let dir = tmp.path();
 
-        write_record(&dir, "t1", "pass", true, true, 0);
-        write_record(&dir, "t2", "fail", false, false, 1);
+        write_record(dir, "t1", "pass", true, true, 0);
+        write_record(dir, "t2", "fail", false, false, 1);
 
-        let metrics = aggregate_dir(&dir).unwrap();
+        let metrics = aggregate_dir(dir).unwrap();
         assert_eq!(metrics.total, 2);
         assert_eq!(metrics.passed, 1);
         assert_eq!(metrics.failed, 1);
         assert_eq!(metrics.success_rate, Some(0.5));
         assert_eq!(metrics.fix_rate, Some(0.0));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn aggregates_records_recursively_after_rotation() {
         // §6 轮转：记录按月份落入 records/YYYY-MM/ 子目录后，聚合仍须全量计入。
-        let dir = std::env::temp_dir().join("sisyphus_metrics_rotated_test");
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().expect("创建临时目录");
+        let dir = tmp.path();
         std::fs::create_dir_all(dir.join("2026-11")).expect("创建轮转子目录");
 
-        write_record(&dir, "t0", "pass", true, true, 0);
+        write_record(dir, "t0", "pass", true, true, 0);
         write_record(&dir.join("2026-11"), "t1", "fail", true, false, 1);
 
-        let metrics = aggregate_dir(&dir).unwrap();
+        let metrics = aggregate_dir(dir).unwrap();
         assert_eq!(metrics.total, 2);
         assert_eq!(metrics.passed, 1);
         assert_eq!(metrics.failed, 1);
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

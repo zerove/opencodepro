@@ -161,6 +161,17 @@ make scan-flaky-bridge   # bridge no-sandbox 集成测试重复扫描（8 个测
   spawn 必须走 `spawn_in_scope`/`attach_scope`，或带 reason 的
   `// usage-scope: entry:<reason>` / `// usage-scope: no-llm:<reason>` marker；
   空 reason 视为未声明。该门禁随本次落地，共纳入 20 个文件（comment-only 变更）。
+- **测试固定可写路径已门禁**：`scripts/audit_test_paths.py`
+  （`make audit-test-paths`，CI `Audit sources`）要求测试中的写调用
+  （`fs::write` / `create_dir(_all)` / `remove_dir(_all)` / `File::create` /
+  `fs::copy` / `fs::rename`）路径含唯一化成分（`tempdir()` / `process::id()` /
+  `SystemTime` / `rand` / `uuid`），或路径来自 `tempdir()` 的 let 链。
+  相对路径写入会落在 **crate 根**，并发实例互踩、断言 panic 时残留源码树；
+  固定临时名在并发实例下会互相删除对方目录。真实案例：`router_test.rs` 的
+  `"test_router_verify.txt"`、`handle_metrics.rs` 的
+  `temp_dir().join("sisyphus_metrics_records_test")`、`cluster_integration`
+  的 per-node meta 目录（`1f14374e`）。函数参数等静态无法判定的路径不报；
+  负向测试可用 `// audit-test-paths: <理由>` 行级豁免（空理由无效）。
 - **`cargo test-all` 不等于完整 workspace 验收**：该 alias 显式
   `--exclude sisyphus-bridge --exclude sisyphus-sandbox --exclude
   sisyphus-sandboxd --exclude sisyphus-tests`（见 `.cargo/config.toml`），

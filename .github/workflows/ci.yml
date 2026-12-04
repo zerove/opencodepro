@@ -71,6 +71,13 @@ jobs:
         run: python3 scripts/audit_ignored.py
       - name: Audit process-global state in tests
         run: python3 scripts/audit_test_global_state.py
+      # 测试固定可写路径门禁：写调用（fs::write/create_dir/remove_dir_all/...）
+      # 的路径必须唯一化（tempdir/pid/时间戳）。相对路径会写进 crate 根，
+      # 并发实例互踩；断言 panic 时 cleanup 被跳过，文件残留在源码树。
+      - name: Audit fixed writable paths in tests
+        run: |
+          python3 scripts/audit_test_paths.py
+          python3 scripts/audit_test_paths.py --self-check
       # TODO 勾选门禁：`- [x]` 声明「已验证」，必须附可解析证据（真实存在且
       # 未被 #[ignore] 的测试、真实存在的 make 目标或脚本）。本项目栽过的
       # 那一跤是 9.1 被勾选「完成」而生产链路从未跑通——靠人记拦不住。
