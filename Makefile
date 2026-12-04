@@ -84,7 +84,7 @@ TOOLS_PACKAGES = \
 
 HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 
-.PHONY: all check-all build-all test-all test-all-chunk test-all-chunk-reset test-chunk-selfcheck scan-flaky flaky-replay rustc-abort-forensics
+.PHONY: all check-all build-all test-all test-all-chunk test-all-chunk-reset test-chunk-selfcheck scan-flaky scan-flaky-bridge flaky-replay rustc-abort-forensics
 .PHONY: check-bridge build-bridge test-bridge check-bridge-160
 .PHONY: check-bridge-nosandbox test-bridge-nosandbox
 .PHONY: check-sandbox build-sandboxd test-sandbox check-sandboxd test-sandboxd test-tests check-tests
@@ -228,6 +228,17 @@ scan-flaky:
 	CARGO_BUILD_JOBS=1 cargo test --workspace --lib --no-run \
 		--exclude sisyphus-bridge --exclude sisyphus-sandboxd --exclude sisyphus-sandbox
 	python3 scripts/scan_flaky.py --rounds $(or $(ROUNDS),16)
+
+# bridge 集成测试单独扫描：`--no-default-features` 的 8 个测试文件与 ci.yml
+# 的 "Bridge Integration Tests (no sandbox)" 保持同一清单；构建（含产物定位）
+# 由脚本内部完成，无需先手动 cargo test --no-run。
+#
+# 用法：make scan-flaky-bridge ROUNDS=16
+scan-flaky-bridge:
+	python3 scripts/scan_flaky.py --suite bridge-integration \
+		--rounds $(or $(ROUNDS),16) \
+		--jobs $(or $(JOBS),2) \
+		--threads $(or $(THREADS),4)
 
 # 仅重跑上次扫描抓到的失败现场（现场已落盘，不必重新扫描）。
 flaky-replay:

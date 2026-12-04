@@ -13,9 +13,15 @@
 本脚本重复采样，把"偶尔红"变成可度量的数字。
 
 用法：
-    python3 scripts/scan_flaky.py                # 默认 16 轮
-    python3 scripts/scan_flaky.py --rounds 40    # 提高采样
-    python3 scripts/scan_flaky.py --keep-going   # 某 crate 失败后继续跑完其余 crate
+    python3 scripts/scan_flaky.py                    # 默认：lib 测试 16 轮
+    python3 scripts/scan_flaky.py --rounds 40        # 提高采样
+    python3 scripts/scan_flaky.py --keep-going       # 失败后继续跑完其余二进制
+    python3 scripts/scan_flaky.py --suite bridge-integration   # bridge 集成测试
+
+为什么单独有 bridge 集成套件：`SLOW_CRATES` 排除了 sisyphus-bridge 的 **lib**
+测试（依赖 sandboxd 二进制），但 `--no-default-features` 的 8 个集成测试
+文件是 CI 的正式覆盖项。2026-12 的一次真实失败（cluster_integration 的
+meta 目录跨用例污染）正是单次 CI 才暴露、旧扫描从未覆盖的盲区。
 
 CI：.github/workflows/flaky-scan.yml 每天定时（UTC 06:00）并支持手动触发，
 手动时可调 rounds/jobs。该 job 刻意**不**挂在 PR 上——受控 runner 负载稳定，
@@ -55,7 +61,25 @@ SLOW_CRATES = {
     "sisyphus_bridge",
 }
 
-# 单个测试二进制的超时（秒）。留足余量：慢 crate 已被排除。
+# bridge 的 `--no-default-features` 集成测试（与 ci.yml 的
+# "Bridge Integration Tests (no sandbox)" job 保持同一清单）。
+# 单独成 suite 而不是塞进 workspace_lib_binaries()：
+#   - bridge 的 lib 测试依赖 sandboxd 守护进程，必须留在 SLOW_CRATES；
+#   - 这些是 **test target**（tests/*.rs），不是 lib 测试二进制，
+#     workspace_lib_binaries() 的 crate 名正则匹配不到它们。
+BRIDGE_INTEGRATION_TESTS = [
+    "bridge_integration_test",
+    "anti_entropy_integration",
+    "cluster_integration",
+    "chaos_extended",
+    "chaos_partition_convergence",
+    "webui_contract",
+    "cognitive_trace_rest_test",
+    "hook_overhead",
+]
+
+# 单个测试二进制的超时（秒）。留足余量：慢 crate 已被排除；
+# bridge 最慢的集成文件单次实测约 28s。
 PER_RUN_TIMEOUT = 180
 
 
@@ -162,18 +186,94 @@ def workspace_lib_binaries(target_dir: str):
     return sorted(out)
 
 
+def bridge_integration_binaries():
+    """构建并返回 bridge 的 8 个集成测试二进制：[(binary, crate_root)]。
+
+    与 workspace_lib_binaries() 按文件名/mtime 猜测不同，这里解析
+    `cargo test --no-run --message-format=json` 的 compiler-artifact 消息：
+    executable 字段就是 cargo 即将运行的绝对路径，不会扫到历史残留产物，
+    也不会因为 `-<hash>` 后缀匹配到 `.d` 依赖文件（实测按文件名 glob 会把
+    `.d` 当成二进制，报 Permission denied / 不可执行）。
+
+    任何一步失败都返回空列表（main 会以退出码 2 失败），绝不静默跳过。
+    """
+    cmd = ["cargo", "test", "-p", "sisyphus-bridge", "--no-default-features"]
+    for name in BRIDGE_INTEGRATION_TESTS:
+        cmd += ["--test", name]
+    cmd += ["--no-run", "--message-format=json"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+    except subprocess.TimeoutExpired:
+        print("构建 bridge 集成测试超时（1800s）", file=sys.stderr)
+        return []
+    if proc.returncode != 0:
+        print("构建 bridge 集成测试失败：\n%s" % proc.stderr[-4000:], file=sys.stderr)
+        return []
+
+    executables = {}
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if msg.get("reason") != "compiler-artifact":
+            continue
+        target = msg.get("target") or {}
+        executable = msg.get("executable")
+        name = target.get("name")
+        if executable and name in BRIDGE_INTEGRATION_TESTS:
+            executables[name] = executable
+
+    missing = [n for n in BRIDGE_INTEGRATION_TESTS if n not in executables]
+    if missing:
+        print("cargo 未产出以下测试二进制：%s" % ", ".join(missing), file=sys.stderr)
+        return []
+
+    meta = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    crate_root = None
+    for pkg in json.loads(meta.stdout)["packages"]:
+        if pkg["name"] == "sisyphus-bridge":
+            crate_root = os.path.dirname(pkg["manifest_path"])
+            break
+    if crate_root is None:
+        print("cargo metadata 里找不到 sisyphus-bridge 包", file=sys.stderr)
+        return []
+    # cargo test 的测试进程 cwd = 包根（见 workspace_lib_binaries 的说明）。
+    return sorted((executables[n], crate_root) for n in BRIDGE_INTEGRATION_TESTS)
+
+
 def run_once(binary: str, threads: int, cwd: str):
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [binary, "--test-threads", str(threads)],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=PER_RUN_TIMEOUT,
             cwd=cwd,
         )
+    except OSError as exc:
+        return 1, "harness error: %r" % (exc,)
+    try:
+        stdout, stderr = proc.communicate(timeout=PER_RUN_TIMEOUT)
+        return proc.returncode, (stdout or "") + (stderr or "")
     except subprocess.TimeoutExpired:
-        return 124, "TIMEOUT after %ds" % PER_RUN_TIMEOUT
-    return proc.returncode, (proc.stdout + proc.stderr)
+        # 超时现场必须保留：libtest 会先打印 `test <name> ... ` 再等结果，
+        # 丢掉输出就只剩「TIMEOUT」，无法判断卡在哪个用例。
+        proc.kill()
+        stdout, stderr = proc.communicate()
+        return 124, "TIMEOUT after %ds\n%s%s" % (
+            PER_RUN_TIMEOUT,
+            stdout or "",
+            stderr or "",
+        )
 
 
 def failed_tests(output: str):
@@ -186,23 +286,60 @@ def failed_tests(output: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument(
+        "--suite",
+        choices=["lib", "bridge-integration"],
+        default="lib",
+        help="lib=各 crate 的 lib 测试二进制（默认）；"
+             "bridge-integration=bridge 的 8 个 --no-default-features 集成测试",
+    )
     ap.add_argument("--rounds", type=int, default=16, help="每个二进制重复次数")
-    ap.add_argument("--threads", type=int, default=16, help="每个二进制的测试线程数")
-    ap.add_argument("--jobs", type=int, default=4, help="同时压测几个二进制")
+    ap.add_argument(
+        "--threads",
+        type=int,
+        default=None,
+        help="每个二进制的测试线程数（默认 lib=16，bridge-integration=4）",
+    )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=None,
+        help="同时压测几个二进制（默认 lib=4，bridge-integration=2）",
+    )
     ap.add_argument("--keep-going", action="store_true", help="失败后继续扫完其余二进制")
     args = ap.parse_args()
+    if args.threads is None:
+        args.threads = 4 if args.suite == "bridge-integration" else 16
+    if args.jobs is None:
+        args.jobs = 2 if args.suite == "bridge-integration" else 4
 
-    target_dir = os.environ.get("CARGO_TARGET_DIR", "target")
-    binaries = workspace_lib_binaries(target_dir)
+    if args.suite == "bridge-integration":
+        binaries = bridge_integration_binaries()
+        build_hint = "cargo test -p sisyphus-bridge --no-default-features --no-run"
+    else:
+        binaries = workspace_lib_binaries(os.environ.get("CARGO_TARGET_DIR", "target"))
+        build_hint = "cargo test --workspace --lib --no-run"
     if not binaries:
         # 扫描不到任何二进制时必须失败。若返回 0，CI 会把"根本没跑"
         # 误读成"全部通过"——这是最危险的假绿灯。
-        print("未找到测试二进制；先运行 `cargo test --workspace --lib --no-run`",
-              file=sys.stderr)
+        print(
+            "未找到测试二进制（suite=%s）；先运行 `%s`" % (args.suite, build_hint),
+            file=sys.stderr,
+        )
         return 2
 
-    print("参与扫描: %d 个 crate × %d 轮（已排除 %d 个慢 crate）"
-          % (len(binaries), args.rounds, len(SLOW_CRATES)), flush=True)
+    if args.suite == "bridge-integration":
+        print(
+            "参与扫描: %d 个 bridge 集成测试二进制 × %d 轮"
+            % (len(binaries), args.rounds),
+            flush=True,
+        )
+    else:
+        print(
+            "参与扫描: %d 个 crate × %d 轮（已排除 %d 个慢 crate）"
+            % (len(binaries), args.rounds, len(SLOW_CRATES)),
+            flush=True,
+        )
 
     failures = {}          # binary -> {round_index: output}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:

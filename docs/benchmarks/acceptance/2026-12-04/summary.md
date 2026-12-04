@@ -3,6 +3,7 @@
 > 采集日期：2026-12-04（本地）
 > 被测代码：`1f14374e`（`master`；本轮含 `69af70b4` / `c04bc97d` /
 > `daee1e7e` / `df20fc17` / `1f14374e`）
+> 2026-12-05 后续：P0 工具链验证 + P1 bridge flaky 覆盖，见 §7
 > 环境：Linux x86_64；Rust 工具链由仓库 `rust-toolchain.toml` 固定；
 > 本地 Go 1.27.4（CI 固定 Go 1.22）
 
@@ -14,6 +15,7 @@
 | provider 失败路径（无真实端点） | **PASS** | `PASS=5 FAIL=0 SKIP=2`，exit 0 |
 | provider 全链路（需鉴权 mock） | **PASS**（仅 mock） | `PASS=12 FAIL=0 SKIP=0`，exit 0 |
 | sandboxd fuel 时序 flaky 修复 | **PASS** | 集成测试 12/12，含目标用例 |
+| bridge 集成测试重复扫描（新增，见 §7） | **PASS** | 8 个二进制 × 3 轮，1m15s；发现并修复 registry 外部网络依赖 |
 | 远程 CI | **PASS** | run `47359039834`（`1f14374e`）`success`；中途 run `47351164728` 暴露测试隔离缺陷，已修复并复验 |
 | 真实云端 provider acceptance | **BLOCKED** | 无真实 endpoint/key/model，未执行 |
 
@@ -214,3 +216,76 @@ success，dashboard 产物实际未生成。同脚本另有两处缺陷：读取
    安装 ollama 属于系统变更，未执行。
 3. **macOS runner 容量**：属于 GitHub 托管基础设施波动，已在 attempt 3 通过；
    若再现，只重跑失败 job，不据此判定代码失败。
+
+## 7. 2026-12-05 后续：P0 工具链验证 + P1 bridge flaky 覆盖
+
+### 7.1 P0 工具链一致性
+
+此前 `AGENTS.md` 记录 `nightly-2026-08-08` 因 TLS 失败未安装、与 stable
+`1.100.0` 的一致性未验证。2026-12-05 已安装并实测：
+
+```text
+env -u RUSTUP_TOOLCHAIN rustc --version            # 1.99.0-nightly (771916f90 2026-08-08)
+env -u RUSTUP_TOOLCHAIN cargo fmt --all --check    # exit 0
+RUSTUP_TOOLCHAIN=1.100.1 cargo fmt --all --check   # exit 0
+```
+
+同时修正两处过时说明：
+
+- `rust-toolchain.toml`：删除「日期必须与 ci.yml fmt job 的 `toolchain:`
+  输入同步」的旧说法；实际由 `.github/actions/setup-rust` 读取本文件，
+  工具链只有一个来源。
+- `AGENTS.md`：把「1.100.0 未验证」改为已实测结论。
+
+### 7.2 P1 bridge 集成测试纳入 flaky 扫描
+
+`scan_flaky.py` 新增 `--suite bridge-integration`：
+
+- 清单与 ci.yml 的 8 个 `--no-default-features` 集成测试文件一致；
+- 用 `cargo test --no-run --message-format=json` 的 `compiler-artifact`
+  精确取 executable 路径，不靠 mtime/文件名猜测（实测按文件名 glob 会把
+  `.d` 依赖文件当成二进制，报不可执行）；
+- 构建失败或产物缺失返回退出码 2，不假绿；
+- 超时时保留 libtest 部分输出（原实现丢弃现场，只剩 `TIMEOUT`，无法判断
+  卡在哪个用例）。
+
+新增 `flaky-scan.yml` 的 `bridge-integration-scan` job 与
+`make scan-flaky-bridge`。
+
+### 7.3 扫描发现的第二个真实隔离缺陷
+
+首次 2 轮扫描在 `test_negative_install_skill_invalid_name` 超过 180s。
+根因：
+
+- `bridge_integration_test.rs` 的 `setup_bridge_with_kernel()` 使用
+  `Config::default()`，registry URL 是 `https://registry.sisyphus.ai`；
+- `RemoteSkillRegistry::install_skill` 用 `reqwest::Client::new()`（无超时）
+  请求该 URL。本机有 HTTP 代理时每个请求挂 30s，4 个非法名字 = 120s，
+  两个实例并发时超过 180s；
+- CI 无代理、DNS 失败很快，所以单次 CI 一直绿；本地/带代理环境会挂。
+
+本机所有 loopback 端口被黑洞（`curl` 到 `127.0.0.1:1` / `:9` / `:8080`
+均超时），因此不能靠「本地未监听端口」快速失败。修复：测试 setup 把
+`config.registry.registry_url` 设为 `invalid://registry`——reqwest 立即
+拒绝，不产生任何网络请求。`skill_market_rest_test.rs` 的 setup 同样处理
+（`test_search_skills_unreachable_registry_returns_empty` 原本也依赖外部
+registry）。未放宽断言、未跳过测试。
+
+验证：
+
+- 修复前：`test_negative_install_skill_invalid_name` 单跑 120.8s，
+  `test_install_skill_with_dummy_llm` 30.2s；
+- 修复后：两者均约 0.15s；
+- `--suite bridge-integration --rounds 3 --jobs 2 --threads 4`：
+  8 个二进制 × 3 轮全部通过，1m15s；
+- 默认 `--suite lib --rounds 1`：14 个 crate 全部通过；
+- `skill_market_rest_test`：5/5，0.16s；
+- `cargo fmt --all --check`、bridge no-default-features test clippy、
+  `make audit` 全部通过。
+
+### 7.4 未做的生产变更
+
+`RemoteSkillRegistry` 的 `reqwest::Client::new()` 仍无超时：真实用户在坏
+代理/慢 registry 下调用 install/search 仍可能长时间挂起。本次只修测试
+隔离，未改生产行为（功能冻结期）；如需硬化，应单独加 client timeout 并
+补测试。
