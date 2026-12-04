@@ -12,6 +12,7 @@ use sisyphus_bridge_api::cluster_proto::cluster_client::ClusterClient;
 use sisyphus_bridge_api::cluster_proto::cluster_server::ClusterServer;
 use sisyphus_bridge_api::cluster_proto::{ClusterEvent as ProtoEvent, JoinRequest};
 use sisyphus_types::strategy_weights::FederatedStrategyWeights;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -424,16 +425,24 @@ async fn start_sync_node_inner(
 }
 
 /// 测试专用临时目录（避免多个节点污染仓库内的 `.omo/meta`）。
+///
+/// 目录必须**每个节点实例**唯一，而不是按 `node_id + pid` 复用：同一测试
+/// 二进制里多个用例会并行启动 `node-a` / `node-b`，而 `MetaLearner::new`
+/// 会从目录读取已落盘的样本、`record_outcome` 又会写回。共用目录时，别的
+/// 用例写入的样本会累加进本用例的 `uses`，精确断言（如「A 的 depth-first
+/// uses 应为 2」）就会永远等不到——CI 上表现为策略快照等待超时。
+///
+/// 序号 + pid 保证单次运行内唯一；建前清目录，避免 pid 跨进程复用后读到
+/// 上一次运行残留的样本。
 fn temp_meta_dir(node_id: &str) -> String {
-    std::env::temp_dir()
-        .join(format!(
-            "sisyphus-strategy-sync-{}-{}",
-            node_id,
-            std::process::id()
-        ))
-        .to_str()
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| ".omo/meta".to_string())
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "sisyphus-strategy-sync-{node_id}-{}-{seq}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir.to_string_lossy().into_owned()
 }
 
 fn experience(timestamp: u64, text: &str) -> ExperienceTuple {
