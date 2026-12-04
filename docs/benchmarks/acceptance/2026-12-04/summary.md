@@ -1,7 +1,8 @@
 # 单机优先收口验收（2026-12-04）
 
 > 采集日期：2026-12-04（本地）
-> 被测代码：`df20fc17`（`master`，含 `69af70b4` / `c04bc97d` / `daee1e7e`）
+> 被测代码：`1f14374e`（`master`；本轮含 `69af70b4` / `c04bc97d` /
+> `daee1e7e` / `df20fc17` / `1f14374e`）
 > 环境：Linux x86_64；Rust 工具链由仓库 `rust-toolchain.toml` 固定；
 > 本地 Go 1.27.4（CI 固定 Go 1.22）
 
@@ -13,7 +14,7 @@
 | provider 失败路径（无真实端点） | **PASS** | `PASS=5 FAIL=0 SKIP=2`，exit 0 |
 | provider 全链路（需鉴权 mock） | **PASS**（仅 mock） | `PASS=12 FAIL=0 SKIP=0`，exit 0 |
 | sandboxd fuel 时序 flaky 修复 | **PASS** | 集成测试 12/12，含目标用例 |
-| 远程 CI | **PASS** | run `47181309981` attempt 3 `success` |
+| 远程 CI | **PASS** | run `47359039834`（`1f14374e`）`success`；中途 run `47351164728` 暴露测试隔离缺陷，已修复并复验 |
 | 真实云端 provider acceptance | **BLOCKED** | 无真实 endpoint/key/model，未执行 |
 
 **真实 LLM/provider 仍未验证**：mock 与本地服务只覆盖 CLI/配置/HTTP 错误分支，
@@ -134,6 +135,47 @@ test result: ok. 12 passed; 0 failed; 0 ignored
 
 ## 4. 远程 CI
 
+### 4.1 最终 run
+
+run `47359039834`（SHA `1f14374e`）最终 `success`（15m48s）：
+
+- 全部 job 成功；Release 因非 tag push 跳过
+- `Bridge Integration Tests (no sandbox)` 通过（8 个测试文件，含
+  `cluster_integration` 25 例）
+- `Go SDK` 通过，且不再出现 `Restore cache failed: Dependencies file is not
+  found ... go.sum` 警告
+- `Bench Core` 的 `Generate bench dashboard` 与 `Upload bench dashboard
+  artifact` 均成功；上传步骤此时已改为 `if-no-files-found: error`
+- `Build (macOS)` 3m32s、`Build (Windows)` 3m42s、Linux `Build` 2m21s 全部成功
+- Chaos Engineering Test、E2E Smoke 成功
+
+### 4.2 中途失败：测试隔离缺陷（run 47351164728）
+
+run `47351164728`（SHA `1ae93919`）在
+`Bridge Integration Tests (no sandbox)` 失败：
+
+```
+test test_two_node_strategy_weights_propagate_and_merge ... FAILED <20.601s>
+thread '...' panicked at crates/sisyphus-bridge/tests/cluster_integration.rs:1597:6:
+B 收策略快照超时: Elapsed(())
+```
+
+根因不是网络/时序抖动，而是测试共享落盘状态：`temp_meta_dir` 只按
+`node_id + pid` 命名，同一测试二进制内多个用例并行复用 `node-a`，而
+`MetaLearner::new` 会从目录读取已落盘样本、`record_outcome` 会写回。
+三节点策略用例先在 `node-a` 写入 3 条 `depth-first` 样本，两节点用例随后
+加载这些样本再写 2 条，`uses` 变成 5，等待 `uses == 2` 的断言永远不成立。
+本地用 `--test-threads=1` 顺序跑两个用例可稳定复现同一 panic。
+
+修复（`1f14374e`）：每个节点实例使用独立目录（`pid` + 原子序号），建前清空，
+避免 pid 跨进程复用后读到旧样本。未放宽断言、未加重试、未跳过测试。验证：
+
+- 修复前：两用例顺序运行 → `1 passed; 1 failed`，与 CI 同一 panic
+- 修复后：两用例顺序运行 → `2 passed`
+- 完整 `cluster_integration` → `25 passed; 0 failed`，耗时由 21.7s 降至 2.4s
+
+### 4.3 更早的 run
+
 run `47181309981`（SHA `df20fc17`）最终 `success`：
 
 - 非 success / skipped job 数：0
@@ -160,7 +202,8 @@ success，dashboard 产物实际未生成。同脚本另有两处缺陷：读取
 - CI artifact 下载检查：`Benchmarks (16)`、16 行、占位符 0；16 与 CI bench
   过滤条件一致（含 `convergence_ramp/5`、`observe_bulk/1000` 等嵌套 ID）
 - 上传步骤改为 `if-no-files-found: error`：生成步骤仍不阻塞合并，但产物为空
-  会让 job 变红，避免同类失败再次被静默吞掉
+  会让 job 变红，避免同类失败再次被静默吞掉；最终 run `47359039834` 中该步骤
+  为 success，证明正常产物不会被误判
 
 ## 6. 未覆盖与阻塞
 
