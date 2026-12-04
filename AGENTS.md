@@ -115,6 +115,7 @@ cargo build --release -p sisyphus-cli  # 构建 release TUI
 cargo bench -p sisyphus-core   # 认知循环 benchmark
 make scan-flaky          # lib 测试重复扫描（排除 bridge/sandboxd/sandbox）
 make scan-flaky-bridge   # bridge no-sandbox 集成测试重复扫描（8 个测试文件）
+make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，串行）
 ```
 
 ## 备注

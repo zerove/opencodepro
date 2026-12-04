@@ -17,11 +17,18 @@
     python3 scripts/scan_flaky.py --rounds 40        # 提高采样
     python3 scripts/scan_flaky.py --keep-going       # 失败后继续跑完其余二进制
     python3 scripts/scan_flaky.py --suite bridge-integration   # bridge 集成测试
+    python3 scripts/scan_flaky.py --suite sandboxd-integration # sandboxd 集成测试
 
 为什么单独有 bridge 集成套件：`SLOW_CRATES` 排除了 sisyphus-bridge 的 **lib**
 测试（依赖 sandboxd 二进制），但 `--no-default-features` 的 8 个集成测试
 文件是 CI 的正式覆盖项。2026-12 的一次真实失败（cluster_integration 的
 meta 目录跨用例污染）正是单次 CI 才暴露、旧扫描从未覆盖的盲区。
+
+为什么单独有 sandboxd 集成套件：默认扫描的预编译（Makefile）显式排除
+sandboxd——本机 19.5 GiB，构建 -j 2 就可能 OOM。但它有 12 个真实 spawn
+daemon + wasmtime 的集成用例，其中 wall-clock 兜底与 fuel 限额属于时间敏感
+逻辑，恰恰是低频失败的高发区。该套件用 threads=1/jobs=1 串行复跑：并行
+负载会让计时断言测到机器负载而不是代码缺陷，制造假 flaky。
 
 CI：.github/workflows/flaky-scan.yml 每天定时（UTC 06:00）并支持手动触发，
 手动时可调 rounds/jobs。该 job 刻意**不**挂在 PR 上——受控 runner 负载稳定，
@@ -76,6 +83,17 @@ BRIDGE_INTEGRATION_TESTS = [
     "webui_contract",
     "cognitive_trace_rest_test",
     "hook_overhead",
+]
+
+# sandboxd 的集成测试：真实 spawn daemon 二进制 + wasmtime 执行 guest。
+# 单独成 suite 而不是并入默认 lib 扫描：
+#   - 默认扫描的 Makefile 预编译显式排除 sandboxd（本机 19.5 GiB，
+#     构建 -j 2 就可能 OOM）；
+#   - 这里用 jobs=1/threads=1 串行复跑，内存与计时断言都不受并发干扰。
+# `test_wall_clock_bound_*` 是时间敏感用例：并行跑别的测试会让它测到
+# 机器负载而不是 epoch 兜底逻辑，制造假 flaky。
+SANDBOXD_INTEGRATION_TESTS = [
+    "sandboxd_integration_test",
 ]
 
 # 单个测试二进制的超时（秒）。留足余量：慢 crate 已被排除；
@@ -186,8 +204,10 @@ def workspace_lib_binaries(target_dir: str):
     return sorted(out)
 
 
-def bridge_integration_binaries():
-    """构建并返回 bridge 的 8 个集成测试二进制：[(binary, crate_root)]。
+def _integration_binaries(
+    package: str, tests: list[str], extra_args: tuple[str, ...] = ()
+) -> list[tuple[str, str]]:
+    """构建并返回指定包的集成测试二进制：[(binary, crate_root)]。
 
     与 workspace_lib_binaries() 按文件名/mtime 猜测不同，这里解析
     `cargo test --no-run --message-format=json` 的 compiler-artifact 消息：
@@ -197,17 +217,20 @@ def bridge_integration_binaries():
 
     任何一步失败都返回空列表（main 会以退出码 2 失败），绝不静默跳过。
     """
-    cmd = ["cargo", "test", "-p", "sisyphus-bridge", "--no-default-features"]
-    for name in BRIDGE_INTEGRATION_TESTS:
+    cmd = ["cargo", "test", "-p", package, *extra_args]
+    for name in tests:
         cmd += ["--test", name]
     cmd += ["--no-run", "--message-format=json"]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
     except subprocess.TimeoutExpired:
-        print("构建 bridge 集成测试超时（1800s）", file=sys.stderr)
+        print("构建 %s 集成测试超时（1800s）" % package, file=sys.stderr)
         return []
     if proc.returncode != 0:
-        print("构建 bridge 集成测试失败：\n%s" % proc.stderr[-4000:], file=sys.stderr)
+        print(
+            "构建 %s 集成测试失败：\n%s" % (package, proc.stderr[-4000:]),
+            file=sys.stderr,
+        )
         return []
 
     executables = {}
@@ -224,10 +247,10 @@ def bridge_integration_binaries():
         target = msg.get("target") or {}
         executable = msg.get("executable")
         name = target.get("name")
-        if executable and name in BRIDGE_INTEGRATION_TESTS:
+        if executable and name in tests:
             executables[name] = executable
 
-    missing = [n for n in BRIDGE_INTEGRATION_TESTS if n not in executables]
+    missing = [n for n in tests if n not in executables]
     if missing:
         print("cargo 未产出以下测试二进制：%s" % ", ".join(missing), file=sys.stderr)
         return []
@@ -240,14 +263,26 @@ def bridge_integration_binaries():
     )
     crate_root = None
     for pkg in json.loads(meta.stdout)["packages"]:
-        if pkg["name"] == "sisyphus-bridge":
+        if pkg["name"] == package:
             crate_root = os.path.dirname(pkg["manifest_path"])
             break
     if crate_root is None:
-        print("cargo metadata 里找不到 sisyphus-bridge 包", file=sys.stderr)
+        print("cargo metadata 里找不到 %s 包" % package, file=sys.stderr)
         return []
     # cargo test 的测试进程 cwd = 包根（见 workspace_lib_binaries 的说明）。
-    return sorted((executables[n], crate_root) for n in BRIDGE_INTEGRATION_TESTS)
+    return sorted((executables[n], crate_root) for n in tests)
+
+
+def bridge_integration_binaries():
+    """bridge 的 8 个 `--no-default-features` 集成测试二进制。"""
+    return _integration_binaries(
+        "sisyphus-bridge", BRIDGE_INTEGRATION_TESTS, ("--no-default-features",)
+    )
+
+
+def sandboxd_integration_binaries():
+    """sandboxd 的集成测试二进制（真实 daemon 子进程 + wasmtime 执行）。"""
+    return _integration_binaries("sisyphus-sandboxd", SANDBOXD_INTEGRATION_TESTS)
 
 
 def run_once(binary: str, threads: int, cwd: str):
@@ -288,34 +323,44 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--suite",
-        choices=["lib", "bridge-integration"],
+        choices=["lib", "bridge-integration", "sandboxd-integration"],
         default="lib",
         help="lib=各 crate 的 lib 测试二进制（默认）；"
-             "bridge-integration=bridge 的 8 个 --no-default-features 集成测试",
+             "bridge-integration=bridge 的 8 个 --no-default-features 集成测试；"
+             "sandboxd-integration=sandboxd 的 daemon 集成测试（串行复跑）",
     )
     ap.add_argument("--rounds", type=int, default=16, help="每个二进制重复次数")
     ap.add_argument(
         "--threads",
         type=int,
         default=None,
-        help="每个二进制的测试线程数（默认 lib=16，bridge-integration=4）",
+        help="每个二进制的测试线程数（默认 lib=16，bridge-integration=4，"
+             "sandboxd-integration=1）",
     )
     ap.add_argument(
         "--jobs",
         type=int,
         default=None,
-        help="同时压测几个二进制（默认 lib=4，bridge-integration=2）",
+        help="同时压测几个二进制（默认 lib=4，bridge-integration=2，"
+             "sandboxd-integration=1）",
     )
     ap.add_argument("--keep-going", action="store_true", help="失败后继续扫完其余二进制")
     args = ap.parse_args()
     if args.threads is None:
-        args.threads = 4 if args.suite == "bridge-integration" else 16
+        args.threads = {"bridge-integration": 4, "sandboxd-integration": 1}.get(
+            args.suite, 16
+        )
     if args.jobs is None:
-        args.jobs = 2 if args.suite == "bridge-integration" else 4
+        args.jobs = {"bridge-integration": 2, "sandboxd-integration": 1}.get(
+            args.suite, 4
+        )
 
     if args.suite == "bridge-integration":
         binaries = bridge_integration_binaries()
         build_hint = "cargo test -p sisyphus-bridge --no-default-features --no-run"
+    elif args.suite == "sandboxd-integration":
+        binaries = sandboxd_integration_binaries()
+        build_hint = "cargo test -p sisyphus-sandboxd --no-run"
     else:
         binaries = workspace_lib_binaries(os.environ.get("CARGO_TARGET_DIR", "target"))
         build_hint = "cargo test --workspace --lib --no-run"
@@ -332,6 +377,13 @@ def main() -> int:
         print(
             "参与扫描: %d 个 bridge 集成测试二进制 × %d 轮"
             % (len(binaries), args.rounds),
+            flush=True,
+        )
+    elif args.suite == "sandboxd-integration":
+        print(
+            "参与扫描: %d 个 sandboxd 集成测试二进制 × %d 轮"
+            "（threads=%d，串行复跑）"
+            % (len(binaries), args.rounds, args.threads),
             flush=True,
         )
     else:

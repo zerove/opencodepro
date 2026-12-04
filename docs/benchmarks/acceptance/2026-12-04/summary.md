@@ -3,7 +3,8 @@
 > 采集日期：2026-12-04（本地）
 > 被测代码：`1f14374e`（`master`；本轮含 `69af70b4` / `c04bc97d` /
 > `daee1e7e` / `df20fc17` / `1f14374e`）
-> 2026-12-05 后续：P0 工具链验证 + P1 bridge flaky 覆盖，见 §7
+> 2026-12-05 后续：P0 工具链验证 + P1 bridge flaky 覆盖，见 §7；
+> P2 固定可写路径门禁 + P3 setup-java 升级 + P4 sandboxd 定向复跑，见 §8
 > 环境：Linux x86_64；Rust 工具链由仓库 `rust-toolchain.toml` 固定；
 > 本地 Go 1.27.4（CI 固定 Go 1.22）
 
@@ -300,3 +301,70 @@ registry）。未放宽断言、未跳过测试。
 代理/慢 registry 下调用 install/search 仍可能长时间挂起。本次只修测试
 隔离，未改生产行为（功能冻结期）；如需硬化，应单独加 client timeout 并
 补测试。
+
+## 8. 2026-12-05 后续：P2 固定可写路径门禁 + P3 setup-java + P4 sandboxd 扫描
+
+### 8.1 P2：测试固定可写路径门禁
+
+新增 `scripts/audit_test_paths.py`：扫描测试区（`tests/` 目录与
+`#[cfg(test)]` / `#[test]` 之后的代码）里的写调用（`fs::write` /
+`create_dir(_all)` / `remove_dir(_all)` / `File::create` / `fs::copy` /
+`fs::rename` 等），路径必须含唯一化成分（`tempdir()` / `process::id()` /
+`SystemTime` / `rand` / `uuid`），或经同函数 `let` 链来自 `tempdir()`。
+相对路径字面量（写入 crate 根）、固定绝对路径、`temp_dir().join("固定名")`
+均报出；只读操作、纯数据断言、函数参数等静态无法判定的不报（宁可漏报，
+不让门禁变成噪音）。负向测试可用 `// audit-test-paths: <理由>` 行级豁免，
+空理由无效。
+
+门禁抓出并修复 3 处真实违规：
+
+- `crates/sisyphus-core/tests/router_test.rs`：`"test_router_verify.txt"`
+  相对路径写入 crate 根——并发实例互踩，断言 panic 时 cleanup 被跳过、
+  文件残留在源码树。改为 `tempfile::tempdir()`。
+- `crates/sisyphus-cli/src/handle_metrics.rs`：两个用例使用固定
+  `temp_dir().join("sisyphus_metrics_records_test")` /
+  `"sisyphus_metrics_rotated_test"`，先 `remove_dir_all` 再建——同一二进制
+  两个实例并发时互删目录。改为 `tempfile::tempdir()`。
+- `crates/sisyphus-tools-executor/src/executor/util_cmds.rs`：git blame 注入
+  marker 用固定名；改为追加 `process::id()` 后缀。
+
+接入 `make audit`（`audit-test-paths`）与 CI `Audit sources` job。脚本内置
+判别用例自检（`--self-check`，正例/反例/范围规则），扫描目录自动发现、
+不硬编码清单。
+
+验证：
+
+- `make audit-test-paths`：扫描 0 违规 + 自检通过；
+- `make audit`：全部审计通过；
+- `cargo fmt --all --check`：通过；
+- 定向测试：`router_test` 1/1、`sisyphus-cli` bins 54/54（含
+  `handle_metrics` 两条聚合用例）、`util_cmds::security_tests` 1/1；
+- 远程 CI run `47401708212`：`Audit sources` job 成功（新门禁在 CI 生效）。
+
+### 8.2 P3：`actions/setup-java` v4 → v6
+
+官方已将 setup-java v1–v4 标记 deprecated，当前最新为 v6.3.0。本仓库用法
+（`distribution: temurin`、`java-version: '17'`、不启用 `cache`）不受 v6
+breaking changes 影响（移除 AdoptOpenJDK、`jdkFile` → `jdk-file`）。变更仅
+`ci.yml` 一行，由 `Toolchain E2E (go/python/maven)` job 验证。
+
+### 8.3 P4：sandboxd 集成测试定向重复扫描
+
+sandboxd 有 12 个真实 spawn daemon + wasmtime 的集成用例，其中 wall-clock
+兜底与 fuel 限额属于时间敏感逻辑，恰是低频失败的高发区。但它被默认 lib
+扫描排除（本机 19.5 GiB，构建 `-j 2` 就可能 OOM），此前只有 CI 单次覆盖。
+
+- `scan_flaky.py` 新增 `--suite sandboxd-integration`：复用 bridge 套件的
+  `cargo test --no-run --message-format=json` 精确定位二进制（不扫历史
+  残留产物），默认 `threads=1` / `jobs=1` 串行复跑——并行负载会让计时断言
+  测到机器负载而不是代码缺陷，制造假 flaky。
+- `make scan-flaky-sandboxd`：`CARGO_BUILD_JOBS=1`，默认 8 轮。
+- `flaky-scan.yml` 新增 `sandboxd-integration-scan` job（独立 runner，
+  `threads=1`/`jobs=1`，轮数沿用 workflow 输入）。
+
+本地验证：
+
+- 单次运行：12/12 通过（构建 3m23s，测试 20.2s）；
+- `make scan-flaky-sandboxd ROUNDS=8`：8 轮串行全部通过，206s（约 25.7s/轮）；
+- 默认 lib 扫描对 sandboxd 的排除保持不变（构建内存约束真实存在），新 job
+  只构建这一个 crate，不触碰 workspace 全量构建。

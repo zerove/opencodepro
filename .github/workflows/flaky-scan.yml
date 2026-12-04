@@ -1,6 +1,6 @@
 # ── Flaky Test Scan ───────────────────────────────────────────────────
-# 重复运行各 crate 的 lib 测试二进制（以及 bridge 的 no-sandbox 集成测试），
-# 统计概率性失败率。
+# 重复运行各 crate 的 lib 测试二进制（以及 bridge 的 no-sandbox 集成测试、
+# sandboxd 的 daemon 集成测试），统计概率性失败率。
 #
 # 为什么单独一个 workflow、而不是挂进 ci.yml：
 # 单次 `cargo test` 全绿**证明不了**不存在竞态。本项目已实测到三处失败率
@@ -172,6 +172,64 @@ jobs:
             echo "- 并发: ${{ github.event.inputs.jobs || '2' }}"
             if [ -d flaky-reports ]; then
               echo "- 结果: 发现概率性失败，失败现场见 flaky-reports-bridge artifact"
+            else
+              echo "- 结果: 未发现概率性失败"
+              echo ""
+              echo "注意：全绿只代表本轮采样没撞上，不等于不存在 flaky。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ── sandboxd 集成测试重复扫描 ──────────────────────────────────────
+  # sandboxd 有 12 个真实 spawn daemon + wasmtime 的集成用例，其中
+  # wall-clock 兜底与 fuel 限额属于时间敏感逻辑——单次 CI 全绿无法证明
+  # 不存在低频时序失败。默认 lib 扫描刻意排除 sandboxd（构建内存），
+  # 因此单独一个 job：只构建这一个 crate（与 ci.yml 的 Test Sandboxd
+  # 同款），不碰 workspace 全量构建。
+  #
+  # threads=1：计时断言必须独占 CPU，否则测到的是 runner 负载而不是
+  # epoch 兜底逻辑，会把并行开销误报成 flaky。jobs=1：本来只有一个二进制。
+  sandboxd-integration-scan:
+    timeout-minutes: 45
+    name: Sandboxd integration flaky scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-protoc
+
+      # --suite sandboxd-integration 会先用
+      # `cargo test --no-run --message-format=json` 构建并精确定位二进制，
+      # 再按轮次串行运行；构建失败会以退出码 2 失败，不会假绿。
+      - name: Scan sandboxd integration tests
+        env:
+          JCODE_SCRATCH_DIR: ${{ github.workspace }}
+        run: |
+          python3 scripts/scan_flaky.py \
+            --suite sandboxd-integration \
+            --keep-going \
+            --rounds "${{ github.event.inputs.rounds || '16' }}" \
+            --jobs 1 \
+            --threads 1
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flaky-reports-sandboxd
+          path: flaky-reports/
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Sandboxd 集成测试 Flaky 扫描结果"
+            echo ""
+            echo "- 轮数: ${{ github.event.inputs.rounds || '16' }}"
+            echo "- 并发: threads=1, jobs=1"
+            if [ -d flaky-reports ]; then
+              echo "- 结果: 发现概率性失败，失败现场见 flaky-reports-sandboxd artifact"
             else
               echo "- 结果: 未发现概率性失败"
               echo ""
