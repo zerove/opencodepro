@@ -763,9 +763,11 @@ jobs:
       #
       # if 里不用 hashFiles 判断产物存在：它评估的是 job 开始时的文件状态，
       # 对同 job 内刚生成的 ${{ runner.temp }} 文件不作保证（mdbook.yml:88 的
-      # 用法检查的是仓库内已存在的文件，语义不同，不能照搬）。上传本身幂等且
-      # 带 if-no-files-found: ignore，让它直接跑；成败由 conclusion 如实反映，
-      # 下面的评论据此判断。
+      # 用法检查的是仓库内已存在的文件，语义不同，不能照搬）。
+      #
+      # if-no-files-found 用 error：生成步骤本身仍是 continue-on-error（辅助产物
+      # 不阻塞合并），但「产物为空」意味着 dashboard 真的坏了——让上传步骤红，
+      # 失败才不会被静默吞掉（BENCH_COUNT unbound 曾因此长期未被发现）。
       - name: Upload bench dashboard artifact
         id: bench-dashboard
         uses: actions/upload-artifact@v4
@@ -773,7 +775,7 @@ jobs:
           name: bench-dashboard
           path: ${{ runner.temp }}/bench-dashboard
           retention-days: 90
-          if-no-files-found: ignore
+          if-no-files-found: error
 
       # 只在确实上传成功时才评论。原先用 hashFiles 判断，在同 job 内刚生成的
       # 文件上不可靠——它可能为真而上传实际失败（或反之），评论就会指向一个
@@ -894,6 +896,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+          # 该模块只用标准库（go mod tidy 后无 go.sum）；默认缓存会因找不到
+          # go.sum 打印 "Restore cache failed" 警告。无依赖可缓存，直接关闭。
+          cache: false
       - run: cd ide/go-sdk && go test ./...
 
   webui-check:
