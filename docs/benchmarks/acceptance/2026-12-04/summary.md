@@ -219,6 +219,17 @@ success，dashboard 产物实际未生成。同脚本另有两处缺陷：读取
 
 ## 7. 2026-12-05 后续：P0 工具链验证 + P1 bridge flaky 覆盖
 
+提交 `fccdd60f`，远程验证：
+
+- CI run `47383612337`（push，`fccdd60f`）：**success**。含
+  `Bridge (full features + sandboxd)` 的
+  `bridge_integration_test` / `skill_market_rest_test`，
+  以及 `Bridge Integration Tests (no sandbox)` 的 8 文件 job。
+- Flaky Scan run `47383706662`（workflow_dispatch，rounds=2）：
+  **success**。新增 `bridge-integration-scan` job 3m20s，日志为
+  `参与扫描: 8 个 bridge 集成测试二进制 × 2 轮` → `进度 16/16` →
+  `全部通过`；lib job 4m16s，`15 个 crate × 2 轮` → `30/30` → `全部通过`。
+
 ### 7.1 P0 工具链一致性
 
 此前 `AGENTS.md` 记录 `nightly-2026-08-08` 因 TLS 失败未安装、与 stable
