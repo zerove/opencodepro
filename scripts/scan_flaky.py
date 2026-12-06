@@ -96,6 +96,24 @@ SANDBOXD_INTEGRATION_TESTS = [
     "sandboxd_integration_test",
 ]
 
+# sisyphus-tests 的重型跨 crate 集成测试：
+# 包含 chaos_testing、single_node_full_stack、cross_project_isolation 等。
+# 默认 lib 扫描刻意排除 sisyphus-tests（重型 wasmtime 依赖与跨进程 I/O），
+# 这里提供独立套件供定期/定向复跑。
+SISYPHUS_TESTS_INTEGRATION = [
+    "chaos_testing",
+    "cognitive_loop_v2_integration",
+    "cross_project_isolation",
+    "cross_project_sharing",
+    "e2e_new_features",
+    "e2e_self_evolution",
+    "isolation_test",
+    "jcode_call_chain_test",
+    "jcode_evolution_test",
+    "self_prog_retry_test",
+    "single_node_full_stack",
+]
+
 # 单个测试二进制的超时（秒）。留足余量：慢 crate 已被排除；
 # bridge 最慢的集成文件单次实测约 28s。
 PER_RUN_TIMEOUT = 180
@@ -285,6 +303,11 @@ def sandboxd_integration_binaries():
     return _integration_binaries("sisyphus-sandboxd", SANDBOXD_INTEGRATION_TESTS)
 
 
+def sisyphus_tests_binaries():
+    """sisyphus-tests 的重型跨 crate 集成测试二进制。"""
+    return _integration_binaries("sisyphus-tests", SISYPHUS_TESTS_INTEGRATION)
+
+
 def run_once(binary: str, threads: int, cwd: str):
     try:
         proc = subprocess.Popen(
@@ -323,11 +346,12 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--suite",
-        choices=["lib", "bridge-integration", "sandboxd-integration"],
+        choices=["lib", "bridge-integration", "sandboxd-integration", "sisyphus-tests"],
         default="lib",
         help="lib=各 crate 的 lib 测试二进制（默认）；"
              "bridge-integration=bridge 的 8 个 --no-default-features 集成测试；"
-             "sandboxd-integration=sandboxd 的 daemon 集成测试（串行复跑）",
+             "sandboxd-integration=sandboxd 的 daemon 集成测试（串行复跑）；"
+             "sisyphus-tests=sisyphus-tests 的重型跨 crate 集成测试",
     )
     ap.add_argument("--rounds", type=int, default=16, help="每个二进制重复次数")
     ap.add_argument(
@@ -335,25 +359,29 @@ def main() -> int:
         type=int,
         default=None,
         help="每个二进制的测试线程数（默认 lib=16，bridge-integration=4，"
-             "sandboxd-integration=1）",
+             "sandboxd-integration=1，sisyphus-tests=1）",
     )
     ap.add_argument(
         "--jobs",
         type=int,
         default=None,
         help="同时压测几个二进制（默认 lib=4，bridge-integration=2，"
-             "sandboxd-integration=1）",
+             "sandboxd-integration=1，sisyphus-tests=1）",
     )
     ap.add_argument("--keep-going", action="store_true", help="失败后继续扫完其余二进制")
     args = ap.parse_args()
     if args.threads is None:
-        args.threads = {"bridge-integration": 4, "sandboxd-integration": 1}.get(
-            args.suite, 16
-        )
+        args.threads = {
+            "bridge-integration": 4,
+            "sandboxd-integration": 1,
+            "sisyphus-tests": 1,
+        }.get(args.suite, 16)
     if args.jobs is None:
-        args.jobs = {"bridge-integration": 2, "sandboxd-integration": 1}.get(
-            args.suite, 4
-        )
+        args.jobs = {
+            "bridge-integration": 2,
+            "sandboxd-integration": 1,
+            "sisyphus-tests": 1,
+        }.get(args.suite, 4)
 
     if args.suite == "bridge-integration":
         binaries = bridge_integration_binaries()
@@ -361,6 +389,9 @@ def main() -> int:
     elif args.suite == "sandboxd-integration":
         binaries = sandboxd_integration_binaries()
         build_hint = "cargo test -p sisyphus-sandboxd --no-run"
+    elif args.suite == "sisyphus-tests":
+        binaries = sisyphus_tests_binaries()
+        build_hint = "cargo test -p sisyphus-tests --no-run"
     else:
         binaries = workspace_lib_binaries(os.environ.get("CARGO_TARGET_DIR", "target"))
         build_hint = "cargo test --workspace --lib --no-run"
@@ -382,6 +413,13 @@ def main() -> int:
     elif args.suite == "sandboxd-integration":
         print(
             "参与扫描: %d 个 sandboxd 集成测试二进制 × %d 轮"
+            "（threads=%d，串行复跑）"
+            % (len(binaries), args.rounds, args.threads),
+            flush=True,
+        )
+    elif args.suite == "sisyphus-tests":
+        print(
+            "参与扫描: %d 个 sisyphus-tests 集成测试二进制 × %d 轮"
             "（threads=%d，串行复跑）"
             % (len(binaries), args.rounds, args.threads),
             flush=True,

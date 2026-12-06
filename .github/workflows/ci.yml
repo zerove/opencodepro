@@ -924,24 +924,4 @@ jobs:
       - run: cargo clippy -p sisyphus-webui -- -A clippy::double-must-use -D warnings
       - run: cargo test -p sisyphus-webui
 
-  # ── Release ─────────────────────────────────────────────────────────
-  release:
-    timeout-minutes: 20
-    name: Release
-    runs-on: ubuntu-latest
-    needs: [build, build-sandboxd, build-macos, build-windows, sdk-typescript, sdk-python, sdk-go, chaos-test, webui-check]
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            sisyphus-cli-linux/sisyphus-cli
-            sisyphus-sandboxd-linux/sisyphus-sandboxd
-            sisyphus-cli-macos-arm64/sisyphus-cli
-            sisyphus-cli-windows/sisyphus-cli.exe
-          generate_release_notes: true
+

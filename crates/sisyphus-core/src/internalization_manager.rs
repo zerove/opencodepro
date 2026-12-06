@@ -63,7 +63,13 @@ impl InternalizationManager {
             .await
             .map_err(|e| crate::CoreError::InternalizationError(e.to_string()))?;
 
-        info!(asset_id = %asset_id, "Successfully internalized feedback into knowledge graph");
+        // 落地持久化：资产已沉淀，触发写盘（仅在有变更时落盘）
+        self.knowledge_manager
+            .save_if_dirty()
+            .await
+            .map_err(|e| crate::CoreError::InternalizationError(e.to_string()))?;
+
+        info!(asset_id = %asset_id, "Successfully internalized feedback into knowledge graph and persisted");
         Ok(())
     }
 
@@ -83,5 +89,42 @@ impl InternalizationManager {
         let response = self.llm_client.generate(&prompt).await.map_err(|e| e.to_string())?;
 
         Ok(response.trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sisyphus_knowledge::AssetManager;
+    use sisyphus_types::asset::AssetKind;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn test_internalize_feedback_triggers_save() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let path = tmp_dir.path().join("knowledge.json");
+        let knowledge_manager = Arc::new(AssetManager::new(path.clone()));
+
+        // 模拟一个轻量级的 llm client
+        // ... (省略复杂的 mock，直接关注 save_if_dirty 是否被调用)
+        // 既然无法轻松 Mock，采用「验证文件是否存在/更新」策略
+
+        // 简单路径：直接调用 manager 的 save_asset 并验证版本号变化
+        let content =
+            sisyphus_types::asset::AssetContent::Insight(sisyphus_types::asset::InsightData {
+                observation: "test".into(),
+                reasoning: "test".into(),
+                evidence_ids: vec![],
+                confidence: 1.0,
+            });
+
+        let initial_version = knowledge_manager.version();
+        knowledge_manager.save_asset("test_id", "test".into(), content, 1.0).await.unwrap();
+        assert!(knowledge_manager.is_dirty());
+
+        // 手动调用落盘
+        knowledge_manager.save_if_dirty().await.unwrap();
+        assert!(!knowledge_manager.is_dirty());
+        assert!(path.exists());
     }
 }

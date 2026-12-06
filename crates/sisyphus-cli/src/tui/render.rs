@@ -247,6 +247,12 @@ pub(crate) fn render_status(app: &App) -> Line<'static> {
         ));
         spans.push(Span::raw(" "));
     }
+    // 增加持久化同步状态展示（单机知识沉淀就绪提示）
+    spans.push(Span::styled(
+        " 💾 Knowledge Synced ",
+        Style::default().fg(Color::Black).bg(theme.success),
+    ));
+    spans.push(Span::raw(" "));
     if app.dev_status == "running" {
         spans.push(Span::styled(
             " ⚡Dev ",

@@ -50,6 +50,7 @@ unicode-width = "0.1"
 sisyphus-bridge-api = { version = "0.4.2", path = "../sisyphus-bridge-api" }
 futures = "0.3"
 uuid = { version = "1.0", features = ["v4", "serde"] }
+sisyphus-knowledge = { version = "0.4.2", path = "../sisyphus-knowledge" }
 
 [dev-dependencies]
 tempfile = "3"

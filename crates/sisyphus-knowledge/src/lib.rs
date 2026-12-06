@@ -21,6 +21,8 @@ use tokio::sync::RwLock;
 pub enum KnowledgeError {
     #[error("Asset not found: {0}")]
     AssetNotFound(String),
+    #[error("Asset already exists: {0}")]
+    AssetAlreadyExists(String),
     #[error("Storage error: {0}")]
     StorageError(String),
     #[error("Internal error: {0}")]
@@ -61,13 +63,19 @@ impl KnowledgeGraph {
         }
     }
 
-    /// Insert `asset` into the graph. Replaces any existing asset with the
-    /// same `id`; relations involving the old id remain attached to the new node.
-    pub fn add_asset(&mut self, asset: CognitiveAsset) {
+    /// Insert `asset` into the graph.
+    ///
+    /// # Errors
+    /// Returns [`KnowledgeError::AssetAlreadyExists`] if an asset with the same ID already exists.
+    pub fn add_asset(&mut self, asset: CognitiveAsset) -> Result<(), KnowledgeError> {
         let id = asset.id.clone();
+        if self.assets.contains_key(&id) {
+            return Err(KnowledgeError::AssetAlreadyExists(id));
+        }
         let node_idx = self.graph.add_node(id.clone());
         self.node_map.insert(id.clone(), node_idx);
         self.assets.insert(id, asset);
+        Ok(())
     }
 
     /// Add a directed `rel` from `from_id` to `to_id`.
@@ -147,7 +155,9 @@ impl KnowledgeGraph {
     pub fn from_snapshot(snapshot: KnowledgeSnapshot) -> Self {
         let mut graph = KnowledgeGraph::new();
         for asset in snapshot.assets {
-            graph.add_asset(asset);
+            // 快照是持久化产物，重复 id 意味着落盘数据已损；保留首次出现的
+            // 资产并忽略后续重复项，不中断载入（与下方 relation 的容错一致）。
+            let _ = graph.add_asset(asset);
         }
         for rel in snapshot.relations {
             let _ = graph.add_relation(rel); // ignore missing refs in snapshot
@@ -172,6 +182,10 @@ impl KnowledgeGraph {
 pub struct AssetManager {
     graph: Arc<RwLock<KnowledgeGraph>>,
     storage_path: std::path::PathBuf,
+    /// 图内容版本号：每次 mutation 递增，用于跳过无变更的全量落盘。
+    version: std::sync::atomic::AtomicU64,
+    /// 上次成功落盘时的版本号。
+    persisted_version: std::sync::atomic::AtomicU64,
 }
 
 impl AssetManager {
@@ -183,16 +197,72 @@ impl AssetManager {
         Self {
             graph: Arc::new(RwLock::new(KnowledgeGraph::new())),
             storage_path,
+            version: std::sync::atomic::AtomicU64::new(0),
+            persisted_version: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
+    /// 启动带有后台防抖自动落盘的 AssetManager 任务（例如每隔 5 秒检查一次 dirty 并静默落盘）。
+    pub fn spawn_auto_save_loop(
+        self: Arc<Self>,
+        interval: std::time::Duration,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            loop {
+                ticker.tick().await;
+                if self.is_dirty() {
+                    if let Err(e) = self.save_if_dirty().await {
+                        tracing::warn!(error = %e, "Background auto-save failed");
+                    }
+                }
+            }
+        })
+    }
+
+    /// 当前图内容版本号；每次 mutation 递增。
+    pub fn version(&self) -> u64 {
+        self.version.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 是否存在尚未落盘的变更。
+    pub fn is_dirty(&self) -> bool {
+        self.version() != self.persisted_version.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// 仅在存在未落盘变更时写盘；无变更时零 IO 直接返回。
+    pub async fn save_if_dirty(&self) -> Result<(), KnowledgeError> {
+        if self.is_dirty() {
+            self.save().await?;
+        }
+        Ok(())
+    }
+
+    /// 标记图内容已变更。
+    fn mark_dirty(&self) {
+        self.version.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     /// Persist the knowledge graph to disk as JSON.
+    ///
+    /// 写入策略：
+    /// - 版本号未变（无 mutation）时直接返回，不产生任何文件 IO。
+    /// - 否则先写同目录临时文件，`sync_all` 后 `rename` 原子替换目标路径。
+    ///   直接覆盖目标文件会在崩溃/断电时留下截断 JSON，下次 [`Self::load`]
+    ///   只能报 `StorageError`（见 `test_load_corrupted_file` 固化的行为）。
+    /// - 序列化用紧凑格式：pretty 打印的体积与耗时在数千资产量级都明显更高，
+    ///   而持久化产物不需要人类可读的缩进。
     pub async fn save(&self) -> Result<(), KnowledgeError> {
+        let target_version = self.version();
+        if target_version == self.persisted_version.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+
         let graph = self.graph.read().await;
         let snapshot = graph.to_snapshot();
         drop(graph);
 
-        let json = serde_json::to_string_pretty(&snapshot)
+        let json = serde_json::to_vec(&snapshot)
             .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
 
         // Ensure parent directory exists
@@ -204,9 +274,30 @@ impl AssetManager {
                 .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
         }
 
-        tokio::fs::write(&self.storage_path, &json)
+        // 临时文件名带 pid 与版本号：并发实例与同一实例的重复 save 不会互踩。
+        let tmp_path = self.storage_path.with_extension(format!(
+            "tmp-{}-{}.json",
+            std::process::id(),
+            target_version
+        ));
+
+        {
+            use tokio::io::AsyncWriteExt;
+            let mut file = tokio::fs::File::create(&tmp_path)
+                .await
+                .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+            file.write_all(&json).await.map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+            // 先 sync 再 rename：否则掉电后 rename 可能先落盘而数据未落盘。
+            file.sync_all().await.map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+        }
+
+        tokio::fs::rename(&tmp_path, &self.storage_path)
             .await
             .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+
+        // 只在落盘成功后推进已落盘版本；失败时保持 dirty 以便重试。
+        self.persisted_version.store(target_version, std::sync::atomic::Ordering::Release);
+        tracing::debug!(path = %self.storage_path.display(), version = target_version, "Knowledge graph successfully persisted");
 
         Ok(())
     }
@@ -228,6 +319,11 @@ impl AssetManager {
 
         let mut graph = self.graph.write().await;
         *graph = KnowledgeGraph::from_snapshot(snapshot);
+        drop(graph);
+
+        // load 成功代表当前内存状态已与磁盘对齐，重置 dirty 标记。
+        let loaded_version = self.version();
+        self.persisted_version.store(loaded_version, std::sync::atomic::Ordering::Release);
 
         Ok(())
     }
@@ -272,7 +368,10 @@ impl AssetManager {
         };
 
         let mut graph = self.graph.write().await;
-        graph.add_asset(asset);
+        graph.add_asset(asset)?;
+        drop(graph);
+
+        self.mark_dirty();
         Ok(())
     }
 
@@ -295,6 +394,8 @@ impl AssetManager {
         let mut graph = self.graph.write().await;
         if let Some(asset) = graph.assets.get_mut(&id) {
             asset.metadata.insert("wasm_path".into(), wasm_path.to_string_lossy().to_string());
+            drop(graph);
+            self.mark_dirty();
         }
 
         Ok(id)

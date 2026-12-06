@@ -84,7 +84,7 @@ TOOLS_PACKAGES = \
 
 HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 
-.PHONY: all check-all build-all test-all test-all-chunk test-all-chunk-reset test-chunk-selfcheck scan-flaky scan-flaky-bridge scan-flaky-sandboxd flaky-replay rustc-abort-forensics
+.PHONY: all check-all build-all test-all test-all-chunk test-all-chunk-reset test-chunk-selfcheck scan-flaky scan-flaky-bridge scan-flaky-sandboxd scan-flaky-tests flaky-replay rustc-abort-forensics
 .PHONY: check-bridge build-bridge test-bridge check-bridge-160
 .PHONY: check-bridge-nosandbox test-bridge-nosandbox
 .PHONY: check-sandbox build-sandboxd test-sandbox check-sandboxd test-sandboxd test-tests check-tests
@@ -240,16 +240,14 @@ scan-flaky-bridge:
 		--jobs $(or $(JOBS),2) \
 		--threads $(or $(THREADS),4)
 
-# sandboxd 集成测试定向复跑（12 个用例，真实 spawn daemon + wasmtime）。
-# 默认 lib 扫描刻意排除 sandboxd（本机 19.5 GiB，构建 -j 2 就可能 OOM），
-# 但它有时间敏感的 wall-clock/fuel 用例，恰是低频失败高发区。这里用
-# BUILD_JOBS=1 / threads=1 / jobs=1 串行跑，避免并行负载制造假 flaky。
+# sisyphus-tests 重型跨 crate 集成测试定向复跑（11 个文件）。
+# 默认 lib 扫描排除 sisyphus-tests，这里提供独立套件供串行复跑。
 #
-# 用法：make scan-flaky-sandboxd ROUNDS=8
-scan-flaky-sandboxd:
+# 用法：make scan-flaky-tests ROUNDS=4
+scan-flaky-tests:
 	CARGO_BUILD_JOBS=$(or $(BUILD_JOBS),1) \
-	python3 scripts/scan_flaky.py --suite sandboxd-integration \
-		--rounds $(or $(ROUNDS),8) \
+	python3 scripts/scan_flaky.py --suite sisyphus-tests \
+		--rounds $(or $(ROUNDS),4) \
 		--jobs $(or $(JOBS),1) \
 		--threads $(or $(THREADS),1)
 

@@ -89,8 +89,13 @@ async fn main() -> Result<()> {
     });
     let bridge_addr = cli.bridge.clone().unwrap_or_else(|| sisyphus_cfg.bridge_address.clone());
 
-    // 交互式 TUI 模式
+    // 交互式 TUI 模式（一体化：内嵌知识持久化自动落盘能力）
     if cli.interactive || cli.command.is_none() {
+        // 启动内存态知识管理自动落盘线程（单机静默沉淀）
+        let default_path = data_dir.join("knowledge.json");
+        let knowledge_manager = Arc::new(sisyphus_knowledge::AssetManager::new(default_path));
+        knowledge_manager.spawn_auto_save_loop(std::time::Duration::from_secs(5));
+
         sisyphus_cli::tui::run(data_dir, bridge_addr, sisyphus_cfg.http_address.clone())?;
         return Ok(());
     }

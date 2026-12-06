@@ -54,7 +54,7 @@ fn new_graph_is_empty() {
 #[test]
 fn add_then_get_asset_round_trip() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(insight_asset("a1"));
+    let _ = g.add_asset(insight_asset("a1"));
 
     let got = g.get_asset("a1").expect("a1 present");
     assert_eq!(got.id, "a1");
@@ -65,9 +65,9 @@ fn add_then_get_asset_round_trip() {
 #[test]
 fn find_assets_by_kind_filters_correctly() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(insight_asset("i1"));
-    g.add_asset(insight_asset("i2"));
-    g.add_asset(constraint_asset("c1"));
+    let _ = g.add_asset(insight_asset("i1"));
+    let _ = g.add_asset(insight_asset("i2"));
+    let _ = g.add_asset(constraint_asset("c1"));
 
     let insights = g.find_assets_by_kind(AssetKind::Insight);
     let constraints = g.find_assets_by_kind(AssetKind::Constraint);
@@ -79,8 +79,8 @@ fn find_assets_by_kind_filters_correctly() {
 #[test]
 fn add_and_query_relations() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(insight_asset("src"));
-    g.add_asset(constraint_asset("dst"));
+    let _ = g.add_asset(insight_asset("src"));
+    let _ = g.add_asset(constraint_asset("dst"));
     g.add_relation(AssetRelation {
         from_id: "src".to_string(),
         to_id: "dst".to_string(),
@@ -98,7 +98,7 @@ fn add_and_query_relations() {
 #[test]
 fn add_relation_to_missing_asset_returns_error() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(insight_asset("only-src"));
+    let _ = g.add_asset(insight_asset("only-src"));
     let result = g.add_relation(AssetRelation {
         from_id: "only-src".to_string(),
         to_id: "nonexistent".to_string(),
@@ -111,8 +111,8 @@ fn add_relation_to_missing_asset_returns_error() {
 #[test]
 fn snapshot_round_trip_preserves_assets() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(insight_asset("a"));
-    g.add_asset(constraint_asset("b"));
+    let _ = g.add_asset(insight_asset("a"));
+    let _ = g.add_asset(constraint_asset("b"));
     g.add_relation(AssetRelation {
         from_id: "a".to_string(),
         to_id: "b".to_string(),

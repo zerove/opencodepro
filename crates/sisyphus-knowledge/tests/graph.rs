@@ -42,7 +42,7 @@ fn knowledge_graph_default_trait() {
 fn knowledge_graph_add_asset() {
     let mut g = KnowledgeGraph::new();
     let a = make_asset("a1", AssetKind::Insight);
-    g.add_asset(a);
+    let _ = g.add_asset(a);
     let got = g.get_asset("a1");
     assert!(got.is_some());
     assert_eq!(got.unwrap().id, "a1");
@@ -51,9 +51,9 @@ fn knowledge_graph_add_asset() {
 #[test]
 fn knowledge_graph_add_multiple_assets() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a1", AssetKind::Insight));
-    g.add_asset(make_asset("a2", AssetKind::Tool));
-    g.add_asset(make_asset("a3", AssetKind::SOP));
+    let _ = g.add_asset(make_asset("a1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("a2", AssetKind::Tool));
+    let _ = g.add_asset(make_asset("a3", AssetKind::SOP));
     assert!(g.get_asset("a1").is_some());
     assert!(g.get_asset("a2").is_some());
     assert!(g.get_asset("a3").is_some());
@@ -61,21 +61,21 @@ fn knowledge_graph_add_multiple_assets() {
 }
 
 #[test]
-fn knowledge_graph_add_asset_replaces() {
+fn knowledge_graph_add_asset_unique() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a1", AssetKind::Insight));
-    // Re-adding with same ID should replace (no panic)
-    g.add_asset(make_asset("a1", AssetKind::Tool));
+    let _ = g.add_asset(make_asset("a1", AssetKind::Insight)).unwrap();
+    // Re-adding with same ID should now be an error
+    assert!(g.add_asset(make_asset("a1", AssetKind::Tool)).is_err());
     let got = g.get_asset("a1").unwrap();
-    assert!(matches!(got.kind, AssetKind::Tool));
+    assert!(matches!(got.kind, AssetKind::Insight));
 }
 
 #[test]
 fn knowledge_graph_find_assets_by_kind() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a1", AssetKind::Insight));
-    g.add_asset(make_asset("a2", AssetKind::Insight));
-    g.add_asset(make_asset("b1", AssetKind::Tool));
+    let _ = g.add_asset(make_asset("a1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("a2", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("b1", AssetKind::Tool));
     let insights = g.find_assets_by_kind(AssetKind::Insight);
     assert_eq!(insights.len(), 2);
     let tools = g.find_assets_by_kind(AssetKind::Tool);
@@ -92,7 +92,7 @@ fn knowledge_graph_find_assets_by_kind_empty() {
 #[test]
 fn knowledge_graph_find_assets_by_kind_no_matches() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("a1", AssetKind::Insight));
     let sops = g.find_assets_by_kind(AssetKind::SOP);
     assert!(sops.is_empty());
 }
@@ -107,7 +107,7 @@ fn knowledge_graph_get_related_unknown() {
 #[test]
 fn knowledge_graph_add_relation_missing_from() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("to1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("to1", AssetKind::Insight));
     let rel = sisyphus_types::asset::AssetRelation {
         from_id: "missing".into(),
         to_id: "to1".into(),
@@ -120,7 +120,7 @@ fn knowledge_graph_add_relation_missing_from() {
 #[test]
 fn knowledge_graph_add_relation_missing_to() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("from1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("from1", AssetKind::Insight));
     let rel = sisyphus_types::asset::AssetRelation {
         from_id: "from1".into(),
         to_id: "missing".into(),
@@ -133,8 +133,8 @@ fn knowledge_graph_add_relation_missing_to() {
 #[test]
 fn knowledge_graph_add_relation_succeeds() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("from1", AssetKind::Insight));
-    g.add_asset(make_asset("to1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("from1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("to1", AssetKind::Insight));
     let rel = sisyphus_types::asset::AssetRelation {
         from_id: "from1".into(),
         to_id: "to1".into(),
@@ -150,8 +150,8 @@ fn knowledge_graph_add_relation_succeeds() {
 #[test]
 fn knowledge_graph_get_related_wrong_relation_type() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a", AssetKind::Insight));
-    g.add_asset(make_asset("b", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("a", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("b", AssetKind::Insight));
     let rel = sisyphus_types::asset::AssetRelation {
         from_id: "a".into(),
         to_id: "b".into(),
@@ -167,8 +167,8 @@ fn knowledge_graph_get_related_wrong_relation_type() {
 #[test]
 fn knowledge_graph_to_snapshot_round_trip() {
     let mut g = KnowledgeGraph::new();
-    g.add_asset(make_asset("a1", AssetKind::Insight));
-    g.add_asset(make_asset("a2", AssetKind::Tool));
+    let _ = g.add_asset(make_asset("a1", AssetKind::Insight));
+    let _ = g.add_asset(make_asset("a2", AssetKind::Tool));
     let snap = g.to_snapshot();
     let g2 = KnowledgeGraph::from_snapshot(snap);
     assert!(g2.get_asset("a1").is_some());

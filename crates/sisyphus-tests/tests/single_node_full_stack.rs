@@ -378,3 +378,52 @@ async fn swarm_audit_degrades_when_architect_proposal_is_unparseable() {
     let (output, _report) = result.expect("提案损坏时降级维持当前配置，执行应完成");
     assert!(!output.to_string().is_empty(), "执行应有输出");
 }
+
+#[tokio::test]
+async fn test_cognitive_loop_asset_persistence_e2e() {
+    // 端到端验证：认知引擎内核产生认知资产后，自动持久化落盘，并在重启加载后能正确读取
+    let temp_dir = tempfile::tempdir().unwrap();
+    let knowledge_path = temp_dir.path().join("knowledge.json");
+
+    // 1. 初始化带自定义存储路径的资产管理器并灌入测试资产
+    let asset_manager = Arc::new(sisyphus_knowledge::AssetManager::new(
+        knowledge_path.clone(),
+    ));
+
+    asset_manager
+        .save_asset(
+            "test_cognition_asset_1",
+            "Cognition Insight".into(),
+            sisyphus_types::asset::AssetContent::Insight(sisyphus_types::asset::InsightData {
+                observation: "Observed performance bottleneck in cognitive loop".into(),
+                reasoning: "Atomic writes reduce flush overhead".into(),
+                evidence_ids: vec![],
+                confidence: 0.99,
+            }),
+            1.0,
+        )
+        .await
+        .expect("should save asset successfully");
+
+    // 2. 模拟内核通过 internalization_manager 触发落盘
+    asset_manager.save_if_dirty().await.expect("save_if_dirty should succeed");
+    assert!(
+        knowledge_path.exists(),
+        "knowledge storage file must exist after flush"
+    );
+
+    // 3. 模拟系统重启：用同一个文件路径加载到全新的 AssetManager 实例中
+    let restarted_manager = sisyphus_knowledge::AssetManager::new(knowledge_path);
+    restarted_manager.load().await.expect("restarted manager should load successfully");
+
+    // 4. 验证资产完整持久化
+    assert_eq!(restarted_manager.asset_count().await, 1);
+    let loaded_asset = restarted_manager.get_asset("test_cognition_asset_1").await.unwrap();
+    assert_eq!(loaded_asset.name, "Cognition Insight");
+    if let sisyphus_types::asset::AssetContent::Insight(data) = &loaded_asset.content {
+        assert_eq!(data.confidence, 0.99);
+        assert!(data.observation.contains("performance bottleneck"));
+    } else {
+        panic!("expected insight content");
+    }
+}

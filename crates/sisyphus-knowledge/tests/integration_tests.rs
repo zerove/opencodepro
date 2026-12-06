@@ -32,12 +32,12 @@ fn test_knowledge_graph_basic_operations() {
 
     // Test adding assets
     let asset1 = make_test_asset("a1", "Test Asset 1", "Description 1", AssetKind::Insight);
-    graph.add_asset(asset1);
+    let _ = graph.add_asset(asset1);
     assert_eq!(graph.asset_count(), 1);
     assert!(graph.get_asset("a1").is_some());
 
     let asset2 = make_test_asset("a2", "Test Asset 2", "Description 2", AssetKind::Tool);
-    graph.add_asset(asset2);
+    let _ = graph.add_asset(asset2);
     assert_eq!(graph.asset_count(), 2);
 
     // Test find by kind
@@ -51,19 +51,19 @@ fn test_knowledge_graph_basic_operations() {
 fn test_knowledge_graph_relations() {
     let mut graph = KnowledgeGraph::new();
 
-    graph.add_asset(make_test_asset(
+    let _ = graph.add_asset(make_test_asset(
         "a1",
         "Asset 1",
         "First",
         AssetKind::Insight,
     ));
-    graph.add_asset(make_test_asset(
+    let _ = graph.add_asset(make_test_asset(
         "a2",
         "Asset 2",
         "Second",
         AssetKind::Insight,
     ));
-    graph.add_asset(make_test_asset(
+    let _ = graph.add_asset(make_test_asset(
         "a3",
         "Asset 3",
         "Third",
@@ -111,13 +111,13 @@ fn test_knowledge_graph_relations() {
 #[test]
 fn test_knowledge_graph_snapshot_roundtrip() {
     let mut graph = KnowledgeGraph::new();
-    graph.add_asset(make_test_asset(
+    let _ = graph.add_asset(make_test_asset(
         "a1",
         "Asset 1",
         "Desc 1",
         AssetKind::Insight,
     ));
-    graph.add_asset(make_test_asset("a2", "Asset 2", "Desc 2", AssetKind::SOP));
+    let _ = graph.add_asset(make_test_asset("a2", "Asset 2", "Desc 2", AssetKind::SOP));
 
     let rel = AssetRelation {
         from_id: "a1".into(),
@@ -348,10 +348,10 @@ async fn test_asset_manager_empty_query() {
 async fn test_asset_manager_multiple_relations() {
     let mut graph = KnowledgeGraph::new();
 
-    graph.add_asset(make_test_asset("a1", "A", "First", AssetKind::Insight));
-    graph.add_asset(make_test_asset("a2", "B", "Second", AssetKind::Insight));
-    graph.add_asset(make_test_asset("a3", "C", "Third", AssetKind::Insight));
-    graph.add_asset(make_test_asset("a4", "D", "Fourth", AssetKind::Insight));
+    let _ = graph.add_asset(make_test_asset("a1", "A", "First", AssetKind::Insight));
+    let _ = graph.add_asset(make_test_asset("a2", "B", "Second", AssetKind::Insight));
+    let _ = graph.add_asset(make_test_asset("a3", "C", "Third", AssetKind::Insight));
+    let _ = graph.add_asset(make_test_asset("a4", "D", "Fourth", AssetKind::Insight));
 
     // Multiple relations from a1
     graph
