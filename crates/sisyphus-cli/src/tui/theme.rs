@@ -41,28 +41,28 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// Dark.
+    /// Dark (Stitch AI Theme: Deep Obsidian & Neon Cyan).
     pub fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            bg: Color::Rgb(0x1a, 0x1a, 0x1a),
-            bg_secondary: Color::Rgb(0x22, 0x22, 0x22),
-            bg_darker: Color::Rgb(0x11, 0x11, 0x11),
-            fg: Color::Rgb(0xd4, 0xd4, 0xd4),
-            muted: Color::Rgb(0x66, 0x66, 0x66),
-            selection: Color::Rgb(0x2a, 0x2a, 0x2a),
-            border: Color::Rgb(0x33, 0x33, 0x33),
-            primary: Color::Rgb(0xf0, 0xa0, 0x60),    // Orange
-            secondary: Color::Rgb(0x60, 0xa0, 0xf0),  // Blue
-            accent: Color::Rgb(0xa0, 0x80, 0xd0),     // Purple
-            error: Color::Rgb(0xd4, 0x60, 0x60),      // Red
-            warning: Color::Rgb(0xe0, 0x90, 0x40),    // Orange
-            success: Color::Rgb(0x70, 0xc0, 0x80),    // Green
-            info: Color::Rgb(0x50, 0xb0, 0xb8),       // Cyan
-            emphasized: Color::Rgb(0xd0, 0xb0, 0x60), // Yellow
-            status_bg: Color::Rgb(0x11, 0x11, 0x11),
-            status_fg: Color::Rgb(0x66, 0x66, 0x66),
-            scrollbar: Color::Rgb(0x33, 0x33, 0x33),
+            bg: Color::Rgb(0x0a, 0x0e, 0x17), // Deep Obsidian
+            bg_secondary: Color::Rgb(0x0f, 0x16, 0x26), // Card surface
+            bg_darker: Color::Rgb(0x05, 0x07, 0x0b), // Terminal dark
+            fg: Color::Rgb(0xec, 0xf0, 0xf1), // Clean white
+            muted: Color::Rgb(0x7f, 0x8c, 0x8d), // Muted gray
+            selection: Color::Rgb(0x16, 0x20, 0x35), // Selection highlight
+            border: Color::Rgb(0x00, 0xf0, 0xff), // Neon Cyan border
+            primary: Color::Rgb(0x00, 0xf0, 0xff), // Neon Cyan primary accent
+            secondary: Color::Rgb(0x70, 0x00, 0xff), // Neural Purple secondary
+            accent: Color::Rgb(0x00, 0xff, 0x66), // Success Neon Green accent
+            error: Color::Rgb(0xff, 0x55, 0x55), // Red error
+            warning: Color::Rgb(0xff, 0xb8, 0x00), // Amber warning
+            success: Color::Rgb(0x00, 0xff, 0x66), // Green success
+            info: Color::Rgb(0x00, 0xf0, 0xff), // Cyan info
+            emphasized: Color::Rgb(0xff, 0xd7, 0x00), // Gold emphasized
+            status_bg: Color::Rgb(0x05, 0x07, 0x0b),
+            status_fg: Color::Rgb(0x00, 0xf0, 0xff),
+            scrollbar: Color::Rgb(0x16, 0x20, 0x35),
         }
     }
 
