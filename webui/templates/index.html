@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sisyphus — 认知引擎</title>
     <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+    <script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: system-ui, -apple-system, sans-serif; background: #0a0e17; color: #ecf0f1; min-height: 100vh; }
@@ -34,9 +35,9 @@
         <p class="subtitle">认知执行引擎 — v{{ version }}</p>
 
         <div class="card">
-            <h2>状态</h2>
-            <div id="status-content" hx-get="/api/health" hx-trigger="load, every 10s" hx-swap="innerHTML">
-                加载中...
+            <h2>实时事件流 (SSE / DAG & Persistence)</h2>
+            <div id="sse-stream" hx-ext="sse" sse-connect="/api/events" sse-swap="message" style="font-family: monospace; font-size: 0.85rem; color: #00f0ff; background: #05070b; padding: 12px; border-radius: 8px; border: 1px solid rgba(0, 240, 255, 0.2); height: 120px; overflow-y: auto;">
+                等待实时事件推送 (💾 Knowledge Synced / DAG State)...
             </div>
         </div>
 
