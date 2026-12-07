@@ -35,9 +35,9 @@ pub fn render_topology_visualization(
     selected_index: usize,
 ) {
     let block = Block::default()
-        .title(" System & Cognitive Loop Topology ")
+        .title(" ⚡ Sisyphus & Agent Swarm Lanes (Stitch AI TUI) ")
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Cyan));
+        .border_style(Style::default().fg(Color::Rgb(0x00, 0xf0, 0xff)));
 
     let inner_area = block.inner(area);
     frame.render_widget(block, area);
@@ -64,28 +64,40 @@ pub fn render_topology_visualization(
     let failed_count = nodes.iter().filter(|n| n.status == NodeStatus::Failed).count();
 
     let summary_line = Line::from(vec![
-        Span::styled(" Nodes: ", Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " Swarm Lanes: ",
+            Style::default().add_modifier(Modifier::BOLD).fg(Color::Rgb(0x70, 0x00, 0xff)),
+        ),
         Span::styled(
             format!("{}", nodes.len()),
             Style::default().fg(Color::White),
         ),
         Span::raw(" | "),
-        Span::styled("Running: ", Style::default().fg(Color::Green)),
+        Span::styled(
+            "Active: ",
+            Style::default().fg(Color::Rgb(0x00, 0xff, 0x66)),
+        ),
         Span::styled(
             format!("{running_count}"),
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::Rgb(0x00, 0xff, 0x66)).add_modifier(Modifier::BOLD),
         ),
         Span::raw(" | "),
-        Span::styled("Completed: ", Style::default().fg(Color::Blue)),
+        Span::styled(
+            "Completed: ",
+            Style::default().fg(Color::Rgb(0x00, 0xf0, 0xff)),
+        ),
         Span::styled(
             format!("{completed_count}"),
-            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::Rgb(0x00, 0xf0, 0xff)).add_modifier(Modifier::BOLD),
         ),
         Span::raw(" | "),
-        Span::styled("Failed: ", Style::default().fg(Color::Red)),
+        Span::styled(
+            "Failed: ",
+            Style::default().fg(Color::Rgb(0xff, 0x55, 0x55)),
+        ),
         Span::styled(
             format!("{failed_count}"),
-            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            Style::default().fg(Color::Rgb(0xff, 0x55, 0x55)).add_modifier(Modifier::BOLD),
         ),
     ]);
     let summary_para =
