@@ -242,20 +242,24 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                         // 暂停或恢复选中的 Agent 代理 Lane
                         let sel = app.topology_sel;
                         if sel < app.topology_nodes.len() {
-                            let node = &mut app.topology_nodes[sel];
-                            if node.status == NodeStatus::Running {
-                                node.status = NodeStatus::Pending;
+                            let (node_name, new_status) = {
+                                let node = &mut app.topology_nodes[sel];
+                                if node.status == NodeStatus::Running {
+                                    node.status = NodeStatus::Pending;
+                                    (node.name.clone(), "paused")
+                                } else if node.status == NodeStatus::Pending
+                                    || node.status == NodeStatus::Failed
+                                {
+                                    node.status = NodeStatus::Running;
+                                    (node.name.clone(), "resumed/restarted")
+                                } else {
+                                    (node.name.clone(), "")
+                                }
+                            };
+                            if !new_status.is_empty() {
                                 app.add_log(LogEntry::Info(format!(
-                                    "Agent swarm lane '{}' paused.",
-                                    node.name
-                                )));
-                            } else if node.status == NodeStatus::Pending
-                                || node.status == NodeStatus::Failed
-                            {
-                                node.status = NodeStatus::Running;
-                                app.add_log(LogEntry::Info(format!(
-                                    "Agent swarm lane '{}' resumed/restarted.",
-                                    node.name
+                                    "Agent swarm lane '{}' {}.",
+                                    node_name, new_status
                                 )));
                             }
                         }
