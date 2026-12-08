@@ -246,6 +246,33 @@ mod tests {
 
         let s = term.backend().to_string();
         assert!(s.contains("real"));
+        assert!(s.contains("99%"));
+        assert!(s.contains("500"));
+        assert!(s.contains("120ms"));
         assert!(!s.contains("DAG Executor")); // not hardcoded sample node
+    }
+
+    #[test]
+    fn test_topology_node_pause_state_rendering() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        let nodes = vec![TopologyNode {
+            id: "lane-p".into(),
+            name: "paused-lane".into(),
+            status: NodeStatus::Pending,
+            role: "worker".into(),
+            children: vec![],
+            is_expanded: false,
+            confidence: 0.90,
+            token_usage: 800,
+            duration_ms: 200,
+        }];
+        term.draw(|f| render_topology_visualization(f, f.area(), &nodes, 0)).unwrap();
+        let s = term.backend().to_string();
+        assert!(s.contains("paused-lane"));
+        assert!(s.contains("PENDING"));
+        assert!(s.contains("90%"));
     }
 }
