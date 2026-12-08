@@ -16,6 +16,9 @@ pub struct TopologyNode {
     pub role: String,
     pub children: Vec<String>,
     pub is_expanded: bool,
+    pub confidence: f32,    // 新增：置信度
+    pub token_usage: usize, // 新增：Token 消耗
+    pub duration_ms: u64,   // 新新增：执行耗时 (ms)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,7 +139,13 @@ pub fn render_topology_visualization(
                 status_symbol,
                 Style::default().fg(status_color).add_modifier(Modifier::BOLD),
             ),
-            Span::raw(format!(" (Role: {})", node.role)),
+            Span::raw(format!(
+                " (Role: {}, Conf: {:.0}%, Tokens: {}, {}ms)",
+                node.role,
+                node.confidence * 100.0,
+                node.token_usage,
+                node.duration_ms
+            )),
         ]));
 
         // 展示子节点连线
@@ -166,7 +175,12 @@ pub fn render_topology_visualization(
             " [Space] ",
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
         ),
-        Span::raw("Expand/Collapse  "),
+        Span::raw("Expand  "),
+        Span::styled(
+            " [P] ",
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("Pause/Resume  "),
         Span::styled(
             " [Enter] ",
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
@@ -195,6 +209,9 @@ mod tests {
             role: "Engine".into(),
             children: vec!["sub-1".into()],
             is_expanded: false,
+            confidence: 0.95,
+            token_usage: 1200,
+            duration_ms: 300,
         };
 
         assert!(!node.is_expanded);
@@ -221,6 +238,9 @@ mod tests {
             role: "goal".into(),
             children: vec![],
             is_expanded: false,
+            confidence: 0.99,
+            token_usage: 500,
+            duration_ms: 120,
         }];
         term.draw(|f| render_topology_visualization(f, f.area(), &nodes, 0)).unwrap();
 

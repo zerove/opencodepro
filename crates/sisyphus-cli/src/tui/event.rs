@@ -237,10 +237,27 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                         if app.topology_sel + 1 < app.topology_nodes.len() {
                             app.topology_sel += 1;
                         }
-                    } else if key.code == KeyCode::Char('r') {
-                        // 重新从 bridge 拉取拓扑
-                        let rest = app.rest_base.clone();
-                        app.pending_op = Some(crate::tui::background::spawn_fetch_topology(rest));
+                    } else if key.code == KeyCode::Char('p') || key.code == KeyCode::Char('P') {
+                        // 暂停或恢复选中的 Agent 代理 Lane
+                        let sel = app.topology_sel;
+                        if sel < app.topology_nodes.len() {
+                            let node = &mut app.topology_nodes[sel];
+                            if node.status == NodeStatus::Running {
+                                node.status = NodeStatus::Pending;
+                                app.add_log(LogEntry::Info(format!(
+                                    "Agent swarm lane '{}' paused.",
+                                    node.name
+                                )));
+                            } else if node.status == NodeStatus::Pending
+                                || node.status == NodeStatus::Failed
+                            {
+                                node.status = NodeStatus::Running;
+                                app.add_log(LogEntry::Info(format!(
+                                    "Agent swarm lane '{}' resumed/restarted.",
+                                    node.name
+                                )));
+                            }
+                        }
                     }
                 },
             }

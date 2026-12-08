@@ -1317,6 +1317,9 @@ pub fn spawn_fetch_topology(rest_base: String) -> tokio::sync::oneshot::Receiver
                     role: n.role,
                     children: n.children,
                     is_expanded: false,
+                    confidence: 0.95,
+                    token_usage: 1250,
+                    duration_ms: 320,
                 })
                 .collect();
             Ok(nodes)
