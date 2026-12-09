@@ -1,6 +1,6 @@
 # Crate 参考
 
-Sisyphus 以 Rust 工作区组织，包含 **27 个成员**：`crates/` 下的 **25 个 crate**（含 10 个 `sisyphus-tools-*` 子 crate）加 `webui` 与 `evals`。
+Sisyphus 以 Rust 工作区组织，包含 **28 个成员**：`crates/` 下的 **26 个 crate**（含 11 个 `sisyphus-tools-*` 子 crate）加 `webui` 与 `evals`。
 
 ## 基础层
 
@@ -26,7 +26,7 @@ Sisyphus 以 Rust 工作区组织，包含 **27 个成员**：`crates/` 下的 *
 | [sisyphus-knowledge](crates/knowledge.md) | 知识图谱与认知资产管理 | types, mem |
 | [sisyphus-visual](crates/visual.md) | 视觉感知与嵌入 | types, mem |
 
-## 工具层（10 个子 crate）
+## 工具层（11 个子 crate）
 
 | Crate | 说明 | 依赖 |
 |-------|-------------|-------------|
@@ -40,6 +40,7 @@ Sisyphus 以 Rust 工作区组织，包含 **27 个成员**：`crates/` 下的 *
 | sisyphus-tools-session | 会话与待办管理 | types |
 | sisyphus-tools-executor | 任务执行与委托 | types, llm |
 | sisyphus-tools-scm | SCM（git/GitHub）操作 | types |
+| sisyphus-tools-audit | 治理审计（`sisyphus-audit`：todo / llm-spawns / test-paths / version / doc-counts / links） | 无（独立） |
 
 ## 沙箱层
 
@@ -54,7 +55,7 @@ Sisyphus 以 Rust 工作区组织，包含 **27 个成员**：`crates/` 下的 *
 | Crate | 说明 | 依赖 |
 |-------|-------------|-------------|
 | [sisyphus-bridge](crates/bridge.md) | HTTP/gRPC API 服务器、入口点 | core, tools（全部传递依赖） |
-| [sisyphus-cli](crates/cli.md) | 命令行界面 + 带代理子命令的 TUI | types, tools（10 个子 crate） |
+| [sisyphus-cli](crates/cli.md) | 命令行界面 + 带代理子命令的 TUI | types, tools（11 个子 crate） |
 
 
 > 2026-08-26 归档：`sisyphus-api`（独立 REST API，4 端点与 bridge 的 HTTP 端点面重叠；实跑 `rg '\.route\(' crates/sisyphus-bridge/src/http/mod.rs | wc -l` 计数，计数以实跑输出为准）与 `sisyphus-sdk`（其 Rust 客户端，无下游使用者）移至 `ide/api`、`ide/sdk`，不再是 workspace 成员。活跃 API 面为 `sisyphus-bridge`。
@@ -79,7 +80,7 @@ sisyphus-bridge → sisyphus-core
                     ├── sisyphus-roadmap → sisyphus-types, sisyphus-intel, sisyphus-mem, sisyphus-metrics
                     ├── sisyphus-knowledge → sisyphus-types, sisyphus-mem
                     ├── sisyphus-visual → sisyphus-types, sisyphus-mem
-                    ├── sisyphus-tools-{10 sub-crates} → sisyphus-types
+                    ├── sisyphus-tools-{11 sub-crates} → sisyphus-types
                     ├── sisyphus-cli   → sisyphus-types, sisyphus-tools-*
                     ├── sisyphus-bridge-api → sisyphus-types
                     ├── sisyphus-wasm-sdk → sisyphus-types

@@ -1,9 +1,9 @@
-# TODO 勾选门禁的历史豁免（scripts/audit_todo.py）
+# TODO 勾选门禁的历史豁免（sisyphus-audit todo）
 #
 # 落地门禁之前就已勾选、且没有可验证证据的条目。它们不证明任何事，
 # 只是「不追溯」，避免为了过门禁而编造证据。只减不增：新增条目必须
 # 附真实测试名 / make 目标 / 脚本，或写明（无测试：理由）。
-# 重新生成：python3 scripts/audit_todo.py --update-baseline
+# 重新生成：sisyphus-audit todo --update-baseline
 **2 节点 sync 测试**: `cluster_integration.rs` 扩展（2026-10-02）
 **6 处从不编译的文档示例改为 `no_run`**: `peer/service.rs`、`config_store.rs`(2)、`node.rs`、`core/lib.rs`、`formal_verification.rs`。查出 3 处真实文档缺陷（`.await` 用在同步函数 `ConfigStore::load` 上、示例变量未定义、缺导入），并修掉 `ExecutorRouter::register` 重复的文档注释
 **ADR-010**: 跨节点经验的反熵补偿方案——dial 方发版本向量，peer 只回送差量，分页有界

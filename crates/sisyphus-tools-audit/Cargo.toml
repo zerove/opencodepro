@@ -1,0 +1,29 @@
+[package]
+name = "sisyphus-tools-audit"
+version = "0.4.2"
+edition = "2024"
+publish = false
+description = "Sisyphus governance audit tools — native Rust reimplementation of Python audit scripts"
+
+[dependencies]
+# Shared dependencies matching workspace versions
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+clap = { version = "4", features = ["derive"] }
+walkdir = "2.4"
+lazy_static = "1.4"
+tempfile = "3.12"
+toml = "0.8"
+reqwest = { version = "0.12", features = ["blocking"] }
+regex = "1.10"
+
+[dev-dependencies]
+# No dev dependencies needed initially
+
+[[bin]]
+name = "sisyphus-audit"
+path = "src/main.rs"
+
+[lib]
+path = "src/lib.rs"

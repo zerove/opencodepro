@@ -1,7 +1,7 @@
 # Sisyphus 项目知识库
 
 **最近更新:** 2026-11-18（初次生成 2026-08-10）
-**技术栈:** Rust 工作区 (27 成员 = crates/ 下 25 个 crate + webui + evals), async (tokio), gRPC (tonic), TUI (ratatui)
+**技术栈:** Rust 工作区 (28 成员 = crates/ 下 26 个 crate + webui + evals), async (tokio), gRPC (tonic), TUI (ratatui)
 
 ## 概述
 
@@ -31,6 +31,7 @@ opencodepro/
 │   ├── sisyphus-tools-scm/        # 工具: SCM (git) 操作
 │   ├── sisyphus-tools-session/    # 工具: 会话管理
 │   ├── sisyphus-tools-system/     # 工具: 系统操作 (文件、bash、web)
+│   ├── sisyphus-tools-audit/      # 工具: 治理审计 (sisyphus-audit)
 │   ├── sisyphus-roadmap/     # 路线图/规划 (Project→Milestone→Phase→Goal)
 │   ├── sisyphus-knowledge/   # 知识图谱与认知资产管理
 │   ├── sisyphus-visual/      # 视觉感知与嵌入
@@ -90,9 +91,9 @@ opencodepro/
 | 测试 | 集成测试放 `tests/`，单元测试放 `src/` 下 `#[cfg(test)]`，benchmark 用 `criterion` |
 | Bridge | 地址默认 `Config.bridge_address`，CLI 的 `--bridge` 可覆盖 |
 | 配置变更 | 需要同步更新 `config.example.toml`、`apply_env_overrides()` 和 `book/src/configuration.md` |
-| 文档计数 | 活文档（README/CONTRIBUTING/AGENTS/`book/`/`docs/plans`/`docs/runbooks`/`known-issue`）里的单测/检查计数只引用命令与实跑输出，不写硬编码数字（计数随演进取值漂移）；要写数字须同句标注「计数以实跑输出为准」或「归档判定」。历史档案（`docs/benchmarks`、`docs/adr`、`project-status` 等）不追溯改写。门禁：`python3 scripts/audit_doc_counts.py`（`make audit-doc-counts`，CI `Audit sources`），见 ADR-021 |
-| 版本一致性 | CHANGELOG 最新版本 ↔ manifest ↔ AGENTS.md/book 声明三方对账（`bump_version.py --check` 管 manifest 内部，`audit_version.py` 管文档声明）。门禁：`python3 scripts/audit_version.py`（`make audit-version`，CI `Audit sources`） |
-| 活文档链接 | 相对链接目标必须存在；外部链接 404/410 变红，连接失败/超时仅软警告（不假称通过）。历史档案不扫。门禁：`python3 scripts/audit_links.py`（`make audit-links`，CI `Audit sources`） |
+| 文档计数 | 活文档（README/CONTRIBUTING/AGENTS/`book/`/`docs/plans`/`docs/runbooks`/`known-issue`）里的单测/检查计数只引用命令与实跑输出，不写硬编码数字（计数随演进取值漂移）；要写数字须同句标注「计数以实跑输出为准」或「归档判定」。历史档案（`docs/benchmarks`、`docs/adr`、`project-status` 等）不追溯改写。门禁：`sisyphus-audit doc-counts`（`make audit-doc-counts`，CI `Audit sources`），见 ADR-021 |
+| 版本一致性 | CHANGELOG 最新版本 ↔ manifest ↔ AGENTS.md/book 声明三方对账（`bump_version.py --check` 管 manifest 内部，`sisyphus-audit version` 管文档声明）。门禁：`sisyphus-audit version`（`make audit-version`，CI `Audit sources`） |
+| 活文档链接 | 相对链接目标必须存在；外部链接 404/410 变红，连接失败/超时仅软警告（不假称通过）。历史档案不扫。门禁：`sisyphus-audit links`（`make audit-links`，CI `Audit sources`） |
 | 未使用依赖 | 模板复制残留的依赖由 `cargo machete crates webui evals` 兜住（ide/ 归档 crate 不在 workspace 不扫；误报用 `[package.metadata.cargo-machete] ignored` 声明，见 bridge-api prost）。CI `Audit sources` |
 
 ## 反模式
@@ -146,7 +147,7 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   四个平台构建就是这样挂过一次。`scripts/audit_workflows.py` 现在会拒绝
   任何直写 `dtolnay/rust-toolchain@` 的 workflow，也会拒绝缺少 `[toolchain]`
   表头或 channel 浮动的 `rust-toolchain.toml`（CI `Audit sources` job 执行）。
-- **`- [x]` 现在是有门禁的**：`scripts/audit_todo.py`（`make todo-audit`，CI
+- **`- [x]` 现在是有门禁的**：`sisyphus-audit todo`（`make todo-audit`，CI
   `Audit sources`）要求每个勾选项附可解析证据——真实存在、带测试属性、未被
   `#[ignore]` 的 `path.rs::test_fn`，或真实存在的 `make` 目标 / `scripts/x.py`。
   历史勾选项登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）；确无自动化
@@ -157,12 +158,12 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   的桩、以及同一测试被**不同章节**勾选项复用（同章节子条目复用合法）。
   确认属同一工作项的追踪条目时，在该条目里写 `（语义抽样豁免：理由）`；
   空理由会被拦下。它**不覆盖**「断言内容 ↔ 勾选语义是否对得上」，那部分仍是人工抽样。
-- **执行级 token 作用域 spawn 边界已门禁**：`scripts/audit_llm_spawns.py`
+- **执行级 token 作用域 spawn 边界已门禁**：`sisyphus-audit llm-spawns`
   （`make audit-llm-spawns`，CI `Audit sources`）要求 LLM 相关 crate 的非测试
   spawn 必须走 `spawn_in_scope`/`attach_scope`，或带 reason 的
   `// usage-scope: entry:<reason>` / `// usage-scope: no-llm:<reason>` marker；
   空 reason 视为未声明。该门禁随本次落地，共纳入 20 个文件（comment-only 变更）。
-- **测试固定可写路径已门禁**：`scripts/audit_test_paths.py`
+- **测试固定可写路径已门禁**：`sisyphus-audit test-paths`
   （`make audit-test-paths`，CI `Audit sources`）要求测试中的写调用
   （`fs::write` / `create_dir(_all)` / `remove_dir(_all)` / `File::create` /
   `fs::copy` / `fs::rename`）路径含唯一化成分（`tempdir()` / `process::id()` /
@@ -187,12 +188,12 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   workflow 里所有 `target/.../release/<name>`（已接进 `make audit` 与 CI）
 - 内部 crate 的路径依赖均带显式 `version = "0.4.2"`，这是 `cargo package` 的
   硬性要求（缺 version 会报 “all dependencies must have a version
-  requirement specified when packaging”）。全部 27 个 crate 当前都是 0.4.2
+  requirement specified when packaging”）。全部 28 个 crate 当前都是 0.4.2
   （历史：v0.1.0 → v0.2.0 一次性 bump；当前 115 处内部 path 依赖带显式
   version，计数以实跑输出为准）。发版前跑 `make release-check`，见
   CONTRIBUTING §发布流程。
 - **发布策略（2026-11-17 决策）**：本仓库 crate 永不发布到 crates.io，仅本地
-  使用。27 个 manifest 已全覆盖 `publish = false`（`audit_version.py` 门禁
+  使用。28 个 manifest 已全覆盖 `publish = false`（`sisyphus-audit version` 门禁
   拦截回归）。`publish = false` 只阻止误发布，**不会**让 `cargo package`
   变得可用：它仍会去 crates.io 解析未发布的内部 path 依赖并报
   “no matching package named ... found”（与 CONTRIBUTING §发布流程的

@@ -18,6 +18,7 @@ members = [
     "crates/sisyphus-tools-session",
     "crates/sisyphus-tools-executor",
     "crates/sisyphus-tools-agent",
+    "crates/sisyphus-tools-audit",
     "crates/sisyphus-cli",
     "crates/sisyphus-roadmap",
     "crates/sisyphus-bridge-api",

@@ -596,7 +596,7 @@
 - [x] **修复 `sisyphus-cli` `resolve_backend` 三份副本**: `build.rs`/`run.rs`/`diagnose.rs` 各一份 36 行副本且已漂移，收敛为 `build.rs` 的 `pub(crate)` 单一实现
 - [ ] **重复实现扫描（尝试失败，未采用）**: 正则 + 字节级比对抓不住「复制后各自加注释」这一真实漂移形态；需 `syn` 级 AST 比对。详见状态报告 6.1
 - [ ] **文档示例围栏审计（尝试失败，未采用）**: 「围栏前须有理由」无法区分理由与普通说明文字，合成用例即证伪；不可判定的门禁只会制造已覆盖的错觉。详见状态报告 6.2
-- [x] **TODO 勾选门禁**（2026-11-04）: `scripts/audit_todo.py` + `make todo-audit` + CI `audit-sources`。勾选项必须附可解析证据（真实测试名 / make 目标 / 脚本）：引用的测试须真实存在、带测试属性、未被 `#[ignore]`；新增勾选无证据即拦截，历史条目登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）。自检 14 个判别用例：`scripts/audit_todo.py --self-check`
+- [x] **TODO 勾选门禁**（2026-11-04）: `sisyphus-audit todo` + `make todo-audit` + CI `audit-sources`。勾选项必须附可解析证据（真实测试名 / make 目标 / 脚本）：引用的测试须真实存在、带测试属性、未被 `#[ignore]`；新增勾选无证据即拦截，历史条目登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）。自检：`sisyphus-audit todo --self-check`
 
 ### 10.2 阶段 9 剩余
 > 协议已定：见 [ADR-010](docs/adr/010-experience-anti-entropy.md)（版本向量反熵，挂进现有双向 `Stream`，不新增 RPC）

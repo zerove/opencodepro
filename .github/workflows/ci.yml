@@ -40,8 +40,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
 
-  # ── 结构审计：孤儿源文件 / 忽略测试理由（无需 Rust 工具链）──────────
-  # 全部是纯静态扫描，放在格式检查之后作为快速反馈。
+  # ── 结构审计：孤儿源文件 / 忽略测试理由 ─────────────────────────────
+  # 纯静态扫描（Python）与已迁移的 Rust 审计二进制作快速反馈；
+  # Rust 审计工具的构建步骤见下方「Build native audit tool」。
   audit-sources:
     name: Audit sources
     runs-on: ubuntu-latest
@@ -52,8 +53,16 @@ jobs:
     # 静默占用 runner 整整 6 小时。2026-11-16 起加入 cargo-machete（纯静态
     # 分析，但首次安装需编译 1-3 分钟），timeout 放宽到 10 分钟。
     timeout-minutes: 10
+    env:
+      # Makefile / 本作业共用：原生审计二进制在构建步骤产出到临时目录，
+      # 后续步骤经 AUDIT_BIN 直接调用，不再逐项 cargo run。
+      AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Build native audit tool
+        run: cargo build -p sisyphus-tools-audit --bin sisyphus-audit && cp target/debug/sisyphus-audit "$AUDIT_BIN"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -76,16 +85,16 @@ jobs:
       # 并发实例互踩；断言 panic 时 cleanup 被跳过，文件残留在源码树。
       - name: Audit fixed writable paths in tests
         run: |
-          python3 scripts/audit_test_paths.py
-          python3 scripts/audit_test_paths.py --self-check
+          "$AUDIT_BIN" test-paths
+          "$AUDIT_BIN" test-paths --self-check
       # TODO 勾选门禁：`- [x]` 声明「已验证」，必须附可解析证据（真实存在且
       # 未被 #[ignore] 的测试、真实存在的 make 目标或脚本）。本项目栽过的
       # 那一跤是 9.1 被勾选「完成」而生产链路从未跑通——靠人记拦不住。
       # 历史条目登记在 scripts/todo_baseline.txt（ratchet），新增勾选无证据即红。
       - name: Audit TODO checkbox evidence
         run: |
-          python3 scripts/audit_todo.py --strict-stale
-          python3 scripts/audit_todo.py --self-check
+          "$AUDIT_BIN" todo --strict-stale
+          "$AUDIT_BIN" todo --self-check
       # 语义退化检查（ADR-021 决策 1 的可自动化切片）：静态门禁只证明「测试存在」，
       # 不证明「测试在验这件事」。查三类客观可判的退化——证据测试体里没有任何
       # 断言/失败期望（空壳/桩证据），以及同一测试被**不同章节**勾选项复用。
@@ -98,8 +107,8 @@ jobs:
       # 的非测试源码内每个 spawn 必须走 scope 原语或带 reason 的 usage-scope marker。
       - name: Audit LLM spawn scope declarations
         run: |
-          python3 scripts/audit_llm_spawns.py
-          python3 scripts/audit_llm_spawns.py --self-check
+          "$AUDIT_BIN" llm-spawns
+          "$AUDIT_BIN" llm-spawns --self-check
       # 文档计数门禁（ADR-021 决策 4）：活文档里不写会漂移的测试计数。
       # 这类缺陷没有任何测试会变红——文档写着「116 passed」，代码加到 140
       # 也照样全绿。落地前仓库里同一件事并存两种数（`quality_record`
@@ -107,8 +116,8 @@ jobs:
       # （docs/benchmarks、docs/adr、project-status 等）不在扫描范围。
       - name: Audit hardcoded counts in live docs
         run: |
-          python3 scripts/audit_doc_counts.py
-          python3 scripts/audit_doc_counts.py --self-check
+          "$AUDIT_BIN" doc-counts
+          "$AUDIT_BIN" doc-counts --self-check
 
       # 未使用依赖巡检：模板复制残留的依赖靠它兜住（2026-11-16 审查净删
       # 27 个）。cargo-machete 是纯静态分析；ide/ 下三个归档 crate（sdk/
@@ -122,16 +131,16 @@ jobs:
       - name: Audit unused dependencies
         run: cargo machete crates webui evals
 
-      # 版本一致性门禁：CHANGELOG 最新版本 ↔ 27 个 manifest ↔ AGENTS.md /
+      # 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md /
       # book 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、
       # AGENTS.md 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移。
       # bump_version.py --check 管 manifest 内部一致性，本步管文档声明。
       - name: Audit version consistency
         run: |
-          python3 scripts/audit_version.py
-          python3 scripts/audit_version.py --self-check
-      # manifest 内部一致性：27 个 [package] version 与 115 处内部 path
-      # 依赖约束必须一致（`audit_version.py` 只对账文档声明）。`--check`
+          "$AUDIT_BIN" version
+          "$AUDIT_BIN" version --self-check
+      # manifest 内部一致性：28 个 [package] version 与 115 处内部 path
+      # 依赖约束必须一致（原生 version 审计只对账文档声明）。`--check`
       # 不带版本参数时以当前 workspace 版本为基准；同时跑判别用例自检。
       - name: Audit manifest version consistency
         run: |
@@ -142,8 +151,8 @@ jobs:
       # 连接失败/超时仅软警告（不假称通过）。历史档案不扫（改写即伪造）。
       - name: Audit live doc links
         run: |
-          python3 scripts/audit_links.py
-          python3 scripts/audit_links.py --self-check
+          "$AUDIT_BIN" links
+          "$AUDIT_BIN" links --self-check
 
       # workflow 自身的引用完整性。放在本 job 里是刻意的：它只需要
       # checkout 出来的 YAML 与 PyYAML，不需要编译，几秒就能跑完。

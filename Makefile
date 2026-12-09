@@ -70,8 +70,8 @@ BRIDGE_DEPS = crates/sisyphus-bridge/src/main.rs crates/sisyphus-bridge/Cargo.to
 #   make test-bridge-dedicated  # manual: ignore 标记的专用 runner 用例 (单任务/串行)
 #   make test-core        # full sisyphus-core test suite
 #   make test-core-quick  # lib-only sisyphus-core tests (~2s)
-#   make test-tools       # test all 10 sisyphus-tools-* sub-crates (lib only, fast)
-#   make check-tools      # check all 10 tools sub-crates
+#   make test-tools       # test all 11 sisyphus-tools-* sub-crates (lib only, fast)
+#   make check-tools      # check all 11 tools sub-crates
 #   make target-gc        # 预览可回收的磁盘空间（不会删除）
 #   make target-gc-apply  # 真正回收 14 天前的产物
 
@@ -80,7 +80,7 @@ TOOLS_PACKAGES = \
 	sisyphus-tools-agent sisyphus-tools-build sisyphus-tools-core \
 	sisyphus-tools-executor sisyphus-tools-llm sisyphus-tools-llm-tools \
 	sisyphus-tools-mcp sisyphus-tools-scm sisyphus-tools-session \
-	sisyphus-tools-system
+	sisyphus-tools-system sisyphus-tools-audit
 
 HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 
@@ -329,12 +329,17 @@ rustc-abort-forensics:
 # — 结构审计（不需要编译，纯静态扫描）—
 #
 # 本地目标 vs CI：这些审计在 CI 里**有**强制——ci.yml 的 `audit-sources`
-# job 直接调用对应的 python 脚本（本 job 只需 checkout + python，无需
-# Rust 工具链）。但它们**不在** .githooks/pre-commit 里，所以本地提交时
-# 不会自动跑，只有手动执行这些 make 目标才会生效。
+# job 直接调用对应的审计脚本或 `sisyphus-audit` 二进制；需要编译的六项
+# 审计须先构建该二进制，因此不再是零工具链的纯脚本扫描，但本地提交时
+# 仍不在 .githooks/pre-commit 里，只有手动执行 make 目标才会生效。
 #
 # 本地实测单次耗时：orphans 3.8s、ignored 2.5s、test-state 9.2s、
 # todo 1.3s（均为热缓存；首次扫描更慢）。合计约 17s，接进 pre-commit 成本很低。
+#
+# 六项已迁移审计（test-paths / todo / llm-spawns / doc-counts / version /
+# links）统一由 sisyphus-tools-audit 的 `sisyphus-audit` 二进制执行；
+# AUDIT_BIN 可覆盖路径（持续集成构建到临时目录时使用）。
+AUDIT_BIN ?= cargo run -q -p sisyphus-tools-audit --bin sisyphus-audit --
 
 # 孤儿源文件：src/ 下从未被 mod 引入的文件，不参与编译。
 # 曾出现 crates/sisyphus-mem/src/tests.rs（227 行 7 个用例）从未被引用，
@@ -362,8 +367,8 @@ audit-test-state:
 # 本项目已因此付出三次实价：router_test 的相对路径、handle_metrics 的
 # 固定 temp 目录、cluster_integration 的 per-node meta 目录污染（1f14374e）。
 audit-test-paths:
-	@python3 scripts/audit_test_paths.py
-	@python3 scripts/audit_test_paths.py --self-check
+	@$(AUDIT_BIN) test-paths
+	@$(AUDIT_BIN) test-paths --self-check
 
 # workflow 引用审计：检测引用了未声明 id 的 step。
 # GitHub 只为显式声明 id 的 step 暴露 outputs，无来源的引用会**静默**
@@ -393,8 +398,8 @@ audit-docker-release:
 # 勾选完成，生产链路却从未跑通）靠人记是拦不住的。历史条目登记在
 # scripts/todo_baseline.txt（ratchet，只减不增），新增勾选无证据直接失败。
 todo-audit:
-	@python3 scripts/audit_todo.py --strict-stale
-	@python3 scripts/audit_todo.py --self-check
+	@$(AUDIT_BIN) todo --strict-stale
+	@$(AUDIT_BIN) todo --self-check
 
 # 语义退化检查（ADR-021 决策 1 的可自动化切片）：静态门禁只证明「测试存在」，
 # 不证明「测试在验这件事」。这里查三类客观可判的退化——证据测试函数体里没有
@@ -411,8 +416,8 @@ audit-todo-semantic:
 # marker（reason 必填；空 reason 视为未声明）。这把「未来新增 LLM spawn 静默失去
 # token 归因」变成可拦截的红灯。
 audit-llm-spawns:
-	@python3 scripts/audit_llm_spawns.py
-	@python3 scripts/audit_llm_spawns.py --self-check
+	@$(AUDIT_BIN) llm-spawns
+	@$(AUDIT_BIN) llm-spawns --self-check
 
 # 文档计数门禁（ADR-021 决策 4）：活文档（README/CONTRIBUTING/AGENTS/book/
 # docs/plans/docs/runbooks/known-issue）里不得把会漂移的测试计数当成当前事实。
@@ -421,29 +426,29 @@ audit-llm-spawns:
 # 「2026-11-14 起为 7 passed」。历史档案（docs/benchmarks、docs/adr、
 # project-status 等）不在扫描范围：改写记录等于伪造历史。
 audit-doc-counts:
-	@python3 scripts/audit_doc_counts.py
-	@python3 scripts/audit_doc_counts.py --self-check
+	@$(AUDIT_BIN) doc-counts
+	@$(AUDIT_BIN) doc-counts --self-check
 
-# 版本一致性门禁：CHANGELOG 最新版本 ↔ 27 个 manifest ↔ AGENTS.md / book
+# 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md / book
 # 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、AGENTS.md
 # 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移；bump_version.py
 # 只管 manifest 内部一致性，不管文档声明，本目标补上三方对账。
 audit-version:
-	@python3 scripts/audit_version.py
-	@python3 scripts/audit_version.py --self-check
+	@$(AUDIT_BIN) version
+	@$(AUDIT_BIN) version --self-check
 
 # 活文档链接巡检：相对链接必须指向真实文件，外部链接不得 404。死链不会
 # 让任何测试变红，只会让人点进 404。外部链接用 curl HEAD + 3 次重试；连接
 # 失败/超时不阻断（软警告），只有确定性的 404/410 与相对目标缺失才变红——
 # 第三方站点抖动不该让 CI 变红，但全部失败时软警告等量可见，不假称通过。
 audit-links:
-	@python3 scripts/audit_links.py
-	@python3 scripts/audit_links.py --self-check
+	@$(AUDIT_BIN) links
+	@$(AUDIT_BIN) links --self-check
 
 # 全部结构审计（不需编译）
 audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool
 
-# 版本 bump 脚本的判别用例。版本号在仓库里出现上百处（27 个 [package]
+# 版本 bump 脚本的判别用例。版本号在仓库里出现上百处（28 个 [package]
 # version + 内部 path 依赖约束；精确计数以脚本输出为准），手改必漏；而脚本
 # 本身最危险的失败模式是**把第三方依赖的版本当成自己的改掉**——那种错误
 # 编译期发现不了。先跑 --check 对账当前 workspace 版本，再跑判别用例自检。
@@ -695,7 +700,7 @@ e2e-health: $(BRIDGE_DEPS)
 check-bridge-160: $(BRIDGE_DEPS)
 	RUSTFLAGS="-C lto=off" cargo check -p sisyphus-bridge
 
-# — sisyphus-tools-* sub-crates (10 independent, no heavy deps) —
+# — sisyphus-tools-* sub-crates (11 independent, no heavy deps) —
 
 test-tools:
 	for pkg in $(TOOLS_PACKAGES); do \

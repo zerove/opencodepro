@@ -14,5 +14,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Audit links (strict)
-        run: python3 scripts/audit_links.py --strict
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - name: Build audit tool and run strict link audit
+        run: |
+          cargo build -p sisyphus-tools-audit --bin sisyphus-audit
+          ./target/debug/sisyphus-audit links --strict
