@@ -67,6 +67,23 @@ Look at @src/main.rs and @lib.rs
 
 文件内容将自动展开，行数上限为 200 行。
 
+## 拓扑视图（Stitch AI Swarm Lanes）
+
+通过 `/topology` 命令或快捷键可打开系统架构与认知循环 DAG 拓扑可视化面板。
+
+### 视图特性
+- **Stitch AI Swarm Lanes 布局**：实时展示每个 Agent 代理 Lane 的名称、角色、状态（RUNNING / COMPLETED / FAILED / PENDING）。
+- **执行指标监控**：每个节点直接显示置信度（Confidence %）、Token 消耗量（Tokens）以及执行耗时（ms）。
+
+### 拓扑视图快捷键
+| 按键 | 操作 |
+|-----|--------|
+| `↑` / `↓` | 选择上一个/下一个拓扑节点 |
+| `Space` | 展开或折叠子节点连线 |
+| `P` | **暂停** 或 **恢复/重启** 选中的 Agent 代理 Lane |
+| `Enter` | 检查节点详细信息 |
+| `Esc` | 关闭拓扑视图返回主页 |
+
 ## 会话功能
 
 - **分叉**：从任意会话创建分支
