@@ -229,7 +229,7 @@ pub fn build_index(root: &Path) -> AnyResult<RustIndex> {
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
-        if path.extension().map_or(true, |ext| ext != "rs") {
+        if path.extension().is_none_or(|ext| ext != "rs") {
             continue;
         }
         let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/");
@@ -277,7 +277,9 @@ pub fn parse_rust_tests(path: &Path) -> AnyResult<HashMap<String, TestFnMetaInne
             continue;
         }
         if depth > 0 {
-            pending.last_mut().map(|p| p.push_str(&format!(" {stripped}")));
+            if let Some(p) = pending.last_mut() {
+                p.push_str(&format!(" {stripped}"))
+            }
             depth += stripped.chars().filter(|&c| c == '[').count() as isize
                 - stripped.chars().filter(|&c| c == ']').count() as isize;
             continue;
@@ -316,9 +318,10 @@ fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
     if !wf_dir.is_dir() {
         return allowed;
     }
+    let re = Regex::new(r"--test\s+([A-Za-z0-9_]+)");
     for entry in std::fs::read_dir(&wf_dir).into_iter().flatten().flatten() {
         let path = entry.path();
-        if path.extension().map_or(true, |ext| ext != "yml") {
+        if path.extension().is_none_or(|ext| ext != "yml") {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -327,7 +330,7 @@ fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
         if !text.contains("--ignored") {
             continue;
         }
-        if let Some(re) = Regex::new(r"--test\s+([A-Za-z0-9_]+)").ok() {
+        if let Ok(re) = &re {
             for cap in re.captures_iter(&text) {
                 if let Some(m) = cap.get(1) {
                     allowed.insert(m.as_str().to_string());
@@ -470,18 +473,17 @@ pub fn makefile_targets(root: &Path) -> HashSet<String> {
         return targets;
     };
     for line in text.lines() {
-        if let Some(m) = MAKE_TARGET_RE_COMPILED.captures(line) {
-            if m.get(2).is_none() {
-                if let Some(t) = m.get(1) {
-                    targets.insert(t.as_str().to_string());
-                }
-            }
+        if let Some(m) = MAKE_TARGET_RE_COMPILED.captures(line)
+            && m.get(2).is_none()
+            && let Some(t) = m.get(1)
+        {
+            targets.insert(t.as_str().to_string());
         }
-        if let Some(p) = PHONY_RE_COMPILED.captures(line) {
-            if let Some(t) = p.get(1) {
-                for t in t.as_str().split_whitespace() {
-                    targets.insert(t.to_string());
-                }
+        if let Some(p) = PHONY_RE_COMPILED.captures(line)
+            && let Some(t) = p.get(1)
+        {
+            for t in t.as_str().split_whitespace() {
+                targets.insert(t.to_string());
             }
         }
     }
@@ -621,12 +623,12 @@ pub fn audit_todo(
         let failures = self_check_inner()?;
         if failures.is_empty() {
             println!("✅ 自检通过（判别用例全部通过）");
-            return Ok(0);
+            Ok(0)
         } else {
             for f in &failures {
                 eprintln!("❌ 自检失败: {f}");
             }
-            return Ok(2);
+            Ok(2)
         }
     } else if update_baseline {
         let result = audit(&root, Some("TODO.md"), Some("scripts/todo_baseline.txt"))?;
@@ -677,7 +679,7 @@ pub fn audit_todo(
             previous,
             previous.saturating_sub(new_baseline.len())
         );
-        return Ok(0);
+        Ok(0)
     } else {
         let result = audit(&root, Some(todo_name), Some(baseline_name))?;
         let stats = result.stats;
@@ -751,12 +753,11 @@ pub fn audit_todo(
             的测试、真实存在的 make 目标或脚本；\n确无自动化测试时写（无测试：理由），\
             而不是让勾选本身充当证据。\n"
         );
-        return Ok(1);
+        Ok(1)
     }
 }
 
 /// ───── 判据自检 ─────
-
 pub fn self_check() -> AnyResult<Vec<String>> {
     self_check_inner()
 }

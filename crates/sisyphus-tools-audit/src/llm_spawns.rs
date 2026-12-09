@@ -205,7 +205,7 @@ fn collect_problems(root: &Path) -> AnyResult<Vec<SpawnProblem>> {
         let mut files: Vec<PathBuf> = Vec::new();
         for entry in WalkDir::new(&base).into_iter().filter_map(|e| e.ok()) {
             let path = entry.path();
-            if path.extension().map_or(false, |ext| ext == "rs") {
+            if path.extension().is_some_and(|ext| ext == "rs") {
                 files.push(path.to_path_buf());
             }
         }

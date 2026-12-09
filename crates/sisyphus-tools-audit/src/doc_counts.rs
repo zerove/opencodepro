@@ -176,7 +176,7 @@ fn glob_match(pattern: &str, root: &Path) -> Vec<PathBuf> {
     walk(
         &walk_root,
         &pat_parts[if base.contains('*') { 0 } else { 1 }..],
-        if base.contains('*') { 0 } else { 0 },
+        0,
         &mut out,
     );
     out

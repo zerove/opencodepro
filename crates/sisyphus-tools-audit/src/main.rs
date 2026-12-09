@@ -179,10 +179,10 @@ fn main() -> anyhow::Result<()> {
             }
 
             run_audit!("TODO", |sc, j| audit_todo(None, None, false, false, sc, j));
-            run_audit!("LLM Spawns", |sc, j| audit_llm_spawns(sc, j));
-            run_audit!("Test Paths", |sc, j| audit_test_paths(sc, j));
-            run_audit!("Version", |sc, j| audit_version(sc, j));
-            run_audit!("Doc Counts", |sc, j| audit_doc_counts(sc, j));
+            run_audit!("LLM Spawns", audit_llm_spawns);
+            run_audit!("Test Paths", audit_test_paths);
+            run_audit!("Version", audit_version);
+            run_audit!("Doc Counts", audit_doc_counts);
             run_audit!("Links", |sc, j| audit_links(sc, j, false));
 
             if all_passed {

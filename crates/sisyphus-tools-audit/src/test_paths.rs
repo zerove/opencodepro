@@ -88,7 +88,7 @@ fn blank_noncode(src: &str) -> String {
             }
             if j < n && out[j] == '"' {
                 let term: Vec<char> =
-                    std::iter::once('"').chain(std::iter::repeat('#').take(hashes)).collect();
+                    std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
                 if let Some(end) = find_subslice(&out, &term, j + 1) {
                     i = end + term.len();
                     continue;
@@ -100,9 +100,7 @@ fn blank_noncode(src: &str) -> String {
             while j < n && out[j] != '\n' {
                 j += 1;
             }
-            for k in i..j {
-                out[k] = ' ';
-            }
+            out[i..j].fill(' ');
             i = j;
         } else if c == '/' && i + 1 < n && out[i + 1] == '*' {
             let mut j = i + 2;
@@ -110,9 +108,9 @@ fn blank_noncode(src: &str) -> String {
                 j += 1;
             }
             let end = if j + 1 < n { j + 2 } else { n };
-            for k in i..end {
-                if out[k] != '\n' {
-                    out[k] = ' ';
+            for slot in &mut out[i..end] {
+                if *slot != '\n' {
+                    *slot = ' ';
                 }
             }
             i = end;
@@ -153,11 +151,11 @@ fn blank_strings(src: &str) -> String {
             }
             if j < n && out[j] == '"' {
                 let term: Vec<char> =
-                    std::iter::once('"').chain(std::iter::repeat('#').take(hashes)).collect();
+                    std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
                 if let Some(end) = find_subslice(&out, &term, j + 1) {
-                    for k in (j + 1)..end {
-                        if out[k] != '\n' {
-                            out[k] = ' ';
+                    for slot in &mut out[(j + 1)..end] {
+                        if *slot != '\n' {
+                            *slot = ' ';
                         }
                     }
                     i = end + term.len();
@@ -177,9 +175,9 @@ fn blank_strings(src: &str) -> String {
                 }
                 j += 1;
             }
-            for k in (i + 1)..j {
-                if out[k] != '\n' {
-                    out[k] = ' ';
+            for slot in &mut out[(i + 1)..j] {
+                if *slot != '\n' {
+                    *slot = ' ';
                 }
             }
             i = j + 1;
@@ -232,8 +230,8 @@ fn enclosing_fn(src: &str, pos_char: usize) -> (String, usize) {
         return (fn_name, 0);
     }
     let mut depth = 0i64;
-    for k in brace..chars.len() {
-        match chars[k] {
+    for &c in &chars[brace..] {
+        match c {
             '{' => depth += 1,
             '}' => {
                 depth -= 1;
@@ -373,10 +371,10 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
         if depth >= 4 || is_bare_unresolved_var(&expr, fn_body) {
             return None;
         }
-        if Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap().is_match(&expr) {
-            if let Some(let_expr) = find_let_expr(fn_body, &expr) {
-                return check_path_expr(&let_expr, fn_body, depth + 1);
-            }
+        if Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap().is_match(&expr)
+            && let Some(let_expr) = find_let_expr(fn_body, &expr)
+        {
+            return check_path_expr(&let_expr, fn_body, depth + 1);
         }
         return None;
     }
@@ -399,10 +397,10 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
         if let Some(recv_reason) = check_path_expr(receiver, fn_body, depth + 1) {
             return Some(recv_reason);
         }
-        if !is_unique_source(receiver, fn_body, 0, &std::collections::HashSet::new()) {
-            if !Regex::new(r"\btemp_dir\s*\(\s*\)|\.join\s*\(").unwrap().is_match(receiver) {
-                return None;
-            }
+        if !is_unique_source(receiver, fn_body, 0, &std::collections::HashSet::new())
+            && !Regex::new(r"\btemp_dir\s*\(\s*\)|\.join\s*\(").unwrap().is_match(receiver)
+        {
+            return None;
         }
         return Some(format!(
             "固定路径片段 \"{}\": 路径构造 (temp_dir/join/Path) 没有唯一化成分，并发实例会互踩",
@@ -443,10 +441,10 @@ fn is_exempt(raw_lines: &[&str], line: usize) -> bool {
     for check_idx in [idx, idx.saturating_sub(1), idx.saturating_sub(2)] {
         if check_idx < raw_lines.len() {
             let l = raw_lines[check_idx];
-            if let Some(m) = EXEMPT_RE.captures(l) {
-                if !m[1].trim().is_empty() {
-                    return true;
-                }
+            if let Some(m) = EXEMPT_RE.captures(l)
+                && !m[1].trim().is_empty()
+            {
+                return true;
             }
         }
     }
@@ -482,7 +480,7 @@ fn check_source(src: &str, rel: &str) -> Vec<TestPathViolation> {
         let (fn_name, body_start) = enclosing_fn(&struct_str, m_char);
         let cleaned_chars: Vec<char> = cleaned.chars().collect();
         let fn_body: String = cleaned_chars[body_start.min(cleaned_chars.len())..].iter().collect();
-        let call = m.as_str().trim_end_matches(|c| c == '(' || c == ' ' || c == '\t');
+        let call = m.as_str().trim_end_matches(['(', ' ', '\t']);
         let mut indices = vec![0];
         if TWO_PATH_CALLS.contains(&call.split("::").last().unwrap_or(call)) {
             indices.push(1);
@@ -525,7 +523,7 @@ fn collect_violations(root: &Path) -> Vec<TestPathViolation> {
         }
         let mut files: Vec<std::path::PathBuf> = Vec::new();
         for e in WalkDir::new(&path).into_iter().filter_map(|e| e.ok()) {
-            if e.path().extension().map_or(false, |ext| ext == "rs") {
+            if e.path().extension().is_some_and(|ext| ext == "rs") {
                 files.push(e.path().to_path_buf());
             }
         }
