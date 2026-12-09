@@ -2,12 +2,12 @@ use anyhow::Result;
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, MouseButton, MouseEventKind};
 
 use super::app::{matching_palette_entries, App, DevFocus, LogEntry, View};
-use super::topology::NodeStatus;
 use super::background::{spawn_fetch_available_skills, spawn_fetch_roadmap, spawn_list_sops};
 use super::dialog::{handle_dialog_key, Dialog};
 use super::helpers::paste_from_clipboard;
 use super::home::handle_home_key;
 use super::sessions::handle_sessions_key;
+use super::topology::NodeStatus;
 use crate::permission::CliPermission;
 
 // ── 事件处理器 ───────────────────────────────────────
