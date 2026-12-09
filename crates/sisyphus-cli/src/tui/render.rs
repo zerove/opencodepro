@@ -311,3 +311,15 @@ fn render_toasts(frame: &mut ratatui::Frame, app: &App) {
         frame.render_widget(label, inner[i]);
     }
 }
+
+#[cfg(test)]
+mod render_tests {
+    use super::*;
+
+    #[test]
+    fn test_render_status_snapshot() {
+        let app = App::new("test-proj".into(), None, None);
+        let line = render_status(&app);
+        assert!(!line.spans.is_empty());
+    }
+}
