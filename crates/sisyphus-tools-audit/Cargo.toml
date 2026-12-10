@@ -3,6 +3,7 @@ name = "sisyphus-tools-audit"
 version = "0.4.2"
 edition = "2024"
 publish = false
+license = "MIT"
 description = "Sisyphus governance audit tools — native Rust reimplementation of Python audit scripts"
 
 [dependencies]
