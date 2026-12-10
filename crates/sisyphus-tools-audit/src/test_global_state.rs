@@ -64,6 +64,14 @@ lazy_static! {
     .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
     static ref VAR_NAME_RE: Regex = Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*")
         .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    static ref FORBIDDEN_RES: Vec<(&'static str, &'static str, Regex)> = FORBIDDEN
+        .iter()
+        .map(|(name, why)| {
+            let pattern = format!(r"(?:::|\.){name}\s*\(");
+            let re = Regex::new(&pattern).unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+            (*name, *why, re)
+        })
+        .collect();
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -223,7 +231,8 @@ fn blank_noncode(src: &str, keep_strings: bool) -> String {
 
 /// 返回 (函数名, 函数体起始偏移)。找不到返回 ("<文件顶层>", 0)。
 fn enclosing_fn(chars: &[char], pos: usize) -> (String, usize) {
-    let head: String = chars[..pos.min(chars.len())].iter().collect();
+    let head_end_char = pos.min(chars.len());
+    let head: String = chars[..head_end_char].iter().collect();
     let mut last: Option<(String, usize, usize)> = None;
     for cap in FN_RE.captures_iter(&head) {
         let name = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
@@ -234,14 +243,12 @@ fn enclosing_fn(chars: &[char], pos: usize) -> (String, usize) {
     let Some((name, fn_start, fn_end)) = last else {
         return ("<文件顶层>".to_string(), 0);
     };
-    // 函数体起点：从 fn 后的第一个 '{' 起（按字符偏移换算）。
-    let byte_pos = byte_offset(chars, fn_end);
-    let src: String = chars.iter().collect();
-    let brace = src[byte_pos..].find('{').map(|b| byte_pos + b);
-    let Some(brace_byte) = brace else {
+    // 函数体起点：从 fn 后的第一个 '{' 起（在字符切片上直接找，避免重组整文件）。
+    let fn_end_char = char_offset(&head, fn_end);
+    let brace_char = (fn_end_char..chars.len()).find(|&idx| chars[idx] == '{');
+    let Some(brace_char) = brace_char else {
         return (name, fn_start);
     };
-    let brace_char = char_offset(&src, brace_byte);
     if brace_char > pos {
         return (name, fn_start);
     }
@@ -261,10 +268,6 @@ fn enclosing_fn(chars: &[char], pos: usize) -> (String, usize) {
         }
     }
     (name, brace_char)
-}
-
-fn byte_offset(chars: &[char], char_idx: usize) -> usize {
-    chars.iter().take(char_idx).map(|c| c.len_utf8()).sum()
 }
 
 fn char_offset(s: &str, byte_idx: usize) -> usize {
@@ -547,11 +550,7 @@ fn scan(root: &Path) -> Vec<Finding> {
                 .unwrap_or_else(|_| path.to_string_lossy().replace('\\', "/"));
 
             let src_chars: Vec<char> = src.chars().collect();
-            for (name, why) in FORBIDDEN {
-                let pattern = format!(r"(?:::|\.){name}\s*\(");
-                let Ok(re) = Regex::new(&pattern) else {
-                    continue;
-                };
+            for (name, why, re) in FORBIDDEN_RES.iter() {
                 for m in re.find_iter(&src) {
                     let start_char = char_offset(&src, m.start());
                     let (func_name, _) = enclosing_fn(&src_chars, start_char);
