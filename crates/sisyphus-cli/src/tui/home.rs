@@ -113,7 +113,7 @@ pub fn handle_home_key(key: KeyEvent, app: &mut App) {
                         is_compressed: false,
                     });
                     session.message_count = 1;
-                    app.session_detail = Some(session);
+                    app.set_session_detail(Some(session));
                     app.pending_op = Some(spawn_session_add_message(
                         app.data_dir.clone(),
                         s.id.clone(),

@@ -143,7 +143,7 @@ pub fn handle_sessions_key(key: KeyEvent, app: &mut App) {
                     app.session_mode = Mode::Input;
                 },
                 KeyCode::Esc | KeyCode::Char('q') => {
-                    app.session_detail = None;
+                    app.set_session_detail(None);
                     app.session_mode = Mode::Select;
                 },
                 KeyCode::Up => {

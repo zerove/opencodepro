@@ -5,6 +5,6 @@
 - [x] #02: 审计脚本逻辑迁移至 Rust 原生实现（`sisyphus-audit`，含 `todo` / `todo-semantic` / `orphans` / `ignored` / `bump-version` / `llm-spawns` / `test-paths` / `version` / `doc-counts` / `links` / `workflows` / `dockerfile` / `docker-release` / `test-global-state`；无测试：切换已由 `sisyphus-audit` 各子命令 `--self-check` 与 `make audit-*` 实跑覆盖，旧 Python 脚本已删除）
 
 ## Phase 2: 核心性能与架构
-- [ ] #03: TUI 异步渲染重构
+- [x] #03: TUI 异步渲染重构（脏标记按需绘制 `needs_redraw` + 消息行数缓存 `cached_msg_lines`/`set_session_detail` 失效；证据：`crates/sisyphus-cli/src/tui/mod_tests.rs::test_dirty_flag_initial_true_and_take_clears`、`crates/sisyphus-cli/src/tui/mod_tests.rs::test_cached_msg_lines_matches_direct_count`、`crates/sisyphus-cli/src/tui/mod_tests.rs::test_set_session_detail_invalidates_cache_on_switch`）
 - [ ] #04: 认知资产动态召回优化
 - [ ] #05: SOP DSL 化设计与实现

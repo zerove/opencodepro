@@ -93,7 +93,7 @@ pub(super) fn handle_session_list_key(code: KeyCode, app: &mut App) {
                     )));
                     app.session_dirty = true;
                     // 导航到新会话
-                    app.session_detail = crate::tools::session_get(&db, &s.id).ok();
+                    app.set_session_detail(crate::tools::session_get(&db, &s.id).ok());
                     app.session_detail_scroll = usize::MAX;
                     app.view = View::Session;
                     app.dialog = None;
@@ -144,7 +144,7 @@ fn select_session(app: &mut App) {
     let idx = filtered[app.session_sel.min(filtered.len().saturating_sub(1))];
     let db = app.data_dir.join("sessions.json");
     let id = &app.sessions[idx].id;
-    app.session_detail = crate::tools::session_get(&db, id).ok();
+    app.set_session_detail(crate::tools::session_get(&db, id).ok());
     app.session_detail_scroll = usize::MAX;
     app.view = View::Session;
 }

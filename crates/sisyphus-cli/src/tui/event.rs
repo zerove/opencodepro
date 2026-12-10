@@ -114,7 +114,7 @@ pub(crate) fn handle_event(event: Event, app: &mut App, _perms: &CliPermission) 
                     Ok(s) => {
                         app.add_log(LogEntry::Success(format!("Created session {}", s.name)));
                         match crate::tools::session_get(&db, &s.id) {
-                            Ok(session) => app.session_detail = Some(session),
+                            Ok(session) => app.set_session_detail(Some(session)),
                             Err(e) => app.add_log(LogEntry::Error(format!(
                                 "Session created but load failed: {e}"
                             ))),
@@ -375,7 +375,7 @@ fn handle_palette_key(key: KeyEvent, app: &mut App) {
                         Ok(s) => {
                             app.add_log(LogEntry::Success(format!("Created session {}", s.name)));
                             match crate::tools::session_get(&db, &s.id) {
-                                Ok(session) => app.session_detail = Some(session),
+                                Ok(session) => app.set_session_detail(Some(session)),
                                 Err(e) => app.add_log(LogEntry::Error(format!(
                                     "Session created but load failed: {e}"
                                 ))),

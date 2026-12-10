@@ -87,7 +87,7 @@ fn run_loop(
     tick_rate: Duration,
 ) -> Result<()> {
     loop {
-        // 处理桥接流中所有待处理事件
+        // 处理桥接流中所有待处理事件（#03：有变更时已标脏）
         app.process_events();
 
         app.boulder_save_tick += 1;
@@ -98,10 +98,16 @@ fn run_loop(
 
         app.prune_expired_toasts();
 
-        terminal.draw(|f| ui(f, app))?;
+        // #03 按需绘制：脏标记为假且无待转圈动画时跳过本帧绘制，
+        // 空闲期不再以 10fps 全量重绘（交互延迟不受影响：按键/事件处理后标脏）。
+        // 例外：pending_op 存在时 spinner 需要周期刷新（见下方推进逻辑）。
+        let spinning = app.is_pending || app.pending_op.is_some();
+        if spinning || app.take_dirty() {
+            terminal.draw(|f| ui(f, app))?;
+        }
 
-        // 有操作挂起时推进 spinner 帧
-        if app.is_pending {
+        // 有操作挂起时推进 spinner 帧（下一帧因 spinning 必绘）
+        if spinning {
             app.pending_spin = app.pending_spin.wrapping_add(1);
         }
 
@@ -123,6 +129,9 @@ fn run_loop(
                 },
             };
             event_received = true;
+            // #03：终端事件（按键/鼠标/缩放/粘贴）一律标脏——多数处理器只改
+            // 字段不走 add_log，靠此处兜底保证下一帧必绘。
+            app.mark_dirty();
             match handle_event(event, app, perms) {
                 Ok(true) => break,
                 Ok(false) => {},
@@ -147,6 +156,7 @@ fn run_loop(
         if app.ralph_continue_pending {
             app.ralph_continue_pending = false;
             app.session_input = "continue".into();
+            app.mark_dirty();
             let fake_event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(
                 crossterm::event::KeyCode::Enter,
                 crossterm::event::KeyModifiers::empty(),

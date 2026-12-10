@@ -489,6 +489,17 @@ pub(crate) struct App {
     /// Toast 通知覆盖层
     pub(crate) toasts: Vec<Toast>,
 
+    /// 渲染脏标记：主循环据此决定是否重绘（#03 异步渲染重构）。
+    /// 初始为 true 保证首帧必绘；任何状态变更路径应调用 `mark_dirty()`。
+    /// 主循环在绘制后经 `take_dirty()` 清除；轮询超时时若仍干净则跳过绘制，
+    /// 消除空闲期 10fps 全量重绘的无谓开销。
+    pub(crate) needs_redraw: bool,
+
+    /// 消息行计数缓存（#03）：按消息下标缓存 `count_message_lines` 结果，
+    /// 键含内容哈希与展开态，避免每次渲染/点击定位都对全文消息重复拆分扫描。
+    /// 会话切换时整表清空（下标语义随会话而变）。
+    pub(crate) msg_line_cache: std::collections::HashMap<usize, (u64, bool, usize)>,
+
     pub(crate) theme_mode: theme::ThemeMode,
     pub(crate) model_name: String,
     pub(crate) leader_mode: bool,
@@ -653,6 +664,8 @@ impl App {
             search_results: Vec::new(),
             search_idx: 0,
             toasts: Vec::new(),
+            needs_redraw: true,
+            msg_line_cache: std::collections::HashMap::new(),
             theme_mode: theme::ThemeMode::Dark,
             model_name: "unknown".into(),
             leader_mode: false,
@@ -700,6 +713,20 @@ impl App {
             stream_scroll: 0,
             topology_sel: 0,
             topology_nodes: Vec::new(),
+        }
+    }
+
+    /// 会话详情变更的统一收尾（#03）：行数缓存随会话语义变化整表失效。
+    /// 所有给 `session_detail` 赋新值的路径都应走这里，避免下标错位读到旧计数。
+    pub(crate) fn set_session_detail(&mut self, session: Option<crate::tools::Session>) {
+        let changed = match (&self.session_detail, &session) {
+            (Some(a), Some(b)) => a.id != b.id || a.messages.len() != b.messages.len(),
+            (None, None) => false,
+            _ => true,
+        };
+        self.session_detail = session;
+        if changed {
+            self.msg_line_cache.clear();
         }
     }
 
@@ -761,7 +788,7 @@ impl App {
         if let Some(id) = state.active_session_id {
             let db = self.data_dir.join("sessions.json");
             if let Ok(session) = crate::tools::session_get(&db, &id) {
-                self.session_detail = Some(session);
+                self.set_session_detail(Some(session));
             }
         }
 
@@ -799,34 +826,66 @@ impl App {
         self.expanded_thoughts.contains(&msg_idx)
     }
 
-    pub(crate) fn msg_start_line(&self, msg_idx: usize) -> usize {
-        let session = match &self.session_detail {
-            Some(s) => s,
+    /// 消息内容哈希（#03 缓存键）：FNV-1a 64 位，只需区分消息变更，不需抗碰撞安全。
+    fn msg_content_hash(content: &str) -> u64 {
+        const OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut h = OFFSET;
+        for b in content.as_bytes() {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(PRIME);
+        }
+        h
+    }
+
+    /// 带缓存的消息行数（#03）：底层 `count_message_lines` 每次都会对全文做
+    /// `split_thought_and_answer` 拆分扫描；点击定位、滚动钳制、渲染估算在
+    /// 同一消息上重复调用。命中条件 = 内容哈希 + 展开态均未变。
+    /// 注意：`toggle_message_thoughts` 需要新旧两态计数——这两个键互不覆盖，
+    /// 缓存各存一份，切换后立刻可复用。
+    pub(crate) fn cached_msg_lines(&mut self, idx: usize, content: &str, expanded: bool) -> usize {
+        let hash = Self::msg_content_hash(content);
+        if let Some(&(h, e, n)) = self.msg_line_cache.get(&idx) {
+            if h == hash && e == expanded {
+                return n;
+            }
+        }
+        let n = helpers::count_message_lines(content, expanded);
+        self.msg_line_cache.insert(idx, (hash, expanded, n));
+        n
+    }
+
+    pub(crate) fn msg_start_line(&mut self, msg_idx: usize) -> usize {
+        // 先收集 (idx, 内容克隆, 展开态) 再逐项走缓存，避免借用冲突。
+        let items: Vec<(usize, String, bool)> = match &self.session_detail {
+            Some(s) => s
+                .messages
+                .iter()
+                .enumerate()
+                .take(msg_idx.min(s.messages.len()))
+                .map(|(i, m)| (i, m.content.clone(), self.is_thought_expanded(i)))
+                .collect(),
             None => return 0,
         };
         let mut line = 0usize;
-        for (i, msg) in
-            session.messages.iter().enumerate().take(msg_idx.min(session.messages.len()))
-        {
+        for (i, content, expanded) in &items {
             line += 1; // role label
-            line += helpers::count_message_lines(&msg.content, self.is_thought_expanded(i));
+            line += self.cached_msg_lines(*i, content, *expanded);
             line += 1; // blank separator
         }
         line
     }
 
-    pub(crate) fn thought_toggle_line_diff(&self, msg_idx: usize) -> isize {
-        let session = match &self.session_detail {
-            Some(s) => s,
+    pub(crate) fn thought_toggle_line_diff(&mut self, msg_idx: usize) -> isize {
+        let (content, was_expanded) = match &self.session_detail {
+            Some(s) => match s.messages.get(msg_idx) {
+                Some(m) => (m.content.clone(), self.expanded_thoughts.contains(&msg_idx)),
+                None => return 0,
+            },
             None => return 0,
         };
-        let msg = match session.messages.get(msg_idx) {
-            Some(m) => m,
-            None => return 0,
-        };
-        let was_expanded = self.expanded_thoughts.contains(&msg_idx);
-        let old_lines = helpers::count_message_lines(&msg.content, was_expanded);
-        let new_lines = helpers::count_message_lines(&msg.content, !was_expanded);
+        let old_lines = self.cached_msg_lines(msg_idx, &content, was_expanded);
+        let new_lines = self.cached_msg_lines(msg_idx, &content, !was_expanded);
         new_lines as isize - old_lines as isize
     }
 
@@ -879,26 +938,44 @@ impl App {
         self.session_detail_scroll = 0;
     }
 
-    pub(crate) fn find_message_at_row(&self, row: u16) -> Option<usize> {
-        let session = self.session_detail.as_ref()?;
+    pub(crate) fn find_message_at_row(&mut self, row: u16) -> Option<usize> {
         let area = self.last_detail_area.get();
         let scroll = self.last_effective_scroll.get();
+        let session = self.session_detail.as_ref()?;
+        let items: Vec<(usize, String, bool)> = session
+            .messages
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (i, m.content.clone(), self.is_thought_expanded(i)))
+            .collect();
 
         let y_in_history = row.saturating_sub(area.y);
         let y_in_content = y_in_history.saturating_sub(1);
         let target_line = y_in_content as usize + scroll;
 
         let mut offset = 0usize;
-        for (idx, msg) in session.messages.iter().enumerate() {
+        for (idx, content, expanded) in &items {
             let start = offset;
             offset += 1;
-            offset += helpers::count_message_lines(&msg.content, self.is_thought_expanded(idx));
+            offset += self.cached_msg_lines(*idx, content, *expanded);
             offset += 1;
             if target_line >= start && target_line < offset {
-                return Some(idx);
+                return Some(*idx);
             }
         }
         None
+    }
+
+    /// 标记需要重绘（#03）：状态变更后主循环下一帧将重新绘制。
+    pub(crate) fn mark_dirty(&mut self) {
+        self.needs_redraw = true;
+    }
+
+    /// 读取并清除脏标记：返回 true 表示本帧需要绘制。
+    pub(crate) fn take_dirty(&mut self) -> bool {
+        let was = self.needs_redraw;
+        self.needs_redraw = false;
+        was
     }
 
     pub(crate) fn add_log(&mut self, entry: LogEntry) {
@@ -909,6 +986,7 @@ impl App {
             self.scroll = self.scroll.saturating_sub(excess);
         }
         self.scroll = self.log.len().saturating_sub(1);
+        self.mark_dirty();
     }
 
     /// 应答开发 Agent 的待审批工具调用（T2.1 MVP）。
@@ -961,10 +1039,16 @@ impl App {
         if self.toasts.len() > MAX_TOASTS {
             self.toasts.remove(0);
         }
+        self.mark_dirty();
     }
 
+    /// 过期通知清理：真正移除条目时才标脏（#03），无过期时不触发重绘。
     pub(crate) fn prune_expired_toasts(&mut self) {
+        let before = self.toasts.len();
         self.toasts.retain(|t| t.created_at.elapsed() < TOAST_DURATION);
+        if self.toasts.len() != before {
+            self.mark_dirty();
+        }
     }
 
     pub(crate) fn perform_search(&mut self) {
@@ -1099,7 +1183,9 @@ impl App {
         let db = self.data_dir.join("sessions.json");
         let id = &self.sessions[idx].id;
         match crate::tools::session_get(&db, id) {
-            Ok(session) => self.session_detail = Some(session),
+            Ok(session) => {
+                self.set_session_detail(Some(session));
+            },
             Err(e) => self.add_log(LogEntry::Error(format!("Failed to load session {id}: {e}"))),
         }
         self.session_detail_scroll = usize::MAX; // auto-scroll to latest messages
@@ -1169,14 +1255,21 @@ impl App {
             }
         }
         // 审批 broker（T2.2）：后台任务的工具审批请求 → 弹窗询问。
+        let mut state_changed = !ops.is_empty();
         if self.pending_tool_approval.is_none() {
             if let Some(request) = crate::approval::take_pending() {
                 self.pending_tool_approval = Some(request);
                 self.dialog = Some(Dialog::ToolApproval);
+                state_changed = true;
             }
         }
         for op in ops {
             self.apply_bg_op(op);
+        }
+        // #03 脏标记：本轮有后台状态变更则触发重绘。apply_bg_op 内部的
+        // add_log/add_toast 已自行标脏，此处兜底覆盖只改字段未走日志的分支。
+        if state_changed {
+            self.mark_dirty();
         }
     }
 
@@ -1361,7 +1454,7 @@ impl App {
                 if viewing_session.as_deref() == Some(&session_id) {
                     let db = self.data_dir.join("sessions.json");
                     if let Ok(session) = crate::tools::session_get(&db, &session_id) {
-                        self.session_detail = Some(session);
+                        self.set_session_detail(Some(session));
                     }
                     self.session_detail_scroll = usize::MAX;
                     // 代理响应后生成上下文建议
