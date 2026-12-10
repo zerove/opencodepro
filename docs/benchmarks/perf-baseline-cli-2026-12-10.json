@@ -1,0 +1,12 @@
+{
+  "mode": "cli",
+  "timestamp": "2026-12-10T01:32:10Z",
+  "build": "debug",
+  "cli_bin": "./target/debug/sisyphus",
+  "n": 5,
+  "commands": [
+    {"cmd": "sisyphus --help", "stats": {"n":5,"min":0.011703,"p50":0.013701,"p95":0.671498,"avg":0.145109,"max":0.671498}},
+    {"cmd": "sisyphus exec echo ok", "stats": {"n":5,"min":0.011096,"p50":0.012157,"p95":0.012968,"avg":0.011993,"max":0.012968}},
+    {"cmd": "sisyphus --data-dir /tmp/opencode/bench-sn session list", "stats": {"n":5,"min":0.016884,"p50":0.019826,"p95":0.024374,"avg":0.020348,"max":0.024374}}
+  ]
+}
