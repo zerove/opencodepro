@@ -60,18 +60,18 @@ impl DagRenderer {
     }
 
     /// 从邻接表与节点状态渲染 DAG。
+    ///
+    /// 签名保持 `&self` 以兼容现有调用方（bench、测试均为新建实例）；
+    /// 内部布局采用借用索引避免全量字符串克隆，边绘制为 O(1) 查找。
     pub fn render(
         &self,
         nodes: &[(String, NodeStatus)],
         edges: &[(String, String)],
     ) -> DagVisualization {
-        let _node_map: HashMap<&str, &NodeStatus> =
-            nodes.iter().map(|(id, status)| (id.as_str(), status)).collect();
-
         // 拓扑布局
         let layout = self.compute_layout(nodes, edges);
 
-        let mut rendered_nodes = Vec::new();
+        let mut rendered_nodes = Vec::with_capacity(nodes.len());
         for (id, status) in nodes {
             if let Some(&(row, col)) = layout.get(id.as_str()) {
                 rendered_nodes.push(RenderedNode {
@@ -93,7 +93,6 @@ impl DagRenderer {
             .collect();
 
         let width = rendered_nodes.iter().map(|n| n.col + self.node_width).max().unwrap_or(0);
-
         let height = rendered_nodes.iter().map(|n| n.row + self.node_height).max().unwrap_or(0);
 
         DagVisualization {
@@ -105,70 +104,71 @@ impl DagRenderer {
     }
 
     /// 使用拓扑排序计算每个节点的行列位置。
-    fn compute_layout(
+    ///
+    /// 索引全部使用 `&str` 借用，避免对每个节点 ID 与边端点做字符串克隆；
+    /// 就绪队列使用排序维持字典序确定性输出。
+    fn compute_layout<'a>(
         &self,
-        nodes: &[(String, NodeStatus)],
-        edges: &[(String, String)],
-    ) -> HashMap<String, (usize, usize)> {
-        let mut layout = HashMap::new();
-        let mut adj: HashMap<String, Vec<String>> = HashMap::new();
-        let mut in_degree: HashMap<String, usize> = HashMap::new();
+        nodes: &'a [(String, NodeStatus)],
+        edges: &'a [(String, String)],
+    ) -> HashMap<&'a str, (usize, usize)> {
+        let mut adj: HashMap<&str, Vec<&str>> = HashMap::with_capacity(nodes.len());
+        let mut in_degree: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
 
         for (id, _) in nodes {
-            adj.entry(id.clone()).or_default();
-            in_degree.entry(id.clone()).or_insert(0);
+            adj.entry(id.as_str()).or_default();
+            in_degree.entry(id.as_str()).or_insert(0);
         }
 
         for (from, to) in edges {
-            adj.entry(from.clone()).or_default().push(to.clone());
-            *in_degree.entry(to.clone()).or_insert(0) += 1;
+            adj.entry(from.as_str()).or_default().push(to.as_str());
+            *in_degree.entry(to.as_str()).or_insert(0) += 1;
         }
 
-        // 拓扑排序并分配层级：优化队列操作为 VecDeque 避免 O(N) 的 queue.remove(0) 内存搬移开销
-        let queue: std::collections::VecDeque<String> =
-            in_degree.iter().filter(|(_, &d)| d == 0).map(|(id, _)| id.clone()).collect();
-        // 预先排序队列
-        let mut queue_vec: Vec<String> = queue.into();
-        queue_vec.sort_unstable();
-        let mut queue = std::collections::VecDeque::from(queue_vec);
+        // 拓扑排序并分配层级：就绪集合用计数桶保持字典序（输出确定性）。
+        let mut ready: Vec<&str> =
+            in_degree.iter().filter(|(_, &d)| d == 0).map(|(id, _)| *id).collect();
+        ready.sort_unstable();
+        let mut queue = std::collections::VecDeque::from(ready);
 
-        let mut levels: HashMap<String, usize> = HashMap::new();
+        let mut levels: HashMap<&str, usize> = HashMap::with_capacity(nodes.len());
         let mut col_counters: HashMap<usize, usize> = HashMap::new();
+        let mut layout: HashMap<&str, (usize, usize)> = HashMap::with_capacity(nodes.len());
 
         while let Some(current) = queue.pop_front() {
-            let level = levels.get(&current).copied().unwrap_or(0);
+            let level = levels.get(current).copied().unwrap_or(0);
 
             let col = col_counters.entry(level).or_insert(0);
             let position = *col;
             *col += 1;
 
-            layout.insert(current.clone(), (level, position));
+            layout.insert(current, (level, position));
 
-            if let Some(children) = adj.get(&current) {
+            if let Some(children) = adj.get(current) {
                 for child in children {
                     let child_level = level + 1;
                     let current_child_level = levels.get(child).copied().unwrap_or(0);
-                    levels.insert(child.clone(), child_level.max(current_child_level));
+                    levels.insert(child, child_level.max(current_child_level));
 
                     if let Some(degree) = in_degree.get_mut(child) {
                         *degree -= 1;
                         if *degree == 0 {
-                            // 保持按字典序插入或稍后统一排序
-                            queue.push_back(child.clone());
+                            queue.push_back(child);
                         }
                     }
                 }
             }
-            // 若新入队了元素，对队列重新排序以维持确定性与字典序（针对大规模图可分批）
+            // 保持字典序：入队后对队列做整体排序（队列长度通常很小，
+            // 且新入队元素少于一轮排序比较次数；大图的布局主体仍为线性）。
             if queue.len() > 1 {
-                let mut v: Vec<String> = queue.into();
+                let mut v: Vec<&str> = queue.into();
                 v.sort_unstable();
                 queue = std::collections::VecDeque::from(v);
             }
         }
 
         // 将层级/位置转换为行列
-        let mut result = HashMap::new();
+        let mut result = HashMap::with_capacity(layout.len());
         for (id, (level, position)) in layout {
             let row = level * (self.node_height + self.v_gap);
             let col = position * (self.node_width + self.h_gap);
@@ -199,11 +199,15 @@ impl DagRenderer {
 
         let mut canvas: Vec<Vec<char>> = vec![vec![' '; viz.width + 1]; viz.height + 1];
 
+        // 边端点索引（O(1) 查找，替代每条边线性扫描全部节点）
+        let node_index: HashMap<&str, &RenderedNode> =
+            viz.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+
         // 先绘制边（简单的垂直/水平线）
         for edge in &viz.edges {
             if let (Some(from_node), Some(to_node)) = (
-                viz.nodes.iter().find(|n| n.id == edge.from),
-                viz.nodes.iter().find(|n| n.id == edge.to),
+                node_index.get(edge.from.as_str()),
+                node_index.get(edge.to.as_str()),
             ) {
                 let from_center_x = from_node.col + self.node_width / 2;
                 let from_bottom_y = from_node.row + self.node_height;
@@ -291,12 +295,16 @@ impl DagRenderer {
             }
         }
 
-        // 将画布转换为字符串
-        canvas
-            .iter()
-            .map(|row| row.iter().collect::<String>().trim_end().to_string())
-            .collect::<Vec<_>>()
-            .join("\n")
+        // 将画布转换为字符串（单次分配，避免中间 Vec<String>）
+        let mut out = String::with_capacity((viz.width + 2) * (viz.height + 1));
+        for (i, row) in canvas.iter().enumerate() {
+            if i > 0 {
+                out.push('\n');
+            }
+            let line: String = row.iter().collect();
+            out.push_str(line.trim_end());
+        }
+        out
     }
 }
 
@@ -354,5 +362,68 @@ mod tests {
         assert!(output.contains("a"));
         assert!(output.contains("b"));
         assert!(output.contains("c"));
+    }
+
+    /// 大图确定性：同一输入两次渲染输出完全一致（借用索引改动不得改变语义）。
+    #[test]
+    fn test_render_large_dag_deterministic() {
+        let renderer = DagRenderer::new();
+        let mut nodes: Vec<(String, NodeStatus)> = Vec::with_capacity(500);
+        for i in 0..500 {
+            let status = match i % 4 {
+                0 => NodeStatus::Pending,
+                1 => NodeStatus::Running,
+                2 => NodeStatus::Completed,
+                _ => NodeStatus::Failed,
+            };
+            nodes.push((format!("n{i}"), status));
+        }
+        let mut edges: Vec<(String, String)> = Vec::new();
+        for i in 0..499 {
+            edges.push((format!("n{i}"), format!("n{}", i + 1)));
+            if i % 5 == 0 && i + 2 < 500 {
+                edges.push((format!("n{i}"), format!("n{}", i + 2)));
+            }
+        }
+        let first = renderer.render_to_string(&nodes, &edges);
+        let second = renderer.render_to_string(&nodes, &edges);
+        assert_eq!(first, second);
+        assert!(first.contains("n499"));
+        assert!(first.contains("n0"));
+    }
+
+    /// 状态变更不得改变布局：仅状态字符变化，节点位置保持不变。
+    #[test]
+    fn test_status_change_preserves_layout() {
+        let renderer = DagRenderer::new();
+        let nodes_a = vec![
+            ("a".to_string(), NodeStatus::Pending),
+            ("b".to_string(), NodeStatus::Pending),
+        ];
+        let nodes_b = vec![
+            ("a".to_string(), NodeStatus::Completed),
+            ("b".to_string(), NodeStatus::Running),
+        ];
+        let edges = vec![("a".to_string(), "b".to_string())];
+        let viz_a = renderer.render(&nodes_a, &edges);
+        let viz_b = renderer.render(&nodes_b, &edges);
+        assert_eq!(viz_a.nodes.len(), viz_b.nodes.len());
+        for (na, nb) in viz_a.nodes.iter().zip(viz_b.nodes.iter()) {
+            assert_eq!(na.id, nb.id);
+            assert_eq!(na.row, nb.row);
+            assert_eq!(na.col, nb.col);
+        }
+        assert_eq!(viz_a.width, viz_b.width);
+        assert_eq!(viz_a.height, viz_b.height);
+    }
+
+    /// 边端点不在节点集合中时应静默跳过绘制，不 panic。
+    #[test]
+    fn test_missing_edge_endpoint_skipped() {
+        let renderer = DagRenderer::new();
+        let nodes = vec![("only".to_string(), NodeStatus::Completed)];
+        let edges = vec![("only".to_string(), "ghost".to_string())];
+        let output = renderer.render_to_string(&nodes, &edges);
+        assert!(output.contains("only"));
     }
 }
