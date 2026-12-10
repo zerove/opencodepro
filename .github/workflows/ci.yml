@@ -72,12 +72,16 @@ jobs:
       - name: Install audit dependencies
         run: pip install pyyaml
       - name: Scan for source files never referenced by any crate
-        run: python3 scripts/audit_orphans.py
+        run: |
+          "$AUDIT_BIN" orphans
+          "$AUDIT_BIN" orphans --self-check
       # 注意引号：`#` 在未加引号的 YAML 标量里是注释起始，写成
       # `name: Audit #[ignore] reasons` 会让 CI 上显示成光秃秃的 "Audit"，
       # 而 schema 校验与 audit_workflows 都看不出这种「值被截断」。
       - name: "Audit #[ignore] reasons"
-        run: python3 scripts/audit_ignored.py
+        run: |
+          "$AUDIT_BIN" ignored
+          "$AUDIT_BIN" ignored --self-check
       - name: Audit process-global state in tests
         run: python3 scripts/audit_test_global_state.py
       # 测试固定可写路径门禁：写调用（fs::write/create_dir/remove_dir_all/...）
@@ -101,8 +105,8 @@ jobs:
       # 其余语义相关性仍是人工抽样；脚本 docstring 明确写了它不覆盖什么。
       - name: Audit TODO evidence semantics
         run: |
-          python3 scripts/audit_todo_semantic.py
-          python3 scripts/audit_todo_semantic.py --self-check
+          "$AUDIT_BIN" todo-semantic
+          "$AUDIT_BIN" todo-semantic --self-check
       # 执行级 token 作用域 spawn 边界审计（ADR-021：失败必须可见）。LLM 相关 crate
       # 的非测试源码内每个 spawn 必须走 scope 原语或带 reason 的 usage-scope marker。
       - name: Audit LLM spawn scope declarations
@@ -134,7 +138,7 @@ jobs:
       # 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md /
       # book 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、
       # AGENTS.md 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移。
-      # bump_version.py --check 管 manifest 内部一致性，本步管文档声明。
+      # `sisyphus-audit bump-version --check` 管 manifest 内部一致性，本步管文档声明。
       - name: Audit version consistency
         run: |
           "$AUDIT_BIN" version
@@ -144,8 +148,8 @@ jobs:
       # 不带版本参数时以当前 workspace 版本为基准；同时跑判别用例自检。
       - name: Audit manifest version consistency
         run: |
-          python3 scripts/bump_version.py --check
-          python3 scripts/bump_version.py --self-check
+          "$AUDIT_BIN" bump-version --check
+          "$AUDIT_BIN" bump-version --self-check
 
       # 活文档链接巡检：相对链接目标必须存在；外部链接 404/410 变红，
       # 连接失败/超时仅软警告（不假称通过）。历史档案不扫（改写即伪造）。

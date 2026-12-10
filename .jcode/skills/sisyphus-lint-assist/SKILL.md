@@ -18,10 +18,12 @@ description: Sisyphus 专属代码检查与审计助手。在编写或修改代�
    - LLM 相关的 crate 中的非测试 spawn 必须走 `spawn_in_scope` / `attach_scope`，或附带清晰理由的 `// usage-scope: entry:<reason>` / `// usage-scope: no-llm:<reason>` marker。
 
 4. **自动化审计门禁验证**：
-   - 修改代码后，建议或运行相关审计脚本：
-     - `python3 scripts/audit_todo.py`
-     - `python3 scripts/audit_todo_semantic.py`
-     - `python3 scripts/audit_version.py`
-     - `python3 scripts/audit_doc_counts.py`
-     - `python3 scripts/audit_links.py`
-     - `python3 scripts/audit_llm_spawns.py`
+   - 修改代码后，建议或运行原生审计工具：
+     - `sisyphus-audit todo`
+     - `sisyphus-audit todo-semantic`
+     - `sisyphus-audit version`
+     - `sisyphus-audit doc-counts`
+     - `sisyphus-audit links`
+     - `sisyphus-audit llm-spawns`
+     - `sisyphus-audit orphans`
+     - `sisyphus-audit ignored`

@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use sisyphus_tools_audit::{
-    audit_doc_counts, audit_links, audit_llm_spawns, audit_test_paths, audit_todo, audit_version,
+    audit_doc_counts, audit_ignored, audit_links, audit_llm_spawns, audit_orphans,
+    audit_test_paths, audit_todo, audit_todo_semantic, audit_version, bump_version,
 };
 use std::path::PathBuf;
 
@@ -36,6 +37,39 @@ enum Commands {
         #[arg(long)]
         update_baseline: bool,
 
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Audit TODO evidence tests for semantic decay (empty bodies, stubs, cross-section reuse)
+    TodoSemantic {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Audit source files never reached by any mod declaration
+    Orphans {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Audit #[ignore] reasons point to external prerequisites
+    Ignored {
         /// Run self-check on known samples
         #[arg(long)]
         self_check: bool,
@@ -104,6 +138,24 @@ enum Commands {
         strict: bool,
     },
 
+    /// Bump workspace versions ([package] version + internal path dep constraints)
+    BumpVersion {
+        /// Target version, e.g. 0.3.0 (optional with --check)
+        version: Option<String>,
+
+        /// Print only, do not write
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Only verify versions are consistent
+        #[arg(long)]
+        check: bool,
+
+        /// Run discriminating self-check cases
+        #[arg(long)]
+        self_check: bool,
+    },
+
     /// Run all audits (used by `make audit`)
     All {
         /// Output results as JSON
@@ -134,6 +186,18 @@ fn main() -> anyhow::Result<()> {
             )?;
             std::process::exit(result);
         },
+        Commands::TodoSemantic { self_check, json } => {
+            let result = audit_todo_semantic(self_check, json)?;
+            std::process::exit(result);
+        },
+        Commands::Orphans { self_check, json } => {
+            let result = audit_orphans(self_check, json)?;
+            std::process::exit(result);
+        },
+        Commands::Ignored { self_check, json } => {
+            let result = audit_ignored(self_check, json)?;
+            std::process::exit(result);
+        },
         Commands::LlmSpawns { self_check, json } => {
             let result = audit_llm_spawns(self_check, json)?;
             std::process::exit(result);
@@ -158,6 +222,15 @@ fn main() -> anyhow::Result<()> {
             let result = audit_links(self_check, json, strict)?;
             std::process::exit(result);
         },
+        Commands::BumpVersion {
+            version,
+            dry_run,
+            check,
+            self_check,
+        } => {
+            let result = bump_version(version.as_deref(), dry_run, check, self_check)?;
+            std::process::exit(result);
+        },
         Commands::All { json } => {
             let mut all_passed = true;
 
@@ -179,6 +252,9 @@ fn main() -> anyhow::Result<()> {
             }
 
             run_audit!("TODO", |sc, j| audit_todo(None, None, false, false, sc, j));
+            run_audit!("TODO Semantic", audit_todo_semantic);
+            run_audit!("Orphans", audit_orphans);
+            run_audit!("Ignored", audit_ignored);
             run_audit!("LLM Spawns", audit_llm_spawns);
             run_audit!("Test Paths", audit_test_paths);
             run_audit!("Version", audit_version);

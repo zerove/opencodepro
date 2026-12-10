@@ -92,7 +92,7 @@ opencodepro/
 | Bridge | 地址默认 `Config.bridge_address`，CLI 的 `--bridge` 可覆盖 |
 | 配置变更 | 需要同步更新 `config.example.toml`、`apply_env_overrides()` 和 `book/src/configuration.md` |
 | 文档计数 | 活文档（README/CONTRIBUTING/AGENTS/`book/`/`docs/plans`/`docs/runbooks`/`known-issue`）里的单测/检查计数只引用命令与实跑输出，不写硬编码数字（计数随演进取值漂移）；要写数字须同句标注「计数以实跑输出为准」或「归档判定」。历史档案（`docs/benchmarks`、`docs/adr`、`project-status` 等）不追溯改写。门禁：`sisyphus-audit doc-counts`（`make audit-doc-counts`，CI `Audit sources`），见 ADR-021 |
-| 版本一致性 | CHANGELOG 最新版本 ↔ manifest ↔ AGENTS.md/book 声明三方对账（`bump_version.py --check` 管 manifest 内部，`sisyphus-audit version` 管文档声明）。门禁：`sisyphus-audit version`（`make audit-version`，CI `Audit sources`） |
+| 版本一致性 | CHANGELOG 最新版本 ↔ manifest ↔ AGENTS.md/book 声明三方对账（`sisyphus-audit bump-version --check` 管 manifest 内部，`sisyphus-audit version` 管文档声明）。门禁：`sisyphus-audit version`（`make audit-version`，CI `Audit sources`） |
 | 活文档链接 | 相对链接目标必须存在；外部链接 404/410 变红，连接失败/超时仅软警告（不假称通过）。历史档案不扫。门禁：`sisyphus-audit links`（`make audit-links`，CI `Audit sources`） |
 | 未使用依赖 | 模板复制残留的依赖由 `cargo machete crates webui evals` 兜住（ide/ 归档 crate 不在 workspace 不扫；误报用 `[package.metadata.cargo-machete] ignored` 声明，见 bridge-api prost）。CI `Audit sources` |
 
@@ -152,7 +152,7 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   `#[ignore]` 的 `path.rs::test_fn`，或真实存在的 `make` 目标 / `scripts/x.py`。
   历史勾选项登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）；确无自动化
   测试时写 `（无测试：理由）`。改写旧条目文字会让它「变成新条目」，需补证据。
-- **勾选证据还有语义门禁**：`scripts/audit_todo_semantic.py`
+- **勾选证据还有语义门禁**：`sisyphus-audit todo-semantic`
   （`make audit-todo-semantic`，CI `Audit sources`）查三类客观可判的退化——
   证据测试体里没有任何断言/失败期望信号（空壳证据）、含 `todo!()`/`unimplemented!()`
   的桩、以及同一测试被**不同章节**勾选项复用（同章节子条目复用合法）。

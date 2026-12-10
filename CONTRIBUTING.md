@@ -245,7 +245,7 @@ Closes: #123
 1. **bump 版本**：`crates/*/Cargo.toml` 与 `webui/Cargo.toml`、`evals/Cargo.toml`
    的 `[package] version` 以及内部 path 依赖的 `version = "x.y.z"` 约束需同步修改
    ——用 `make bump-version VERSION=x.y.z`（先加 `DRY=1` 看 diff），不要手改：
-   版本号在仓库里出现上百处（精确计数以 scripts/bump_version.py 输出为准），漏一处 `make release-check` 才会红
+   版本号在仓库里出现上百处（精确计数以 `sisyphus-audit bump-version` 输出为准），漏一处 `make release-check` 才会红
 2. 更新 `CHANGELOG.md`：`[Unreleased]` → `[vx.y.x] - <日期>`，并在其**之前**
    插入新的空 `[Unreleased]` 段
 3. 更新 `book/src/configuration.md` 的版本号引用

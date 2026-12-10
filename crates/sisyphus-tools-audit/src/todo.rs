@@ -306,13 +306,13 @@ pub fn parse_rust_tests(path: &Path) -> AnyResult<HashMap<String, TestFnMetaInne
 
 #[derive(Debug, Clone)]
 pub struct TestFnMetaInner {
-    line: usize,
-    is_test: bool,
-    ignored: bool,
+    pub line: usize,
+    pub is_test: bool,
+    pub ignored: bool,
 }
 
 /// 获取被 `--ignored` 显式执行的测试 target 名（文件级）。
-fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
+pub fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
     let mut allowed = BTreeSet::new();
     let wf_dir = root.join(".github").join("workflows");
     if !wf_dir.is_dir() {

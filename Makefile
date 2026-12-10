@@ -329,15 +329,16 @@ rustc-abort-forensics:
 # — 结构审计（不需要编译，纯静态扫描）—
 #
 # 本地目标 vs CI：这些审计在 CI 里**有**强制——ci.yml 的 `audit-sources`
-# job 直接调用对应的审计脚本或 `sisyphus-audit` 二进制；需要编译的六项
+# job 直接调用对应的审计脚本或 `sisyphus-audit` 二进制；需要编译的已迁移
 # 审计须先构建该二进制，因此不再是零工具链的纯脚本扫描，但本地提交时
 # 仍不在 .githooks/pre-commit 里，只有手动执行 make 目标才会生效。
 #
 # 本地实测单次耗时：orphans 3.8s、ignored 2.5s、test-state 9.2s、
 # todo 1.3s（均为热缓存；首次扫描更慢）。合计约 17s，接进 pre-commit 成本很低。
 #
-# 六项已迁移审计（test-paths / todo / llm-spawns / doc-counts / version /
-# links）统一由 sisyphus-tools-audit 的 `sisyphus-audit` 二进制执行；
+# 已迁移审计（test-paths / todo / todo-semantic / orphans / ignored /
+# bump-version / llm-spawns / doc-counts / version / links）统一由
+# sisyphus-tools-audit 的 `sisyphus-audit` 二进制执行；
 # AUDIT_BIN 可覆盖路径（持续集成构建到临时目录时使用）。
 AUDIT_BIN ?= cargo run -q -p sisyphus-tools-audit --bin sisyphus-audit --
 
@@ -345,13 +346,15 @@ AUDIT_BIN ?= cargo run -q -p sisyphus-tools-audit --bin sisyphus-audit --
 # 曾出现 crates/sisyphus-mem/src/tests.rs（227 行 7 个用例）从未被引用，
 # 看似有覆盖实则从未运行过。
 audit-orphans:
-	@python3 scripts/audit_orphans.py
+	@$(AUDIT_BIN) orphans
+	@$(AUDIT_BIN) orphans --self-check
 
 # 忽略测试的理由审计：#[ignore] 必须指向外部前置条件（网络/凭据/工具链/
 # 运行中服务/已声明缺口），不能是「测试当前失败」。CI 不跑 --include-ignored，
 # 被忽略即等于没有覆盖。
 audit-ignored:
-	@python3 scripts/audit_ignored.py
+	@$(AUDIT_BIN) ignored
+	@$(AUDIT_BIN) ignored --self-check
 
 # 测试隔离审计：检测依赖进程级全局状态（set_current_dir、
 # set_global_default、set_var 无 panic 安全清理、改写生产变量名）。
@@ -407,8 +410,8 @@ todo-audit:
 # 同一测试被**不同章节**的勾选项复用（至少一节的证据是借来的）。其余语义相关性
 # 仍是人工抽样，脚本不假装覆盖。
 audit-todo-semantic:
-	@python3 scripts/audit_todo_semantic.py
-	@python3 scripts/audit_todo_semantic.py --self-check
+	@$(AUDIT_BIN) todo-semantic
+	@$(AUDIT_BIN) todo-semantic --self-check
 
 # 执行级 token 作用域的 spawn 边界审计（ADR-021：失败必须可见）。LLM 相关 crate
 # 的非测试源码里，每个 spawn 边界必须走 `spawn_in_scope`/`attach_scope`，或带
@@ -431,7 +434,7 @@ audit-doc-counts:
 
 # 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md / book
 # 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、AGENTS.md
-# 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移；bump_version.py
+# 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移；`sisyphus-audit bump-version --check`
 # 只管 manifest 内部一致性，不管文档声明，本目标补上三方对账。
 audit-version:
 	@$(AUDIT_BIN) version
@@ -453,8 +456,8 @@ audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workf
 # 本身最危险的失败模式是**把第三方依赖的版本当成自己的改掉**——那种错误
 # 编译期发现不了。先跑 --check 对账当前 workspace 版本，再跑判别用例自检。
 version-tool:
-	@python3 scripts/bump_version.py --check
-	@python3 scripts/bump_version.py --self-check
+	@$(AUDIT_BIN) bump-version --check
+	@$(AUDIT_BIN) bump-version --self-check
 
 .PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
 
@@ -462,8 +465,8 @@ version-tool:
 # 先 --dry-run 看改动，再实际写入，最后 `make release-check` 复核。
 # 用法：make bump-version VERSION=0.3.0 [DRY=1]
 bump-version:
-	@python3 scripts/bump_version.py $(VERSION) $(if $(DRY),--dry-run,)
-	@[ -n "$(DRY)" ] || python3 scripts/bump_version.py $(VERSION) --check
+	@$(AUDIT_BIN) bump-version $(VERSION) $(if $(DRY),--dry-run,)
+	@[ -n "$(DRY)" ] || $(AUDIT_BIN) bump-version $(VERSION) --check
 
 # — 发布前置检查 —
 #
