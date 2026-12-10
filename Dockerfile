@@ -48,8 +48,6 @@ RUN rustup toolchain install \
 # workspace 的**每个**成员 manifest 都必须在这里：cargo 加载 workspace
 # 时任何成员缺失都会整体失败（`error: failed to load manifest for
 # workspace member`），`-p sisyphus-bridge` 也不例外。
-COPY crates/sisyphus-tools-audit/Cargo.toml crates/sisyphus-tools-audit/Cargo.toml
-RUN mkdir -p crates/sisyphus-tools-audit/src && echo "" > crates/sisyphus-tools-audit/src/lib.rs && echo "fn main() {}" > crates/sisyphus-tools-audit/src/main.rs
 COPY Cargo.toml Cargo.lock ./
 COPY crates/sisyphus-bridge/Cargo.toml crates/sisyphus-bridge/
 COPY crates/sisyphus-bridge-api/Cargo.toml crates/sisyphus-bridge-api/
@@ -64,6 +62,7 @@ COPY crates/sisyphus-sandbox/Cargo.toml crates/sisyphus-sandbox/
 COPY crates/sisyphus-sandboxd/Cargo.toml crates/sisyphus-sandboxd/
 COPY crates/sisyphus-tests/Cargo.toml crates/sisyphus-tests/
 COPY crates/sisyphus-tools-agent/Cargo.toml crates/sisyphus-tools-agent/
+COPY crates/sisyphus-tools-audit/Cargo.toml crates/sisyphus-tools-audit/
 COPY crates/sisyphus-tools-build/Cargo.toml crates/sisyphus-tools-build/
 COPY crates/sisyphus-tools-core/Cargo.toml crates/sisyphus-tools-core/
 COPY crates/sisyphus-tools-executor/Cargo.toml crates/sisyphus-tools-executor/
@@ -100,6 +99,8 @@ RUN mkdir -p crates/sisyphus-bridge-api/src && echo "" > crates/sisyphus-bridge-
     mkdir -p crates/sisyphus-sandboxd/src && echo "" > crates/sisyphus-sandboxd/src/lib.rs && \
     mkdir -p crates/sisyphus-tests/src && echo "" > crates/sisyphus-tests/src/lib.rs && \
     mkdir -p crates/sisyphus-tools-agent/src && echo "" > crates/sisyphus-tools-agent/src/lib.rs && \
+    mkdir -p crates/sisyphus-tools-audit/src && echo "" > crates/sisyphus-tools-audit/src/lib.rs && \
+    mkdir -p crates/sisyphus-tools-audit/src && echo "fn main() {}" > crates/sisyphus-tools-audit/src/main.rs && \
     mkdir -p crates/sisyphus-tools-build/src && echo "" > crates/sisyphus-tools-build/src/lib.rs && \
     mkdir -p crates/sisyphus-tools-core/src && echo "" > crates/sisyphus-tools-core/src/lib.rs && \
     mkdir -p crates/sisyphus-tools-executor/src && echo "" > crates/sisyphus-tools-executor/src/lib.rs && \
@@ -115,6 +116,7 @@ RUN mkdir -p crates/sisyphus-bridge-api/src && echo "" > crates/sisyphus-bridge-
     mkdir -p evals/golden_sop && echo "fn main() {}" > evals/golden_sop/eval.rs && \
     mkdir -p evals/golden_sop && echo "fn main() {}" > evals/golden_sop/exec_eval.rs && \
     mkdir -p evals/golden_sop && echo "fn main() {}" > evals/golden_sop/recall_benchmark.rs && \
+    mkdir -p evals/golden_sop && echo "fn main() {}" > evals/golden_sop/recall_opt_benchmark.rs && \
     mkdir -p evals/golden_sop && echo "fn main() {}" > evals/golden_sop/trend.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/http_client_bench.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/metrics_coverage.rs && \
@@ -127,7 +129,7 @@ RUN mkdir -p crates/sisyphus-bridge-api/src && echo "" > crates/sisyphus-bridge-
 
 # 只编译依赖。空壳源码下这条命令**必须**成功：任何失败都说明本层
 # 配置写错了。这里一度写着 `2>/dev/null || true`——它把「workspace 加载
-# 失败」吞成成功，于是本层从未缓存过依赖，还顺带掩盖了 evals 被
+# 失败」吞成成功，于是本层从未缓存过任何依赖，还顺带掩盖了 evals 被
 # .dockerignore 排掉的缺陷。不要加回任何形式的容错。
 RUN cargo build --release -p sisyphus-bridge
 
