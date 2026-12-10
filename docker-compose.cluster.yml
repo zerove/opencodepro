@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   node-a:
     build:
@@ -8,6 +6,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
+      - SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=true
+      - SISYPHUS_BRIDGE_ADDRESS=http://0.0.0.0:50051
+      - SISYPHUS_HTTP_ADDRESS=http://0.0.0.0:8080
       - SISYPHUS_CLUSTER_ENABLED=true
       - SISYPHUS_CLUSTER_NODE_ID=node-a
       - SISYPHUS_CLUSTER_PEERS=http://node-b:50051,http://node-c:50051
@@ -21,6 +22,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
+      - SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=true
+      - SISYPHUS_BRIDGE_ADDRESS=http://0.0.0.0:50051
+      - SISYPHUS_HTTP_ADDRESS=http://0.0.0.0:8080
       - SISYPHUS_CLUSTER_ENABLED=true
       - SISYPHUS_CLUSTER_NODE_ID=node-b
       - SISYPHUS_CLUSTER_PEERS=http://node-a:50051,http://node-c:50051
@@ -34,6 +38,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
+      - SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=true
+      - SISYPHUS_BRIDGE_ADDRESS=http://0.0.0.0:50051
+      - SISYPHUS_HTTP_ADDRESS=http://0.0.0.0:8080
       - SISYPHUS_CLUSTER_ENABLED=true
       - SISYPHUS_CLUSTER_NODE_ID=node-c
       - SISYPHUS_CLUSTER_PEERS=http://node-a:50051,http://node-b:50051
