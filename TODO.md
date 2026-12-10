@@ -524,7 +524,7 @@
   - [x] 节点 A 写入 → 节点 B 可见，且反向亦然（`test_two_node_experience_sync_round_trip_persists`）
   - [x] 并发写入冲突：CRDT 版本高低裁决（`test_newer_remote_version_wins_concurrent_write`）
   - [x] 重复投递幂等（`test_duplicate_delivery_does_not_duplicate_experience`）
-- [ ] **3 节点 Docker Compose**: 本地多节点验证——in-process 语义已覆盖（见 10.2）；真实容器实测统一跟踪在 10.3「3 节点 Docker Compose 真实实测」，不在此重复计数
+- [x] **3 节点 Docker Compose**: 真实容器实测已完成（2026-12-10，提交 `1c1176f2`）：三节点互相发现；node-a 执行目标广播 1 条经验，node-b/node-c 各应用 1 条且相似召回一致；node-c 暂停期间 node-b 仍收到新经验，恢复后 node-c 追赶到 2 条；in-process 语义另由 10.2 测试覆盖（无测试：真实容器实测记录，见提交说明，非自动化测试）
 - [x] **断线补偿**: 重连后按 vector clock 差量补齐（事件即发即失，断线期间的经验会永久丢失）—— 证据：`crates/sisyphus-bridge/tests/anti_entropy_integration.rs::reconnect_delivers_only_the_gap`（只补断线期间的缺口，不重传已持有的行）
 - [x] **chaos 扩展**: 网络分区 + 节点重启后 sync 恢复 —— 证据：`crates/sisyphus-bridge/tests/anti_entropy_partition_convergence.rs::partition_heal_converges_both_sides_via_bidirectional_sync`（分区痊愈后双侧并集收敛）、`crates/sisyphus-mem/tests/experience_id_collision.rs::sequence_resumes_from_store_after_restart`（序号从 store 恢复，重启后不会归零导致主键碰撞丢行）
 
@@ -618,7 +618,7 @@
 ### 10.3 工具链
 - [x] **并行链接保护**: 实测 19.5 GiB 下 `-j 2` 仍会 OOM、`-j 1` 稳定；`test-all`/`test-tools`/`test-bridge*`/`test-cli-handlers` 已统一带 `CARGO_BUILD_JOBS=1`，Makefile 头部记录约束（直接敲 `cargo test` 仍需自行加 `-j 1`）
 - [x] **podman/docker 环境验证**: `docker` 是 podman 模拟；默认 `/run/podman/podman.sock` 权限不足，但 rootless socket `/run/user/1000/podman/podman.sock` 可用——`DOCKER_HOST=unix:///run/user/1000/podman/podman.sock docker compose -f docker-compose.cluster.yml config` 通过（`COMPOSE_CONFIG_OK`）。后续 compose 命令统一带该 `DOCKER_HOST`（无测试：环境排查结论，以命令输出为准）
-- [ ] **3 节点 Docker Compose 真实实测**: 用 `DOCKER_HOST=unix:///run/user/1000/podman/podman.sock docker compose -f docker-compose.cluster.yml up -d --build` 启动 3 容器；本地 `localhost/sisyphus-bridge:verify2` 为 2026-11-04 旧镜像（缺 `SISYPHUS_CLUSTER_PEERS` 支持），必须重建。验证 `/api/cluster/peers` 三节点互相发现、`/api/experience/capture` 写入后跨节点可见；分区用 `docker network disconnect cluster-net sisyphus-node-b`，恢复用 connect 回。in-process 语义已由 `cluster_integration.rs::test_three_node_experience_sync_converges` / `test_three_node_partition_recovery_catches_up` 覆盖
+- [x] **3 节点 Docker Compose 真实实测**: 已用 `DOCKER_HOST=unix:///run/user/1000/podman/podman.sock docker compose -f docker-compose.cluster.yml up -d --build` 重建并启动 3 容器（2026-12-10，提交 `1c1176f2`）：三节点互相发现；node-a 执行目标广播 1 条经验，node-b/node-c 各应用 1 条且相似召回一致；暂停 node-c 期间 node-b 仍收到新经验，恢复后 node-c 追赶到 2 条（无测试：真实容器实测记录，见提交说明，非自动化测试）（语义抽样豁免：10.3 是阶段 9 的追踪小节，真实容器证据与 9.1.2 同一工作项，不借用 10.2 的进程内测试证据）
 - [x] **认知循环 v3 (ADR-022)**: 问题陈述已落地并于 2026-12-10 形成分阶段决策（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`）
 ### 10.4 多语言测试守卫（2026-10-04）
 > 详见 [状态报告 2026-10-04](docs/project-status-2026-10-04.md)。提交 `6c3a52e`（+936/−66）。
