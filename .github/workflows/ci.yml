@@ -53,15 +53,17 @@ jobs:
     # 静默占用 runner 整整 6 小时。2026-11-16 起加入 cargo-machete（纯静态
     # 分析，但首次安装需编译 1-3 分钟），timeout 放宽到 10 分钟。
     timeout-minutes: 10
-    env:
-      # Makefile / 本作业共用：原生审计二进制在构建步骤产出到临时目录，
-      # 后续步骤经 AUDIT_BIN 直接调用，不再逐项 cargo run。
-      AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
+    # AUDIT_BIN 不能在作业级 env 用 ${{ runner.temp }}：runner 上下文只允许在
+    # 步骤级 env/run 中使用，作业级会让整个 workflow 被判无效（零作业、零检查
+    # 运行，gh 只显示笼统的 workflow file issue）。故每个用到 AUDIT_BIN 的步骤
+    # 都在步骤级 env 里写一遍，与本文件 GOCACHE/OUTPUT_DIR 的既有写法一致。
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
       - name: Build native audit tool
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: cargo build -p sisyphus-tools-audit --bin sisyphus-audit && cp target/debug/sisyphus-audit "$AUDIT_BIN"
       - uses: actions/setup-python@v5
         with:
@@ -69,6 +71,8 @@ jobs:
       # 原生审计工具已覆盖工作流审计，不再需要 PyYAML；此 job 只保留 Python
       # 是因为末尾的 check-jsonschema 经 pip 安装。
       - name: Scan for source files never referenced by any crate
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" orphans
           "$AUDIT_BIN" orphans --self-check
@@ -76,15 +80,21 @@ jobs:
       # `name: Audit #[ignore] reasons` 会让 CI 上显示成光秃秃的 "Audit"，
       # 而 schema 校验与 audit_workflows 都看不出这种「值被截断」。
       - name: "Audit #[ignore] reasons"
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" ignored
           "$AUDIT_BIN" ignored --self-check
       - name: Audit process-global state in tests
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: '"$AUDIT_BIN" test-global-state'
       # 测试固定可写路径门禁：写调用（fs::write/create_dir/remove_dir_all/...）
       # 的路径必须唯一化（tempdir/pid/时间戳）。相对路径会写进 crate 根，
       # 并发实例互踩；断言 panic 时 cleanup 被跳过，文件残留在源码树。
       - name: Audit fixed writable paths in tests
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" test-paths
           "$AUDIT_BIN" test-paths --self-check
@@ -93,6 +103,8 @@ jobs:
       # 那一跤是 9.1 被勾选「完成」而生产链路从未跑通——靠人记拦不住。
       # 历史条目登记在 scripts/todo_baseline.txt（ratchet），新增勾选无证据即红。
       - name: Audit TODO checkbox evidence
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" todo --strict-stale
           "$AUDIT_BIN" todo --self-check
@@ -101,12 +113,16 @@ jobs:
       # 断言/失败期望（空壳/桩证据），以及同一测试被**不同章节**勾选项复用。
       # 其余语义相关性仍是人工抽样；脚本 docstring 明确写了它不覆盖什么。
       - name: Audit TODO evidence semantics
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" todo-semantic
           "$AUDIT_BIN" todo-semantic --self-check
       # 执行级 token 作用域 spawn 边界审计（ADR-021：失败必须可见）。LLM 相关 crate
       # 的非测试源码内每个 spawn 必须走 scope 原语或带 reason 的 usage-scope marker。
       - name: Audit LLM spawn scope declarations
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" llm-spawns
           "$AUDIT_BIN" llm-spawns --self-check
@@ -116,6 +132,8 @@ jobs:
       # 单测「6 passed」与「2026-11-14 起为 7 passed」）。历史档案
       # （docs/benchmarks、docs/adr、project-status 等）不在扫描范围。
       - name: Audit hardcoded counts in live docs
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" doc-counts
           "$AUDIT_BIN" doc-counts --self-check
@@ -137,6 +155,8 @@ jobs:
       # AGENTS.md 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移。
       # `sisyphus-audit bump-version --check` 管 manifest 内部一致性，本步管文档声明。
       - name: Audit version consistency
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" version
           "$AUDIT_BIN" version --self-check
@@ -144,6 +164,8 @@ jobs:
       # 依赖约束必须一致（原生 version 审计只对账文档声明）。`--check`
       # 不带版本参数时以当前 workspace 版本为基准；同时跑判别用例自检。
       - name: Audit manifest version consistency
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" bump-version --check
           "$AUDIT_BIN" bump-version --self-check
@@ -151,6 +173,8 @@ jobs:
       # 活文档链接巡检：相对链接目标必须存在；外部链接 404/410 变红，
       # 连接失败/超时仅软警告（不假称通过）。历史档案不扫（改写即伪造）。
       - name: Audit live doc links
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" links
           "$AUDIT_BIN" links --self-check
@@ -158,6 +182,8 @@ jobs:
       # workflow 自身的引用完整性。放在本 job 里是刻意的：它只需要
       # checkout 出来的文本，不需要编译，几秒就能跑完。
       - name: Audit workflow step references
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" workflows
           "$AUDIT_BIN" workflows --self-check
@@ -167,6 +193,8 @@ jobs:
       # `failed to load manifest for workspace member`——多架构镜像发布
       # 因此静默失败了很久。
       - name: Audit Dockerfile deps layer vs workspace
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" dockerfile
           "$AUDIT_BIN" dockerfile --self-check
@@ -176,6 +204,8 @@ jobs:
       # 真的会被 metadata-action 产出）。这两类缺陷不会让任何 Rust 测试失败，
       # 只在用户 `docker pull` 那一刻变成 404。
       - name: Audit Docker release contract
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
           "$AUDIT_BIN" docker-release
           "$AUDIT_BIN" docker-release --self-check
