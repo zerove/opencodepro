@@ -551,7 +551,7 @@
 - [x] **sisyphus-mem mutation**: 覆盖 store/memory 路径（`cargo mutants -p sisyphus-mem -f crates/sisyphus-mem/src/vector_memory.rs`：45 mutants，40 caught / 1 missed / 4 unviable；新增针对性测试）— 证据：`crates/sisyphus-mem/src/vector_memory.rs::test_matches_filter_semantics`
 - [x] **sisyphus-bridge mutation**: 覆盖 anti_entropy.rs 分页逻辑（`cargo mutants -p sisyphus-bridge -f crates/sisyphus-bridge/src/peer/anti_entropy.rs --timeout 300 -j 2`）。首轮 `--timeout 180 -j 2`：30 mutants / 25 caught / 3 missed / 1 timeout / 1 unviable；`--timeout 300` 重跑因并发运行冲突在 24/30 处人工中断，已完成部分 19 caught / 3 missed / 1 timeout / 1 unviable（miss 点 `serve_sync_request` 的 `more` 边界）。miss 整改曾试 `>= page_size + 1`，但被 CI clippy `int_plus_one` 拦截且 `+1` 有溢出风险，已回退为惯用 `page_keys.len() > page_size`，改由边界测试覆盖（`crates/sisyphus-bridge/tests/anti_entropy_integration.rs::page_boundary_more_flags_correct`，13/13 pass）；最终全量重跑见下一条 — 证据：（无测试：mutation 是开发工具链，CI 不直接门禁；验证结果按原规则豁免静态引用后补齐）
 - [ ] **修复 missed mutants（实践完成后）**: 基于 cargo-mutants 报告（vector_memory.rs 8→1 missed 已整改；bridge anti_entropy.rs 的 `more` 边界 miss 已用 `page_boundary_more_flags_correct` + `exact_multiple_of_page_size_ends_paging` 覆盖，待全量重跑确认）
-- [ ] **bridge anti_entropy.rs mutation 全量重跑（`--timeout 300`）**: 在回退 `>` 写法 + 新边界测试后重新全量运行，确认 `page_keys.len() > page_size` 三处（扫描 break ×2 + `more`）的 `>`→`>=`/`<`/`==` 变异体均被捕获；`batch.len() < KEY_SCAN_BATCH` 的 `<`→`>` 为语义等价变异体（批大小上限 512，多扫一轮空批后退出，结果不变），预期仍报 missed 并在此登记为接受项；完成后把最终数字回填上一条并勾选
+- [ ] **bridge anti_entropy.rs mutation 全量重跑（`--timeout 300`）**: 2026-12-10 两次全量重跑均在基线阶段被机器高负载阻断（负载 35-57，基线测试 300s 超时未跑完，变异体 0 个被测——`ERROR cargo test failed in an unmutated tree, so no mutants were tested`；2026-12-04 已有同类记录：真实瓶颈是基线总时长超 `--timeout`）；等价变异体接受项（`batch.len() < KEY_SCAN_BATCH` 的 `<`→`>`）与目标变异体（`page_keys.len() > page_size` 三处）仍待低负载窗口重跑确认——在那之前本条不勾选、不回填虚构数字（待办跟踪项：重跑命令 `cargo mutants -p sisyphus-bridge -f crates/sisyphus-bridge/src/peer/anti_entropy.rs --timeout 300 -j 2`，验收以重跑输出数字为准）
 
 #### 9.3.2 Fuzz Testing
 - [x] **sandbox wasm proptest 扩展**: host function 边界覆盖（SchemaValidator + 任意字节 JSON 解析边界）— 证据：`crates/sisyphus-sandbox/src/custom_executor.rs::test_array_schema_rejects_non_array`
@@ -638,7 +638,7 @@
 ---
 
 **更新日期**: 2026-11-21
-**当前重点**: 10.1 勾选门禁已落地（`make todo-audit`）；剩余为 3 节点 Docker Compose / 网络分区验证、mutation/fuzz 扩展
+**当前重点**: 10.1 勾选门禁已落地（`make todo-audit`）；3 节点 Docker Compose 真实实测已完成（`1c1176f2`）；剩余为 mutation/fuzz 扩展
 **前置条件**:
 - 阶段 9.1 经验同步生产链路已打通并有端到端验证 ✅
 - 跨节点经验同步相关缺陷全部修复并回归通过 ✅
