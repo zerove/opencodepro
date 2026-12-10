@@ -15,7 +15,7 @@
 # README / book / docker-compose 里所有 `docker pull
 # ghcr.io/zerove/sisyphus-bridge:<tag>` 都不是同一个包。产品名必须是字面量
 # （owner 用表达式是为了 fork 后仍推自己的 registry）。
-# scripts/audit_docker_release.py 会拿这条约束去校验 docs 与 compose。
+# `sisyphus-audit docker-release` 会拿这条约束去校验 docs 与 compose。
 #
 # 用法：
 # - 推送 tag 自动触发

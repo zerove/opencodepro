@@ -1,7 +1,8 @@
 use clap::{Parser, Subcommand};
 use sisyphus_tools_audit::{
-    audit_doc_counts, audit_ignored, audit_links, audit_llm_spawns, audit_orphans,
-    audit_test_paths, audit_todo, audit_todo_semantic, audit_version, bump_version,
+    audit_doc_counts, audit_docker_release, audit_dockerfile, audit_ignored, audit_links,
+    audit_llm_spawns, audit_orphans, audit_test_global_state, audit_test_paths, audit_todo,
+    audit_todo_semantic, audit_version, audit_workflows, bump_version,
 };
 use std::path::PathBuf;
 
@@ -156,6 +157,38 @@ enum Commands {
         self_check: bool,
     },
 
+    /// Audit Dockerfile deps layer vs workspace members
+    Dockerfile {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+
+        /// Rewrite the generated deps-layer block in Dockerfile
+        #[arg(long)]
+        fix: bool,
+    },
+
+    /// Audit Docker release image/tag contract
+    DockerRelease {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+    },
+
+    /// Audit process-global state usage in tests (set_var cleanup safety)
+    TestGlobalState {
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Audit GitHub Actions workflow reference integrity
+    Workflows {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+    },
+
     /// Run all audits (used by `make audit`)
     All {
         /// Output results as JSON
@@ -229,6 +262,22 @@ fn main() -> anyhow::Result<()> {
             self_check,
         } => {
             let result = bump_version(version.as_deref(), dry_run, check, self_check)?;
+            std::process::exit(result);
+        },
+        Commands::Dockerfile { self_check, fix } => {
+            let result = audit_dockerfile(self_check, fix)?;
+            std::process::exit(result);
+        },
+        Commands::DockerRelease { self_check } => {
+            let result = audit_docker_release(self_check)?;
+            std::process::exit(result);
+        },
+        Commands::TestGlobalState { json } => {
+            let result = audit_test_global_state(json)?;
+            std::process::exit(result);
+        },
+        Commands::Workflows { self_check } => {
+            let result = audit_workflows(self_check)?;
             std::process::exit(result);
         },
         Commands::All { json } => {

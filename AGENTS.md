@@ -144,7 +144,7 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   **浮动 nightly**，而 cargo 按仓库 pin 去找 `nightly-2026-08-08`，两者不是
   同一个工具链 —— clippy / rustfmt / target 全装在用不到的那个上，cargo 报
   `not installed for the toolchain` 或 `can't find crate for core`。release 的
-  四个平台构建就是这样挂过一次。`scripts/audit_workflows.py` 现在会拒绝
+  四个平台构建就是这样挂过一次。原生 `sisyphus-audit workflows` 现在会拒绝
   任何直写 `dtolnay/rust-toolchain@` 的 workflow，也会拒绝缺少 `[toolchain]`
   表头或 channel 浮动的 `rust-toolchain.toml`（CI `Audit sources` job 执行）。
 - **`- [x]` 现在是有门禁的**：`sisyphus-audit todo`（`make todo-audit`，CI
@@ -184,7 +184,7 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
   `sisyphus-cli` 包产出的是 `target/release/sisyphus`。release/nightly/ci 里
   曾 9 处写成 `release/sisyphus-cli`，`cp` 直接 `No such file or directory`
   ——构建成功却判红，本地只 `cargo build` 时完全看不出来。
-  `scripts/audit_workflows.py` 现在会拿 workspace 实际 bin 名单校验
+  原生 `sisyphus-audit workflows` 现在会拿 workspace 实际 bin 名单校验
   workflow 里所有 `target/.../release/<name>`（已接进 `make audit` 与 CI）
 - 内部 crate 的路径依赖均带显式 `version = "0.4.2"`，这是 `cargo package` 的
   硬性要求（缺 version 会报 “all dependencies must have a version

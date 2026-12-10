@@ -52,7 +52,7 @@
 - [x] **测试判定式根治** (2026-10-04): `sisyphus-cli/src/build.rs` 的 `if r.failed == 0 { "ok" }` → `test_status_label()`，区分 `ok` / `FAILED` / `no tests ran`，9 条单测 + 真实 CLI 四路径验证（空工程 / 通过 / 失败 / frontend）
     - 零用例提示语按 `backend.name()` 分流：frontend 说「没有测试步骤」而不是「过滤器没命中」（实测发现第一版统一提示语对 HTML/CSS 是错误建议）
 - [x] **真实工具链 e2e** (2026-10-04): `language_backend_guards.rs` 11 → 13 条（新增 Maven 编译失败 / 全通过），并**接入 CI**（新增 `toolchain-e2e` job，装 go/python/pytest/JDK/Maven）
-- [x] **修复长期失败的 `audit-sources` CI job** (2026-10-04): `scripts/audit_ignored.py` 退出码 1 → 0
+- [x] **修复长期失败的 `audit-sources` CI job** (2026-10-04): 原生 `sisyphus-audit ignored` 退出码 1 → 0（由 `make audit-ignored` 调用）
     - `blank_comments()` 不认 Rust raw string（`r#"..."#`），把探针源码里模拟的 `#[ignore]` 当成真实忽略点
     - `ACCEPTED` 白名单太窄，`requires real python3 + pytest` / `requires real mvn + jdk` 这类诚实理由反被判非法
     - 双向实测：注入 `#[ignore = "测试当前失败"]` 仍被判非法（未放松门禁）
@@ -589,8 +589,8 @@
 > 结论：勾选状态不能靠人记，必须变成可验证的门禁。
 
 ### 10.1 验证门禁化（最高优先）
-- [x] **孤儿源文件扫描**: `scripts/audit_orphans.py` + `make audit-orphans` + CI。已端到端验证（移除 `mod tests;` 即被抓出）
-- [x] **忽略测试理由审计**: `scripts/audit_ignored.py` + `make audit-ignored` + CI。`#[ignore]` 必须指向外部前置条件，不接受「测试当前失败」。合成用例验证：拦截 `requires dedicated runner` 与裸 `#[ignore]`，放行诚实理由与注释中引用的属性
+- [x] **孤儿源文件扫描**: `make audit-orphans` + CI，现由原生 `sisyphus-audit orphans` 执行。已端到端验证（移除 `mod tests;` 即被抓出）
+- [x] **忽略测试理由审计**: `make audit-ignored` + CI，现由原生 `sisyphus-audit ignored` 执行。`#[ignore]` 必须指向外部前置条件，不接受「测试当前失败」。合成用例验证：拦截 `requires dedicated runner` 与裸 `#[ignore]`，放行诚实理由与注释中引用的属性
 - [x] **解除 2 处失效的 `#[ignore]`**: `bridge_integration_test` 中两处 `#[ignore = "requires dedicated runner"]` 的真实原因是测试失败（内核未注入、失败被吞成成功），本轮修复后已自包含通过；保持忽略会让本轮修复的失败传播语义在 CI 中零覆盖
 - [x] **6 处从不编译的文档示例改为 `no_run`**: `peer/service.rs`、`config_store.rs`(2)、`node.rs`、`core/lib.rs`、`formal_verification.rs`。查出 3 处真实文档缺陷（`.await` 用在同步函数 `ConfigStore::load` 上、示例变量未定义、缺导入），并修掉 `ExecutorRouter::register` 重复的文档注释
 - [x] **修复 `sisyphus-cli` `resolve_backend` 三份副本**: `build.rs`/`run.rs`/`diagnose.rs` 各一份 36 行副本且已漂移，收敛为 `build.rs` 的 `pub(crate)` 单一实现

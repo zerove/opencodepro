@@ -41,7 +41,7 @@ jobs:
       - run: cargo fmt --check
 
   # ── 结构审计：孤儿源文件 / 忽略测试理由 ─────────────────────────────
-  # 纯静态扫描（Python）与已迁移的 Rust 审计二进制作快速反馈；
+  # 纯静态扫描（已迁移的 Rust 审计二进制作快速反馈）
   # Rust 审计工具的构建步骤见下方「Build native audit tool」。
   audit-sources:
     name: Audit sources
@@ -66,11 +66,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      # audit_workflows.py 依赖 PyYAML。setup-python 带的解释器**不含** PyYAML，
-      # 缺了会在最后一步直接失败（"需要 PyYAML：pip install pyyaml"），而前面三个
-      # 脚本不需要 yaml 会全部通过——所以这个依赖以前一直没暴露，直到本 job 变红。
-      - name: Install audit dependencies
-        run: pip install pyyaml
+      # 原生审计工具已覆盖工作流审计，不再需要 PyYAML；此 job 只保留 Python
+      # 是因为末尾的 check-jsonschema 经 pip 安装。
       - name: Scan for source files never referenced by any crate
         run: |
           "$AUDIT_BIN" orphans
@@ -83,7 +80,7 @@ jobs:
           "$AUDIT_BIN" ignored
           "$AUDIT_BIN" ignored --self-check
       - name: Audit process-global state in tests
-        run: python3 scripts/audit_test_global_state.py
+        run: "$AUDIT_BIN" test-global-state
       # 测试固定可写路径门禁：写调用（fs::write/create_dir/remove_dir_all/...）
       # 的路径必须唯一化（tempdir/pid/时间戳）。相对路径会写进 crate 根，
       # 并发实例互踩；断言 panic 时 cleanup 被跳过，文件残留在源码树。
@@ -159,11 +156,11 @@ jobs:
           "$AUDIT_BIN" links --self-check
 
       # workflow 自身的引用完整性。放在本 job 里是刻意的：它只需要
-      # checkout 出来的 YAML 与 PyYAML，不需要编译，几秒就能跑完。
+      # checkout 出来的文本，不需要编译，几秒就能跑完。
       - name: Audit workflow step references
         run: |
-          python3 scripts/audit_workflows.py
-          python3 scripts/audit_workflows.py --self-check
+          "$AUDIT_BIN" workflows
+          "$AUDIT_BIN" workflows --self-check
 
       # Dockerfile 的依赖缓存层与 .dockerignore 必须和 workspace 成员一致。
       # 这两类缺陷**只在镜像内**复现：本地 cargo 一切正常，镜像里却
@@ -171,8 +168,8 @@ jobs:
       # 因此静默失败了很久。
       - name: Audit Dockerfile deps layer vs workspace
         run: |
-          python3 scripts/audit_dockerfile.py
-          python3 scripts/audit_dockerfile.py --self-check
+          "$AUDIT_BIN" dockerfile
+          "$AUDIT_BIN" dockerfile --self-check
 
       # Docker 发布契约：镜像名（workflow / compose / 文档三处必须同一个）
       # 与 tag 集合（文档承诺的 :vX.Y.Z / :X.Y.Z / :X.Y / :X / :latest 必须
@@ -180,8 +177,8 @@ jobs:
       # 只在用户 `docker pull` 那一刻变成 404。
       - name: Audit Docker release contract
         run: |
-          python3 scripts/audit_docker_release.py
-          python3 scripts/audit_docker_release.py --self-check
+          "$AUDIT_BIN" docker-release
+          "$AUDIT_BIN" docker-release --self-check
 
       # GitHub Actions 的 JSON Schema 校验。check-jsonschema 内置了官方
       # workflow schema，不需要联网拉取（actions 官方 schema 托管在
@@ -195,8 +192,8 @@ jobs:
         run: |
           pip install --quiet check-jsonschema==0.38.2
           check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml
-          # 官方口径的 timeout 必填校验，与 scripts/audit_workflows.py 的
-          # jobs_without_timeout() 交叉对照，两边不一致会立刻暴露分歧
+          # 官方口径的 timeout 必填校验，与原生 workflows 审计的
+          # jobs_without_timeout 交叉对照，两边不一致会立刻暴露分歧
           check-jsonschema --builtin-schema github-workflows-require-timeout .github/workflows/*.yml
 
   # ── Supply-chain audit (cargo-deny: advisories, bans, licenses, sources) ─

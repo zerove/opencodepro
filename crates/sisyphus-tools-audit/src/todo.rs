@@ -118,13 +118,17 @@ fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 截断字符串到指定长度（用于显示）
+/// 截断字符串到指定长度（用于显示，单位为字节，但必须落在字符边界上）。
 fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
-        s.to_string()
-    } else {
-        format!("{}...", &s[..max - 3])
+        return s.to_string();
     }
+    let limit = max.saturating_sub(3);
+    let mut end = limit.min(s.len());
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &s[..end])
 }
 
 /// 解析 TODO.md 中的所有 checkbox 条目（含缩进子条目）。

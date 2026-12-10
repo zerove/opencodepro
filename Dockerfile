@@ -48,6 +48,8 @@ RUN rustup toolchain install \
 # workspace 的**每个**成员 manifest 都必须在这里：cargo 加载 workspace
 # 时任何成员缺失都会整体失败（`error: failed to load manifest for
 # workspace member`），`-p sisyphus-bridge` 也不例外。
+COPY crates/sisyphus-tools-audit/Cargo.toml crates/sisyphus-tools-audit/Cargo.toml
+RUN mkdir -p crates/sisyphus-tools-audit/src && echo "" > crates/sisyphus-tools-audit/src/lib.rs && echo "fn main() {}" > crates/sisyphus-tools-audit/src/main.rs
 COPY Cargo.toml Cargo.lock ./
 COPY crates/sisyphus-bridge/Cargo.toml crates/sisyphus-bridge/
 COPY crates/sisyphus-bridge-api/Cargo.toml crates/sisyphus-bridge-api/

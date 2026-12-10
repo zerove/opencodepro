@@ -362,7 +362,7 @@ audit-ignored:
 # write_workflow 写入源码树（ab42b75）。这类缺陷比孤儿文件隐蔽——
 # 只在并行下偶发，失败现场常被后续测试覆盖，看起来像网络抖动。
 audit-test-state:
-	@python3 scripts/audit_test_global_state.py
+	@$(AUDIT_BIN) test-global-state
 
 # 测试固定可写路径审计：写调用（fs::write/create_dir/remove_dir_all/...）
 # 的路径必须唯一化（tempdir/pid/时间戳）。相对路径写入会落在 crate 根，
@@ -378,22 +378,22 @@ audit-test-paths:
 # 展开成空字符串——不会让 CI 变红，只在渲染结果里表现为空链接或缺值。
 # ci.yml 曾真实存在这种缺陷（PR 评论渲染成 `([详情]())`），靠读 PR 才能发现。
 audit-workflows:
-	@python3 scripts/audit_workflows.py
-	@python3 scripts/audit_workflows.py --self-check
+	@$(AUDIT_BIN) workflows
+	@$(AUDIT_BIN) workflows --self-check
 
 # Dockerfile 的依赖缓存层必须覆盖 workspace 的全部成员，且 .dockerignore
 # 不能排除任何成员——这两类缺陷只在镜像里复现，本地 cargo 全绿。
 audit-dockerfile:
-	@python3 scripts/audit_dockerfile.py
-	@python3 scripts/audit_dockerfile.py --self-check
+	@$(AUDIT_BIN) dockerfile
+	@$(AUDIT_BIN) dockerfile --self-check
 
 # Docker 发布契约：镜像名（workflow / compose / 文档三处必须一致）与 tag 集合
 # （文档承诺的 :vX.Y.Z / :X.Y.Z / :X.Y / :X / :latest 必须真的会被产出）。
 # 这两类缺陷不会让任何 Rust 测试失败，只在 `docker pull` 那一刻变成 404；
 # `latest=false` + `IMAGE_NAME: ${{ github.repository }}` 就曾同时存在。
 audit-docker-release:
-	@python3 scripts/audit_docker_release.py
-	@python3 scripts/audit_docker_release.py --self-check
+	@$(AUDIT_BIN) docker-release
+	@$(AUDIT_BIN) docker-release --self-check
 
 # TODO 勾选门禁：`- [x]` 声明「已验证」，必须附能被解析的证据——引用的
 # `path.rs::test_fn` 要真实存在、带测试属性、且没被 `#[ignore]` 挂着；
