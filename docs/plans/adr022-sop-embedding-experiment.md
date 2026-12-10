@@ -74,5 +74,5 @@ pub trait SopEmbedder {
 1. ✅ `docs/plans/adr022-sop-embedding-experiment.md` 实验草图（本文件）。
 2. ⏳ `docs/plans/adr022-sop-embedding-experiment-design.md`：一页 design sketch（接口与默认形态）——当前接口/默认形态已并入本文件 §2.2/§2.3，独立一页待接入 `VectorExperienceStore` 时再写。
 3. ✅ `docs/plans/adr022-sop-embedding-experiment-benchmark.md`：编码器/检索基准 + 实测数据（2026-11-22；eval 与 Rust bench 一致）。
-4. ⏳ ADR-022 更新（可选 ADR-022B）：实验结论与接入语义演进——合成数据只验证管线，语义泛化证据不足，保持 Proposed。
-5. ⏳ TODO 进阶跟踪：`TODO.md` 9.2.1 链接的草图（时间线：实验（1-2 周）+ 执行出口（需 ADR 决策））。
+4. ✅ ADR-022 更新（2026-12-10 分阶段决策）：合成数据只证明「编码 → 检索 → 指标」管线可运行；因查询名与语料节点名完全相同，不能证明语义泛化，故不批准节点 embedding 编码器或接入 `predict_phase`，详见 `docs/adr/022-cognitive-loop-v3-problem-statement.md` 分阶段决策节。
+5. ✅ TODO 进阶跟踪：`TODO.md` 9.2.1 已按 2026-12-10 分阶段决策收口；P1/P3/P5 的后续验证与实施单列未勾选条目。

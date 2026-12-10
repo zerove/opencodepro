@@ -1,6 +1,6 @@
 # ADR-022: 认知循环 v3 问题陈述与候选方向（Problem Statement）
 
-状态：**Proposed**（2026-11-22，问题陈述阶段；**不含决策**）
+状态：**Accepted（分阶段决策，2026-12-10）**（原始问题陈述为 Proposed 阶段产出；本节追加决策结论，不重写历史问题陈述）
 
 日期：2026-11-22
 关联：`crates/sisyphus-core/src/cognitive_loop.rs`、`crates/sisyphus-core/src/strategic_manager/cognitive_loop.rs`、`crates/sisyphus-core/src/cognitive_loop_v2.rs`、TODO 9.2
@@ -94,3 +94,72 @@ v2 在单机、默认配置和现有评测集上可用，但随着 SOP 规模、
 - [x] 问题陈述明确区分“现象、约束、候选方向、未决事项”。
 - [x] 每个问题可映射到代码位置或可观测信号。
 - [x] 未做架构决策，不引入默认行为变更。
+
+## 分阶段决策（2026-12-10）
+
+本节是 ADR-022 从问题陈述进入决策后的增量记录。它不改变上文 P1-P5 的问题定义，
+只把截至 2026-12-10 已有生产实现、评测与实验能支持的结论分开记录：
+已经落地的方向不再重复列为“待选方案”；证据不足的方向继续保持未决，
+不能因为同属一个 ADR 就被一并宣称为已接受。
+
+### 已接受并落地：经验检索优先词法融合，向量语义与 SOP 节点嵌入后置（P3）
+
+- 生产经验库继续复用 `VectorExperienceBank` 既有向量检索主路径；向量生成失败时，
+  词法回退采用 `0.6 × query 词元覆盖率 + 0.4 × Jaccard` 融合分，见
+  `crates/sisyphus-mem/src/experience_bank.rs::VectorExperienceBank::lexical_score`
+  与 `crates/sisyphus-mem/src/experience_bank.rs::VectorExperienceBank::lexical_fallback`。
+- #04 召回标注集（42 文档、10 查询）的实跑口径是：向量 `R@5=0.550`、纯词法
+  `R@5=0.725`、覆盖率融合 `R@5=0.725 / MRR=1.000`；等权归一化融合实测为负优化，
+  不采用。证据见 `docs/plans/ISSUES_BACKLOG.md` #04 条目与
+  `evals/golden_sop/recall_opt_benchmark.rs`。
+- SOP 节点/子图 embedding 实验已经证明「编码 → 检索 → 指标」管线可运行：
+  `evals/sop_embed_bench.rs` 与 Python eval 在 90 条合成查询上结果一致，
+  `none` 基线 `hit@5=0.1111 / mAP@5=0.0602`，两种哈希编码均为 `1.0000 / 1.0000`。
+  但该评测的查询名与语料节点名完全相同，精确匹配必然得到最高余弦相似度；
+  因此它只支持管线结论，不支持“哈希编码具有语义泛化能力”的结论，详见
+  `docs/plans/adr022-sop-embedding-experiment-benchmark.md` §4。
+- **决策**：现阶段不选择 SOP 节点 embedding 编码器，不把 SOP 节点向量接入
+  `predict_phase` 或生产经验检索。后续若重启该方向，必须先补齐：查询改写/同义节点名、
+  结构相似度、held-out DAG、以及接入真实经验库后的任务级 A/B；在此之前，
+  P3 的可交付部分按上述词法融合方案收口。
+
+### 部分接受、可观测预算先行：阶段成本已可计量，但自适应分配未决（P1）
+
+- 当前生产路径已经通过 `record_llm_stage_usage` 按实际 payload 字节数估算每阶段
+  token 用量并写入 `token_budget`，payload 不可见时使用默认单次调用估算，见
+  `crates/sisyphus-core/src/strategic_manager/mod.rs::StrategicManager::record_llm_stage_usage`。
+  这解决了“预算配置存在但从不记账”的问题，使既有预算门控真正生效。
+- `AdaptiveDepthController` 仍负责基于置信度与收敛速度控制迭代深度，不等同于
+  “按偏差/异常在 predict/reflect/evolve 之间重分配 token”的策略。
+- **决策**：接受“先可观测、后分配”的顺序：保留现有字节级估算与总预算门控；
+  不在本 ADR 中批准阶段间自适应配额算法。P1 的后续实施必须以固定预算下的成功率、
+  收敛迭代数和阶段成本回归基准为入口证据，再单独形成实施决策。
+
+### 暂缓：没有足够证据批准完整方案（P2、P4、P5）
+
+- **P2 结构化反思证据包**：当前反思仍主要消费线性 trace；`CognitiveReport` 保存了
+  迭代与偏差等结构化结果，但尚未证明图摘要、原始 trace 或检索证据包哪一种在
+  大图、并行分支和重试路径上更优。此项暂缓，不能以小图回归结果外推到大图。
+- **P4 演进 patch/intent 审计对象**：当前演进结果仍以建议、信号和可选演进结构表示；
+  尚未定义稳定的 patch/intent schema、回滚单位与回放语义。此项暂缓为独立设计项。
+- **P5 长期记忆压缩与分层检索**：现有 `ContextCompressor` 是上下文值级截断/截键
+  工具，`cognitive_trace_summary` 是聚合统计接口；二者都不是跨会话经验的保留、
+  压缩、淘汰与可追溯恢复策略。此项暂缓，不能用单次上下文截断替代长期记忆治理。
+- **决策**：P2、P4、P5 保持未决；不选择最终 schema、压缩对象或保留策略。
+  各自重启时必须先满足上文“下一步”中对应的基线或问题复现集要求。
+
+### 对 TODO 候选方向条目的收口口径
+
+- SOP 节点/子图 embedding（P3）：管线实验与词法融合生产路径已完成；节点 embedding
+  的语义泛化验证转为后续独立验证项，不再与本 ADR 的已接受部分捆绑。
+- 自适应 token 预算分配（P1）：只接受阶段成本可观测与总预算门控已落地的部分；
+  阶段间自适应配额仍为后续实施项。
+- 长期记忆压缩与检索（P5）：现有截断与摘要工具不构成长期记忆策略，仍为后续实施项。
+
+### 未决事项
+
+- P2：结构化反思证据包的表示、信息损失界限与大图评测集。
+- P4：演进 patch/intent schema、回滚单位、回放与审计日志格式。
+- P5：压缩对象、保留/淘汰规则、召回回归门槛与可追溯恢复方式。
+- P1：阶段间自适应配额的预算单位、触发信号与防饿死规则。
+- P3 后续验证：同义/改写查询、结构相似度、held-out DAG 与真实经验库任务级 A/B。

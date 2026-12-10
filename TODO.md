@@ -532,11 +532,14 @@
 
 #### 9.2.1 架构设计（ADR-022）
 - [x] **问题分析**: 当前 v2 的瓶颈（token 预算限制、反思深度不足）与 P1-P5 问题陈述（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`）
-- [ ] **候选方向草图**:
-  - SOP 节点/子图 embedding（P3；草图：`docs/plans/adr022-sop-embedding-experiment.md`）
-  - 自适应 token 预算分配（P1）
-  - 长期记忆压缩与检索（P5）
-- [ ] **决策记录**: ADR-022 在证据齐备后由 Proposed 更新为 Accepted/Rejected（证据基于实验草图 `docs/plans/adr022-sop-embedding-experiment.md` 与代码接入点）
+- [x] **候选方向草图与收口**: ADR-022 于 2026-12-10 形成分阶段决策（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md` 分阶段决策节）
+  - SOP 节点/子图 embedding（P3）：合成管线实验已完成，但同名精确匹配不足以证明语义泛化；现阶段接受经验库词法融合生产路径，节点 embedding 编码器与接入暂不批准，后续验证单列跟踪
+  - 自适应 token 预算分配（P1）：只接受已有阶段成本记账与总预算门控这一可观测部分；predict/reflect/evolve 之间自适应配额未批准，单列后续实施项
+  - 长期记忆压缩与检索（P5）：现有上下文截断与聚合摘要不构成跨会话记忆治理策略，未批准，单列后续实施项
+- [x] **决策记录**: ADR-022 已由 Proposed 更新为 Accepted（分阶段决策，2026-12-10；P3 词法融合部分落地、P1 可观测部分先行、P2/P4/P5 与其余未决项保持暂缓）（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`；TODO 审计按设计文档条目豁免）
+- [ ] **P1 后续实施**: 在 predict/reflect/evolve 间按偏差/异常做自适应 token 配额（须先有固定预算下成功率、收敛迭代数与阶段成本的回归基准；未达入口证据前不实施）
+- [ ] **P3 后续验证**: SOP 节点 embedding 语义泛化验证（同义/改写查询、结构相似度、held-out DAG、真实经验库任务级 A/B；证据齐备后另行决策是否接入 `predict_phase`）
+- [ ] **P5 后续实施**: 长期记忆压缩与分层检索策略（明确压缩对象、保留/淘汰规则、召回回归门槛与可追溯恢复方式）
 
 #### 9.2.2 认知能力原型
 - [x] **SOP 嵌入实验**: 将 SOP 节点编码为向量——`evals/sop_embed_bench.rs` 实现 `Codec::{None, NameHash, NameHashDense16}`（FNV-1a），Python eval 与 Rust bench 双实现互证；实测基线见 `docs/plans/adr022-sop-embedding-experiment-benchmark.md` — 证据：`make sop-embed-eval`
@@ -616,7 +619,7 @@
 - [x] **并行链接保护**: 实测 19.5 GiB 下 `-j 2` 仍会 OOM、`-j 1` 稳定；`test-all`/`test-tools`/`test-bridge*`/`test-cli-handlers` 已统一带 `CARGO_BUILD_JOBS=1`，Makefile 头部记录约束（直接敲 `cargo test` 仍需自行加 `-j 1`）
 - [x] **podman/docker 环境验证**: `docker` 是 podman 模拟；默认 `/run/podman/podman.sock` 权限不足，但 rootless socket `/run/user/1000/podman/podman.sock` 可用——`DOCKER_HOST=unix:///run/user/1000/podman/podman.sock docker compose -f docker-compose.cluster.yml config` 通过（`COMPOSE_CONFIG_OK`）。后续 compose 命令统一带该 `DOCKER_HOST`（无测试：环境排查结论，以命令输出为准）
 - [ ] **3 节点 Docker Compose 真实实测**: 用 `DOCKER_HOST=unix:///run/user/1000/podman/podman.sock docker compose -f docker-compose.cluster.yml up -d --build` 启动 3 容器；本地 `localhost/sisyphus-bridge:verify2` 为 2026-11-04 旧镜像（缺 `SISYPHUS_CLUSTER_PEERS` 支持），必须重建。验证 `/api/cluster/peers` 三节点互相发现、`/api/experience/capture` 写入后跨节点可见；分区用 `docker network disconnect cluster-net sisyphus-node-b`，恢复用 connect 回。in-process 语义已由 `cluster_integration.rs::test_three_node_experience_sync_converges` / `test_three_node_partition_recovery_catches_up` 覆盖
-- [x] **认知循环 v3 (ADR-022)**: 问题陈述已落地（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`）；候选方向与决策仍待证据/benchmark 支撑
+- [x] **认知循环 v3 (ADR-022)**: 问题陈述已落地并于 2026-12-10 形成分阶段决策（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`）
 ### 10.4 多语言测试守卫（2026-10-04）
 > 详见 [状态报告 2026-10-04](docs/project-status-2026-10-04.md)。提交 `6c3a52e`（+936/−66）。
 

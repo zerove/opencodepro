@@ -56,7 +56,7 @@
 
 ### Added
 - **集群 3 节点验证与编排模板**（2026-11-22）：新增 `test_three_node_experience_sync_converges`、`test_three_node_partition_recovery_catches_up`（bridge in-process 3 节点收敛/分区恢复）；新增 `docker-compose.cluster.yml`；`SISYPHUS_CLUSTER_PEERS` 环境变量支持（逗号分隔静态 peer 列表）。
-- **ADR-022 认知循环 v3 问题陈述**（2026-11-22）：记录 P1-P5（预算分配、反思结构、经验/SOP 语义统一、演进归因、长会话压缩）与约束/候选方向；状态 Proposed，不含架构决策。
+- **ADR-022 认知循环 v3 问题陈述**（2026-11-22，2026-12-10 追加分阶段决策）：记录 P1-P5（预算分配、反思结构、经验/SOP 语义统一、演进归因、长会话压缩）与约束/候选方向；现已接受经验库词法融合的生产路径与阶段成本可观测的先行顺序，SOP 节点 embedding 编码器、阶段自适应配额及 P2/P4/P5 完整方案保持暂缓，详见 ADR-022 分阶段决策节。
 - **ADR-022 Workstream 1: SOP 嵌入实验设计草图**（2026-11-22）：`docs/plans/adr022-sop-embedding-experiment.md`；覆盖数据源（synthetic DAG 生成）、候选编码器（FNV-1a hash/dense16，§2.2）、实验矩阵与决策问题分派（§4）。
 - **ADR-022 Workstream 1: SOP 嵌入匹配实测基线**（2026-11-22）：
   - `evals/ground_truth_gen.py`：synthetic DAG 生成器 + ground truth JSON（`evals/ground_truth_42.json`，9 DAGs / 90 queries = 8 A/B DAG × 10 + Library backwards 10；设计详见 `docs/plans/adr022-sop-embedding-experiment.md` §2.1）
