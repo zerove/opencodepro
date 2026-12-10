@@ -433,23 +433,20 @@ pub async fn run_team_with_config(
         }
 
         if verify_failed && verify_retry {
-            let impact_failed_ids: Vec<String> = report
-                .task_results
-                .iter()
-                .filter(|r| r.is_workspace_impact_failure())
-                .map(|r| r.task_id.clone())
-                .collect();
-            if !impact_failed_ids.is_empty() {
+            // M2.1 深化：按恢复策略（M1.4）选可重试任务——工作区影响/瞬时/超时类重跑，
+            // 确定性失败（权限/非法参数）不盲目重试。
+            let retry_ids = crate::tools::team::select_retry_task_ids(&report.task_results);
+            if !retry_ids.is_empty() {
                 println!(
-                    "\n--- 定向重试（workspace impact 失败任务，第 {} 轮）---\n目标任务: {:?}",
-                    round, impact_failed_ids
+                    "\n--- 定向重试（按根因分类，第 {} 轮）---\n目标任务: {:?}",
+                    round, retry_ids
                 );
                 let resume = crate::tools::team::TeamResumeState {
                     completed_results: report.task_results.clone(),
                     conflict_stats: report.conflict_stats.clone(),
                     processed_change_count: report.processed_change_count,
                 }
-                .without_workspace_impact_failures();
+                .without_retryable_failures();
                 report = orchestrator
                     .execute_plan_with_resume(
                         plan.clone(),

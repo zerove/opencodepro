@@ -132,9 +132,11 @@
   - 测试：checkpoint round-trip、`resume_state_filters_workspace_impact_failures`、`test_resume_plan_from_checkpoint_continues_remaining_tasks`、`test_interrupt_recovery_via_persisted_checkpoint_file`、`test_periodic_checkpoint_saved_during_execution`、`test_interrupt_after_batches_returns_partial_report_and_resumable_checkpoint`、`test_resume_is_idempotent_when_all_tasks_already_completed` 通过（计数以实跑输出为准）。
   - 证据：`docs/benchmarks/parallel-coding/2026-11-19-s5-interrupt-injection-checkpoint-slice/`（含 `summary.md`/`summary.json`/`env.txt`/`run.log`，命令与结果以归档为准；另有前序子集 `2026-11-19-s5-interrupt-recovery-checkpoint-slice/`）。
   - 待深化：真实进程/任务级中断注入、幂等副作用端到端验证、更完整场景化证据。
+  - **深化（2026-12-10）**：真实进程中断端到端验证落地——`crates/sisyphus-tools-agent/tests/team_interrupt_resume_integration.rs` 以同一测试二进制子进程执行带周期检查点的计划，父进程等检查点落盘后 SIGKILL，恢复断言已完成任务零重跑（计数执行器核验）、剩余任务恰执行一次；配套恢复策略模块见下方 M2.1 条。
 - [x] **M2.1 编排后验证触发与定向重试（CLI 最小集成，持续）**：
   - `sisyphus-cli::delegate`：`team run` 显式分解+执行计划；在编排完成后汇总上下文记录的文件类工作区变更路径与影响记录路径，调用 `post_edit::verify_after_edit` 执行配置驱动的 post-edit 验证（未配置时跳过）；输出验证摘要。
   - verify-fix + 定向重试闭环（最小，多轮）：支持 `SISYPHUS_TEAM_VERIFY_FIX_CMD` 修复钩子、`SISYPHUS_TEAM_VERIFY_RETRY`（workspace-impact 任务定向重试）与 `SISYPHUS_TEAM_VERIFY_FIX_ROUNDS`（默认 1）组合；每轮可执行修复命令→复验，并在仍失败时对 impact-failed 任务执行一次恢复重试→复验，直至通过或轮次耗尽。
   - 待深化：与 LLM 驱动 verify-fix/诊断修复循环的自动闭环、基于失败根因的更细粒度任务选择/重规划、可审计证据归档与跨路径（非 CLI/bridge）一致接线。
+  - **深化（2026-12-10，M1.4+M2.1）**：新增 `crates/sisyphus-tools-agent/src/team/recovery.rs` 标准化失败恢复决策表（根因分类 `classify_failure` → 动作 `recovery_action`：工作区影响/瞬时/超时可重试、确定性错误放弃并标记人工审查、退避建议 `recovery_backoff_ms`）；恢复态新增 `without_retryable_failures`；CLI verify-fix 定向重试改按根因选择（`select_retry_task_ids`），不再只覆盖 workspace-impact 类。单测 7 项 + 真实中断集成测试 2 项通过（计数以实跑输出为准）。
 
 > 后续工作按 Phase M0→M4 推进；每项完成需附可复现验证证据并在对应计划/TODO 中登记。

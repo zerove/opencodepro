@@ -78,6 +78,15 @@ impl TeamResumeState {
         self.completed_results.retain(|r| r.success);
         self
     }
+
+    /// 按恢复策略（M1.4/M2.1）排除可重试失败后的恢复状态：仅保留成功与
+    /// 确定性失败（`GiveUp`，盲目重试无意义），可重试类（瞬时/超时/工作区影响）
+    /// 被排除以便定向重跑。语义与 `recovery::select_retry_task_ids` 一致。
+    pub fn without_retryable_failures(mut self) -> Self {
+        self.completed_results
+            .retain(|r| !super::recovery::recovery_action_for_result(r).should_retry());
+        self
+    }
 }
 
 impl TeamCheckpoint {

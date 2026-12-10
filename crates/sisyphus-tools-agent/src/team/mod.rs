@@ -16,6 +16,7 @@ pub mod conflict;
 mod context;
 mod decomposer;
 mod orchestrator;
+pub mod recovery;
 mod scheduler;
 
 pub use checkpoint::{TeamCheckpoint, TeamContextSnapshot, TeamResumeState};
@@ -28,6 +29,10 @@ pub use context::{
 };
 pub use error::TeamError;
 pub use orchestrator::TeamOrchestrator;
+pub use recovery::{
+    classify_failure, needs_human_review, recovery_action, recovery_action_for_result,
+    recovery_backoff_ms, select_retry_task_ids, FailureKind, RecoveryAction,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
