@@ -1448,6 +1448,7 @@ dependencies = [
  "sisyphus-tools-executor",
  "sisyphus-tools-llm",
  "sisyphus-types",
+ "sqlx",
  "tokio",
  "walkdir",
 ]

@@ -23,6 +23,7 @@ sisyphus-types = { version = "0.4.2", path = "../crates/sisyphus-types" }
 sisyphus-intel = { version = "0.4.2", path = "../crates/sisyphus-intel" }
 sisyphus-mem = { version = "0.4.2", path = "../crates/sisyphus-mem" }
 anyhow = "1.0"
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
 prettytable-rs = "0.10"
 reqwest = { version = "0.12", features = ["json"] }
 
@@ -37,6 +38,10 @@ path = "golden_sop/eval.rs"
 [[bin]]
 name = "recall-benchmark"
 path = "golden_sop/recall_benchmark.rs"
+
+[[bin]]
+name = "recall-opt-benchmark"
+path = "golden_sop/recall_opt_benchmark.rs"
 
 [[bin]]
 name = "golden-sop-exec"

@@ -536,10 +536,7 @@ mod session_recall_tests {
         let nonzero_bytes: Vec<u8> = [1.0f32, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
         assert_eq!(store.cosine_similarity_bytes(&zero, &nonzero_bytes), 0.0);
         let zero_bytes: Vec<u8> = [0.0f32, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert_eq!(
-            store.cosine_similarity_bytes(&vec![1.0, 0.0], &zero_bytes),
-            0.0
-        );
+        assert_eq!(store.cosine_similarity_bytes(&[1.0, 0.0], &zero_bytes), 0.0);
     }
 
     #[tokio::test]

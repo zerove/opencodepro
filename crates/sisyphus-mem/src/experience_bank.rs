@@ -534,11 +534,37 @@ impl ExperienceBank for VectorExperienceBank {
 }
 
 impl VectorExperienceBank {
-    /// 词法回退检索：对最近经验按查询文本的 Jaccard 重合度打分。
+    /// 词法回退检索：对最近经验打分融合词法信号（#04 召回优化）。
     ///
-    /// 伪嵌入场景下语义向量本就无意义（哈希正弦伪向量），
-    /// 词法重合度是更诚实的相似度信号。扫描上限防止全表膨胀。
+    /// 伪嵌入场景下语义向量本就无意义（哈希正弦伪向量），词法信号是
+    /// 更诚实的相似度来源。融合分 = 0.6×query 词元覆盖率 + 0.4×Jaccard
+    /// （两者皆在 [0,1] 区间）：覆盖率对短查询的主题信号更敏感，
+    /// Jaccard 抑制仅命中常见词的长文档。评测基线见
+    /// `evals/golden_sop/recall_opt_benchmark.rs`，覆盖率融合的 Recall@5
+    /// 与纯 Jaccard 持平、MRR 不降，而等权归一化融合实测为负优化。
+    /// 扫描上限防止全表膨胀。
     const LEXICAL_SCAN_LIMIT: usize = 500;
+
+    /// 融合词法分（纯函数，便于评测与单测复用同一口径）。
+    pub fn lexical_score(query_text: &str, doc_text: &str) -> f64 {
+        if query_text.is_empty() {
+            return 0.0;
+        }
+        let tokenize = |s: &str| -> HashSet<String> {
+            s.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|t| !t.is_empty())
+                .map(String::from)
+                .collect()
+        };
+        let qtoks = tokenize(query_text);
+        if qtoks.is_empty() {
+            return 0.0;
+        }
+        let dtoks = tokenize(doc_text);
+        let coverage = qtoks.intersection(&dtoks).count() as f64 / qtoks.len() as f64;
+        0.6 * coverage + 0.4 * jaccard_similarity(query_text, doc_text)
+    }
 
     async fn lexical_fallback(
         &self,
@@ -555,7 +581,7 @@ impl VectorExperienceBank {
         let mut scored: Vec<(f64, ExperienceTuple)> = candidates
             .into_iter()
             .map(|exp| {
-                let s = jaccard_similarity(&query.query_text, &exp.context_text);
+                let s = Self::lexical_score(&query.query_text, &exp.context_text);
                 (s, exp)
             })
             .filter(|(score, _)| *score > 0.0)
@@ -612,5 +638,28 @@ mod tests {
     #[test]
     fn test_jaccard_case_and_punct_insensitive() {
         assert!((jaccard_similarity("Hello, World!", "hello world") - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_lexical_score_coverage_dominates() {
+        // 完全覆盖 3 个 query 词元：0.6×1.0 + 0.4×(3/6)=0.8
+        let s = VectorExperienceBank::lexical_score(
+            "deploy service production",
+            "deploy the service to production safely",
+        );
+        assert!((s - 0.8).abs() < 1e-9, "got {s}");
+        // 部分覆盖 1/3：0.6×(1/3) + 0.4×(1/7)=0.2571
+        let s2 = VectorExperienceBank::lexical_score(
+            "deploy service production",
+            "deploy unrelated words here now",
+        );
+        assert!((s2 - 0.2571428571428571).abs() < 1e-9, "got {s2}");
+        assert!(s > s2);
+    }
+
+    #[test]
+    fn test_lexical_score_empty_query_zero() {
+        assert_eq!(VectorExperienceBank::lexical_score("", "anything"), 0.0);
+        assert_eq!(VectorExperienceBank::lexical_score("!!!", "anything"), 0.0);
     }
 }
