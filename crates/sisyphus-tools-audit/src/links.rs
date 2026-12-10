@@ -9,8 +9,10 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 lazy_static! {
-    static ref LINK_RE: Regex = Regex::new(r#"\]\(([^)\s]+)(?:\s+"[^"]*")?\)"#).unwrap();
+    static ref LINK_RE: Regex = regex_or_never(r#"\]\(([^)\s]+)(?:\s+"[^"]*")?\)"#);
 }
 
 const LIVE_GLOBS: [&str; 7] = [

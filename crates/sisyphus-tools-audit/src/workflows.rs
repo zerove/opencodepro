@@ -16,17 +16,17 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 const WORKFLOW_GLOBS: [&str; 2] = [".github/workflows/*.yml", ".github/workflows/*.yaml"];
 const AUDIT_SCRIPT_DIR: &str = "scripts";
 const GATE_COMMANDS: [&str; 3] = ["check-jsonschema", "cargo deny", "cargo machete"];
 
 lazy_static! {
-    static ref STEP_REF: Regex =
-        Regex::new(r"steps\.([A-Za-z0-9_-]+)\.").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref ARTIFACT_PATH: Regex = Regex::new(r"target/(?:[^/\s]+/)?release/([A-Za-z0-9_.+-]+)")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref TOOLCHAIN_TABLE_RE: Regex =
-        Regex::new(r"(?m)^\[toolchain\]\s*$").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    static ref STEP_REF: Regex = regex_or_never(r"steps\.([A-Za-z0-9_-]+)\.");
+    static ref ARTIFACT_PATH: Regex =
+        regex_or_never(r"target/(?:[^/\s]+/)?release/([A-Za-z0-9_.+-]+)");
+    static ref TOOLCHAIN_TABLE_RE: Regex = regex_or_never(r"(?m)^\[toolchain\]\s*$");
 }
 
 #[derive(Debug, Clone)]
@@ -220,7 +220,7 @@ fn parse_steps(
             i += 1;
             continue;
         }
-        let si = seq_indent.unwrap();
+        let si = seq_indent.unwrap_or(steps_indent);
         if ind == si && (t.starts_with("- ") || t == "-") {
             starts.push(i);
         } else if ind < si {
@@ -237,7 +237,7 @@ fn parse_steps(
         };
         // 条目 id：在块内找缩进 == seq_indent+2（条目体键）的 `id:`。
         let mut id: Option<String> = None;
-        let body_indent = seq_indent.unwrap() + 2;
+        let body_indent = seq_indent.unwrap_or(steps_indent) + 2;
         let mut j = *s;
         while j < e {
             let line = lines[j];
@@ -363,7 +363,7 @@ fn parse_doc(text: &str) -> DocInfo {
     };
     let _ = first;
     // 顶层是否映射：首个有效行含键冒号，或经 YAML 解析兜底。
-    let first_line = lines[first_content.unwrap()].trim_start();
+    let first_line = lines[first_content.unwrap_or(0)].trim_start();
     let top_is_seq = first_line.starts_with("- ")
         || first_line.starts_with('[')
         || first_line.starts_with('{')
@@ -410,7 +410,7 @@ fn parse_doc(text: &str) -> DocInfo {
             if base_indent.is_none() {
                 base_indent = Some(ind);
             }
-            if ind == base_indent.unwrap()
+            if ind == base_indent.unwrap_or(ind)
                 && let Some((key, rest)) = split_key(line)
             {
                 if !rest.is_empty() && !rest.starts_with('{') && !rest.starts_with('[') {

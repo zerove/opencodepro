@@ -7,16 +7,16 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 lazy_static! {
     static ref MOD_DECL: Regex =
-        Regex::new(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
-            .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+        regex_or_never(r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;");
 }
 
 /// `#[path = "..."]` 绑定到其后紧跟的 mod 名（跨行）。
 fn path_bind_re() -> Regex {
-    Regex::new(r#"\[\s*path\s*=\s*"([^"]+)"\s*\][^;]*?\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#)
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap())
+    regex_or_never(r#"\[\s*path\s*=\s*"([^"]+)"\s*\][^;]*?\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#)
 }
 
 const CRATE_ROOTS: &[&str] = &["lib.rs", "main.rs"];

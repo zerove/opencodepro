@@ -5,6 +5,8 @@ use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
+use crate::regex_or_never;
+
 const SCAN_EXCLUDE_DIRS: &[&str] = &[
     "target",
     "node_modules",
@@ -28,17 +30,17 @@ const SCAN_EXCLUDE_DIRS: &[&str] = &[
 const TWO_PATH_CALLS: &[&str] = &["copy", "rename", "hard_link"];
 
 lazy_static::lazy_static! {
-    static ref WRITE_CALL_RE: Regex = Regex::new(
+    static ref WRITE_CALL_RE: Regex = regex_or_never(
         r"\bfs::(write|create_dir|create_dir_all|remove_file|remove_dir\b|remove_dir_all|copy|rename|hard_link|set_permissions)\s*\(|\bFile::create\s*\("
-    ).unwrap();
+    );
 
-    static ref UNIQUE_RE: Regex = Regex::new(
+    static ref UNIQUE_RE: Regex = regex_or_never(
         r"\btempdir\s*\(\s*\)|\bTempDir\b|\bNamedTempFile\b|\bprocess::id\s*\(\s*\)|\bSystemTime::now\b|\bUNIX_EPOCH\b|\bInstant::now\b|\bnanos\b|\brand::|thread_rng|random\s*\(|\bUuid\b|uuid::"
-    ).unwrap();
+    );
 
-    static ref LITERAL_RE: Regex = Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
-    static ref IDENT_RE: Regex = Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\b").unwrap();
-    static ref EXEMPT_RE: Regex = Regex::new(r"audit-test-paths:\s*(\S.*)").unwrap();
+    static ref LITERAL_RE: Regex = regex_or_never(r#""((?:[^"\\]|\\.)*)""#);
+    static ref IDENT_RE: Regex = regex_or_never(r"\b([A-Za-z_][A-Za-z0-9_]*)\b");
+    static ref EXEMPT_RE: Regex = regex_or_never(r"audit-test-paths:\s*(\S.*)");
 
     static ref NOT_VARS: std::collections::HashSet<&'static str> = {
         let mut set = std::collections::HashSet::new();
@@ -194,16 +196,16 @@ fn test_region_start(src: &str, rel: &str) -> isize {
         return 0;
     }
     let mut starts = Vec::new();
-    if let Some(m) = regex::Regex::new(r"^#\[cfg\(test\)\]").unwrap().find_iter(src).next() {
+    if let Some(m) = regex_or_never(r"^#\[cfg\(test\)\]").find_iter(src).next() {
         starts.push(m.start());
     }
-    for m in regex::Regex::new(r"^#\[(?:tokio::)?test\]").unwrap().find_iter(src) {
+    for m in regex_or_never(r"^#\[(?:tokio::)?test\]").find_iter(src) {
         starts.push(m.start());
     }
     if starts.is_empty() {
         -1
     } else {
-        *starts.iter().min().unwrap() as isize
+        starts.iter().min().copied().unwrap_or(0) as isize
     }
 }
 
@@ -212,12 +214,14 @@ fn enclosing_fn(src: &str, pos_char: usize) -> (String, usize) {
     // 字符数一致，内部全程按字符下标定位 fn 与函数体花括号。
     let chars: Vec<char> = src.chars().collect();
     let head: String = chars[..pos_char.min(chars.len())].iter().collect();
-    let fn_pat = regex::Regex::new(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)").unwrap();
+    let fn_pat = regex_or_never(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)");
     let mut last_match_end_char = 0usize;
     let mut fn_name = "<文件顶层>".to_string();
     for cap in fn_pat.captures_iter(&head) {
         fn_name = cap[1].to_string();
-        last_match_end_char = head[..cap.get(0).unwrap().end()].chars().count();
+        last_match_end_char = cap.get(0).map_or(last_match_end_char, |whole| {
+            head[..whole.end()].chars().count()
+        });
     }
     if last_match_end_char == 0 {
         return (fn_name, 0);
@@ -355,7 +359,7 @@ fn strip_strings(expr: &str) -> String {
 
 fn is_bare_unresolved_var(expr: &str, fn_body: &str) -> bool {
     let expr = strip_wrappers(expr);
-    if !Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap().is_match(&expr) {
+    if !regex_or_never(r"^[A-Za-z_][A-Za-z0-9_]*$").is_match(&expr) {
         return false;
     }
     find_let_expr(fn_body, &expr).is_none()
@@ -371,7 +375,7 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
         if depth >= 4 || is_bare_unresolved_var(&expr, fn_body) {
             return None;
         }
-        if Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap().is_match(&expr)
+        if regex_or_never(r"^[A-Za-z_][A-Za-z0-9_]*$").is_match(&expr)
             && let Some(let_expr) = find_let_expr(fn_body, &expr)
         {
             return check_path_expr(&let_expr, fn_body, depth + 1);
@@ -384,7 +388,7 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
     }
 
     if let Some(m) =
-        Regex::new(r#"\.(join|with_extension|with_file_name)\s*\(\s*""#).unwrap().find(&expr)
+        regex_or_never(r#"\.(join|with_extension|with_file_name)\s*\(\s*""#).find(&expr)
     {
         let method = &expr[m.start()..];
         if method.starts_with(".with_extension") {
@@ -398,7 +402,7 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
             return Some(recv_reason);
         }
         if !is_unique_source(receiver, fn_body, 0, &std::collections::HashSet::new())
-            && !Regex::new(r"\btemp_dir\s*\(\s*\)|\.join\s*\(").unwrap().is_match(receiver)
+            && !regex_or_never(r"\btemp_dir\s*\(\s*\)|\.join\s*\(").is_match(receiver)
         {
             return None;
         }
@@ -408,16 +412,15 @@ fn check_path_expr(expr: &str, fn_body: &str, depth: usize) -> Option<String> {
         ));
     }
 
-    if Regex::new(r"\btemp_dir\s*\(\s*\)").unwrap().is_match(&expr) {
+    if regex_or_never(r"\btemp_dir\s*\(\s*\)").is_match(&expr) {
         return Some(format!(
             "固定路径片段 \"{}\": temp_dir 拼接固定名，并发实例/重复运行共用同一路径",
             lit
         ));
     }
 
-    let is_literal_expr = Regex::new(r#"^"(?:[^"\\]|\\.)*"$"#).unwrap().is_match(&expr);
-    let is_path_ctor =
-        Regex::new(r"\b(?:Path|PathBuf)::(?:new|from)\s*\(").unwrap().is_match(&expr);
+    let is_literal_expr = regex_or_never(r#"^"(?:[^"\\]|\\.)*"$"#).is_match(&expr);
+    let is_path_ctor = regex_or_never(r"\b(?:Path|PathBuf)::(?:new|from)\s*\(").is_match(&expr);
     if !(is_literal_expr || is_path_ctor) {
         return None;
     }
@@ -581,22 +584,22 @@ fn self_check_internal() -> Vec<String> {
     let cases: &[(&str, &str, bool)] = &[
         (
             "相对路径字面量",
-            "#[test]\nfn t() { let p = \"test_router_verify.txt\"; std::fs::write(p, \"x\").unwrap(); }",
+            "#[test]\nfn t() { let p = \"test_router_verify.txt\"; std::fs::write(p, \"x\"); }",
             true,
         ),
         (
             "直接相对路径",
-            "#[test]\nfn t() { std::fs::write(\"out.txt\", \"x\").unwrap(); }",
+            "#[test]\nfn t() { std::fs::write(\"out.txt\", \"x\"); }",
             true,
         ),
         (
             "固定绝对路径",
-            "#[test]\nfn t() { std::fs::write(\"/tmp/fixed.txt\", \"x\").unwrap(); }",
+            "#[test]\nfn t() { std::fs::write(\"/tmp/fixed.txt\", \"x\"); }",
             true,
         ),
         (
             "temp_dir 固定名",
-            "#[test]\nfn t() { let dir = std::env::temp_dir().join(\"sisyphus_metrics_records_test\"); std::fs::create_dir_all(&dir).unwrap(); }",
+            "#[test]\nfn t() { let dir = std::env::temp_dir().join(\"sisyphus_metrics_records_test\"); std::fs::create_dir_all(&dir); }",
             true,
         ),
         (
@@ -606,22 +609,22 @@ fn self_check_internal() -> Vec<String> {
         ),
         (
             "tempdir 唯一目录（合法）",
-            "#[test]\nfn t() { let dir = tempfile::tempdir().unwrap(); std::fs::write(dir.path().join(\"x.txt\"), \"x\").unwrap(); }",
+            "#[test]\nfn t() { let dir = tempfile::tempdir(); std::fs::write(dir.path().join(\"x.txt\"), \"x\"); }",
             false,
         ),
         (
             "tempdir 经变量链（合法）",
-            "#[test]\nfn t() { let dir = tempfile::tempdir().unwrap(); let dir_path = dir.path(); let file1 = dir_path.join(\"test1.txt\"); std::fs::File::create(&file1).unwrap(); }",
+            "#[test]\nfn t() { let dir = tempfile::tempdir(); let dir_path = dir.path(); let file1 = dir_path.join(\"test1.txt\"); std::fs::File::create(&file1); }",
             false,
         ),
         (
             "pid+nanos 唯一（合法）",
-            "#[test]\nfn t() { let id = std::process::id(); let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(); let dir = std::env::temp_dir().join(format!(\"cb_{id}_{nanos}\")); std::fs::create_dir_all(&dir).unwrap(); }",
+            "#[test]\nfn t() { let id = std::process::id(); let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).as_nanos(); let dir = std::env::temp_dir().join(format!(\"cb_{id}_{nanos}\")); std::fs::create_dir_all(&dir); }",
             false,
         ),
         (
             "format 插值（合法）",
-            "#[test]\nfn t() { let dir = std::env::temp_dir().join(format!(\"x_{}\", std::process::id())); std::fs::write(dir, \"x\").unwrap(); }",
+            "#[test]\nfn t() { let dir = std::env::temp_dir().join(format!(\"x_{}\", std::process::id())); std::fs::write(dir, \"x\"); }",
             false,
         ),
         (
@@ -631,7 +634,7 @@ fn self_check_internal() -> Vec<String> {
         ),
         (
             "生产代码不报",
-            "fn production() { std::fs::write(\"/tmp/fixed.txt\", \"x\").unwrap(); }\n#[cfg(test)]\nmod tests { #[test] fn t() { let _ = 1; } }",
+            "fn production() { std::fs::write(\"/tmp/fixed.txt\", \"x\"); }\n#[cfg(test)]\nmod tests { #[test] fn t() { let _ = 1; } }",
             false,
         ),
         (
@@ -641,17 +644,17 @@ fn self_check_internal() -> Vec<String> {
         ),
         (
             "空理由不豁免",
-            "#[test]\nfn t() { // audit-test-paths:\n std::fs::write(\"/tmp/fixed.txt\", \"x\").unwrap(); }",
+            "#[test]\nfn t() { // audit-test-paths:\n std::fs::write(\"/tmp/fixed.txt\", \"x\"); }",
             true,
         ),
         (
             "函数参数无法追踪不报-helper",
-            "fn helper(path: &std::path::Path) { std::fs::write(path, \"x\").unwrap(); }",
+            "fn helper(path: &std::path::Path) { std::fs::write(path, \"x\"); }",
             false,
         ),
         (
             "函数参数无法追踪不报-测试区",
-            "#[test]\nfn t() { let helper = |path: &std::path::Path| { std::fs::write(path, \"x\").unwrap() }; let _ = helper; }",
+            "#[test]\nfn t() { let helper = |path: &std::path::Path| { std::fs::write(path, \"x\") }; let _ = helper; }",
             false,
         ),
     ];
@@ -667,12 +670,18 @@ fn self_check_internal() -> Vec<String> {
         }
     }
     {
-        let dir = tempfile::tempdir().expect("创建临时目录");
+        let dir = match tempfile::tempdir() {
+            Ok(d) => d,
+            Err(e) => {
+                failures.push(format!("创建临时目录失败: {e}"));
+                return failures;
+            },
+        };
         let probe_dir = dir.path().join("selfcheck_probe_dir").join("tests");
         let _ = fs::create_dir_all(&probe_dir);
         let _ = fs::write(
             probe_dir.join("probe.rs"),
-            "#[test]\nfn t() { std::fs::write(\"relative.txt\", \"x\").unwrap(); }\n",
+            "#[test]\nfn t() { std::fs::write(\"relative.txt\", \"x\"); }\n",
         );
         if collect_violations(dir.path()).is_empty() {
             failures.push("临时目录里的探针未被报出：扫描目录可能被写死成固定清单".to_string());

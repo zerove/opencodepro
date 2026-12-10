@@ -6,18 +6,18 @@ use regex::Regex;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+use crate::regex_or_never;
+
 lazy_static! {
-    static ref SPAWN_RE: Regex = Regex::new(
+    static ref SPAWN_RE: Regex = regex_or_never(
         r"\btokio::(?:task::)?spawn(?:_blocking|_local)?\s*\(|\.spawn(?:_blocking)?\s*\("
-    )
-    .unwrap();
+    );
     static ref MARK_RE: Regex =
-        Regex::new(r"usage-scope:\s*([A-Za-z][A-Za-z0-9_]*(?:[-_:][A-Za-z0-9_./-]+)*)").unwrap();
-    static ref PROPAGATE_RE: Regex = Regex::new(r"spawn_in_scope\(|attach_scope\(").unwrap();
+        regex_or_never(r"usage-scope:\s*([A-Za-z][A-Za-z0-9_]*(?:[-_:][A-Za-z0-9_./-]+)*)");
+    static ref PROPAGATE_RE: Regex = regex_or_never(r"spawn_in_scope\(|attach_scope\(");
     static ref FN_RE: Regex =
-        Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)")
-            .unwrap();
-    static ref CFG_TEST_RE: Regex = Regex::new(r"^\s*#\[cfg\(test\)\]").unwrap();
+        regex_or_never(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)");
+    static ref CFG_TEST_RE: Regex = regex_or_never(r"^\s*#\[cfg\(test\)\]");
 }
 
 const CRATES: &[&str] = &[

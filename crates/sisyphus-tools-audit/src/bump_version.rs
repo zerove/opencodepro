@@ -8,17 +8,15 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 lazy_static! {
-    static ref SEMVER_RE: Regex = Regex::new(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref PKG_VERSION_RE: Regex = Regex::new(r#"^(\s*version\s*=\s*")([^"]*)(")\s*$"#)
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref DEP_LINE_RE: Regex = Regex::new(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*\{)(.*)(\}\s*)$")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref INNER_VERSION_RE: Regex =
-        Regex::new(r#"(version\s*=\s*")([^"]*)(")"#).unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref PATH_RE: Regex =
-        Regex::new(r#"path\s*=\s*"([^"]*)""#).unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    static ref SEMVER_RE: Regex = regex_or_never(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$");
+    static ref PKG_VERSION_RE: Regex = regex_or_never(r#"^(\s*version\s*=\s*")([^"]*)(")\s*$"#);
+    static ref DEP_LINE_RE: Regex =
+        regex_or_never(r"^(\s*)([A-Za-z0-9_-]+)(\s*=\s*\{)(.*)(\}\s*)$");
+    static ref INNER_VERSION_RE: Regex = regex_or_never(r#"(version\s*=\s*")([^"]*)(")"#);
+    static ref PATH_RE: Regex = regex_or_never(r#"path\s*=\s*"([^"]*)""#);
 }
 
 fn audit_root() -> PathBuf {

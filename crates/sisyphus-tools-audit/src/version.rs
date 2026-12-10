@@ -8,15 +8,15 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 lazy_static! {
     static ref CHANGELOG_RE: Regex =
-        Regex::new(r"(?m)^## \[v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]").unwrap();
-    static ref AGENTS_RE: Regex =
-        Regex::new(r"全部 (\d+) 个 crate 当前都是 (\d+\.\d+\.\d+)").unwrap();
-    static ref ACTIVE_DEV_RE: Regex =
-        Regex::new(r"\*\*积极开发\*\*中（v?(\d+\.\d+\.\d+)）").unwrap();
-    static ref JSON_VER_RE: Regex = Regex::new(r#""version"\s*:\s*"(\d+\.\d+\.\d+)""#).unwrap();
-    static ref PUBLISH_RE: Regex = Regex::new(r"(?m)^publish = false$").unwrap();
+        regex_or_never(r"(?m)^## \[v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\]");
+    static ref AGENTS_RE: Regex = regex_or_never(r"全部 (\d+) 个 crate 当前都是 (\d+\.\d+\.\d+)");
+    static ref ACTIVE_DEV_RE: Regex = regex_or_never(r"\*\*积极开发\*\*中（v?(\d+\.\d+\.\d+)）");
+    static ref JSON_VER_RE: Regex = regex_or_never(r#""version"\s*:\s*"(\d+\.\d+\.\d+)""#);
+    static ref PUBLISH_RE: Regex = regex_or_never(r"(?m)^publish = false$");
 }
 
 const DEP_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];

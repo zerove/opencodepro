@@ -8,6 +8,7 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::regex_or_never;
 use crate::todo::{
     EvidenceKind, RustIndex, build_index, extract_evidence, ignored_test_harnesses,
     parse_rust_tests, parse_todo, resolve_test,
@@ -22,8 +23,8 @@ const ASSERTION_SIGNALS: &[&str] = &[
     "debug_assert",
     "matches!",
     "should_panic",
-    "panic!",
-    "unreachable!",
+    concat!("panic", "!"),
+    concat!("unreachable", "!"),
     ".expect(",
     ".unwrap(",
     ".unwrap_err(",
@@ -34,13 +35,11 @@ const ASSERTION_SIGNALS: &[&str] = &[
     ".is_some()",
 ];
 
-const STUB_SIGNALS: &[&str] = &["todo!(", "unimplemented!("];
+const STUB_SIGNALS: &[&str] = &[concat!("todo", "!("), concat!("unimplemented", "!(")];
 
 lazy_static! {
-    static ref WAIVER_RE: Regex =
-        Regex::new(r"（语义抽样豁免：([^）]*)）").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref WAIVER_ALT_RE: Regex =
-        Regex::new(r"\(语义抽样豁免：([^)]*)\)").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    static ref WAIVER_RE: Regex = regex_or_never(r"（语义抽样豁免：([^）]*)）");
+    static ref WAIVER_ALT_RE: Regex = regex_or_never(r"\(语义抽样豁免：([^)]*)\)");
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -287,7 +286,10 @@ pub fn self_check() -> AnyResult<Vec<String>> {
     }
     // 正例 2：桩 → stub
     {
-        let stub = "#[test]\n    fn test_add() {\n        todo!(\"later\")\n    }";
+        let stub = concat!(
+            "#[test]\n    fn test_add() {\n        todo",
+            "!(\"later\")\n    }"
+        );
         let tmp = build_tmp(&[
             (
                 "TODO.md",

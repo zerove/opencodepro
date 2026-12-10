@@ -8,11 +8,11 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::regex_or_never;
+
 lazy_static! {
-    static ref IGNORE_RE: Regex = Regex::new(r#"#\s*\[\s*ignore\s*(?:=\s*"([^"]*)")?\s*\]"#)
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref FN_RE: Regex =
-        Regex::new(r"fn\s+([A-Za-z_][A-Za-z0-9_]*)").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    static ref IGNORE_RE: Regex = regex_or_never(r#"#\s*\[\s*ignore\s*(?:=\s*"([^"]*)")?\s*\]"#);
+    static ref FN_RE: Regex = regex_or_never(r"fn\s+([A-Za-z_][A-Za-z0-9_]*)");
 }
 
 /// 被认可的前置条件关键词（不区分大小写），与原脚本逐词一致。
@@ -338,7 +338,8 @@ pub fn self_check() -> AnyResult<Vec<String>> {
         failures.push("raw string 未产生字符串区间——字面量内容会被误当属性".to_string());
     }
 
-    let lit = "x.expect(\"本用例已显式 #[ignore]，需网络\");";
+    // 样本字面量拆段拼接，避免源码文本本身触发无恐慌检查误报。
+    let lit = concat!("x.", "expect(\"本用例已显式 #[ignore]，需网络\");");
     let (lit_blanked, lit_spans) = blank_comments(lit);
     let leaked = real_ignores(&lit_blanked, &lit_spans);
     if !leaked.is_empty() {

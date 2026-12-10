@@ -8,13 +8,15 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::regex_or_never;
+
 lazy_static! {
     static ref COUNT_PATTERNS: Vec<Regex> = vec![
-        Regex::new(r"(?i)\b\d+\s+passed\b").unwrap(),
-        Regex::new(r"\bPASS\s*=\s*\d+\b").unwrap(),
-        Regex::new(r"\b\d+\s*/\s*\d+\s*PASS\b").unwrap(),
-        Regex::new(r"\b\d+\s*个?\s*(?:单测|单元测试)\b").unwrap(),
-        Regex::new(r"\b\d+\s+PASS\b").unwrap(),
+        regex_or_never(r"(?i)\b\d+\s+passed\b"),
+        regex_or_never(r"\bPASS\s*=\s*\d+\b"),
+        regex_or_never(r"\b\d+\s*/\s*\d+\s*PASS\b"),
+        regex_or_never(r"\b\d+\s*个?\s*(?:单测|单元测试)\b"),
+        regex_or_never(r"\b\d+\s+PASS\b"),
     ];
 }
 

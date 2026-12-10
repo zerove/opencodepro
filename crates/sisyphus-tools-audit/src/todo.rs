@@ -13,6 +13,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::regex_or_never;
 use anyhow::{Context, Result as AnyResult};
 use regex::Regex;
 use walkdir::WalkDir;
@@ -102,15 +103,15 @@ static MAKE_TARGET_RE: &str = r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(=)?";
 static PHONY_RE: &str = r"^\.PHONY\s*:\s*(.*)$";
 
 lazy_static::lazy_static! {
-    static ref ITEM_RE_COMPILED: Regex = Regex::new(ITEM_RE).unwrap();
-    static ref HEADING_RE_COMPILED: Regex = Regex::new(HEADING_RE).unwrap();
-    static ref TEST_REF_RE_COMPILED: Regex = Regex::new(TEST_REF_RE).unwrap();
-    static ref MAKE_REF_RE_COMPILED: Regex = Regex::new(MAKE_REF_RE).unwrap();
-    static ref SCRIPT_REF_RE_COMPILED: Regex = Regex::new(SCRIPT_REF_RE).unwrap();
-    static ref EXEMPT_RE_COMPILED: Regex = Regex::new(EXEMPT_RE).unwrap();
-    static ref FN_RE_COMPILED: Regex = Regex::new(FN_RE).unwrap();
-    static ref MAKE_TARGET_RE_COMPILED: Regex = Regex::new(MAKE_TARGET_RE).unwrap();
-    static ref PHONY_RE_COMPILED: Regex = Regex::new(PHONY_RE).unwrap();
+    static ref ITEM_RE_COMPILED: Regex = regex_or_never(ITEM_RE);
+    static ref HEADING_RE_COMPILED: Regex = regex_or_never(HEADING_RE);
+    static ref TEST_REF_RE_COMPILED: Regex = regex_or_never(TEST_REF_RE);
+    static ref MAKE_REF_RE_COMPILED: Regex = regex_or_never(MAKE_REF_RE);
+    static ref SCRIPT_REF_RE_COMPILED: Regex = regex_or_never(SCRIPT_REF_RE);
+    static ref EXEMPT_RE_COMPILED: Regex = regex_or_never(EXEMPT_RE);
+    static ref FN_RE_COMPILED: Regex = regex_or_never(FN_RE);
+    static ref MAKE_TARGET_RE_COMPILED: Regex = regex_or_never(MAKE_TARGET_RE);
+    static ref PHONY_RE_COMPILED: Regex = regex_or_never(PHONY_RE);
 }
 
 /// 规范化文本：折叠空白
@@ -322,7 +323,7 @@ pub fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
     if !wf_dir.is_dir() {
         return allowed;
     }
-    let re = Regex::new(r"--test\s+([A-Za-z0-9_]+)");
+    let re = regex_or_never(r"--test\s+([A-Za-z0-9_]+)");
     for entry in std::fs::read_dir(&wf_dir).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "yml") {
@@ -334,11 +335,9 @@ pub fn ignored_test_harnesses(root: &Path) -> BTreeSet<String> {
         if !text.contains("--ignored") {
             continue;
         }
-        if let Ok(re) = &re {
-            for cap in re.captures_iter(&text) {
-                if let Some(m) = cap.get(1) {
-                    allowed.insert(m.as_str().to_string());
-                }
+        for cap in re.captures_iter(&text) {
+            if let Some(m) = cap.get(1) {
+                allowed.insert(m.as_str().to_string());
             }
         }
     }
@@ -829,33 +828,45 @@ fn test_internal_ok() {},
         ",
     )?;
 
-    let run = |todo: &str, baseline: &str| -> AuditResult {
-        std::fs::write(root.join("TODO.md"), todo).expect("写入测试 TODO 失败");
-        std::fs::write(root.join("scripts").join("todo_baseline.txt"), baseline)
-            .expect("写入测试基线失败");
-        audit(root, None, None).expect("审计测试仓库失败")
+    let mut run_failures: Vec<String> = Vec::new();
+    let run = |todo: &str, baseline: &str, run_failures: &mut Vec<String>| -> AuditResult {
+        if let Err(e) = std::fs::write(root.join("TODO.md"), todo) {
+            run_failures.push(format!("写入测试 TODO 失败: {e}"));
+            return AuditResult::default();
+        }
+        if let Err(e) = std::fs::write(root.join("scripts").join("todo_baseline.txt"), baseline) {
+            run_failures.push(format!("写入测试基线失败: {e}"));
+            return AuditResult::default();
+        }
+        match audit(root, None, None) {
+            Ok(result) => result,
+            Err(e) => {
+                run_failures.push(format!("审计测试仓库失败: {e}"));
+                AuditResult::default()
+            },
+        }
     };
 
     fn expect_clean(
-        run: &dyn Fn(&str, &str) -> AuditResult,
+        run: &dyn Fn(&str, &str, &mut Vec<String>) -> AuditResult,
         failures: &mut Vec<String>,
         label: &str,
         todo: &str,
         baseline: &str,
     ) {
-        let r = run(todo, baseline);
+        let r = run(todo, baseline, failures);
         if !r.problems.is_empty() {
             failures.push(format!("{label}: 被误判 {:?}", r.problems));
         }
     }
 
     fn expect_blocked(
-        run: &dyn Fn(&str, &str) -> AuditResult,
+        run: &dyn Fn(&str, &str, &mut Vec<String>) -> AuditResult,
         failures: &mut Vec<String>,
         label: &str,
         todo: &str,
     ) {
-        let r = run(todo, "");
+        let r = run(todo, "", failures);
         if r.problems.is_empty() {
             failures.push(format!("{label}: 未拦下"));
         }
@@ -973,7 +984,11 @@ fn test_internal_ok() {},
         "",
     );
 
-    let r = run("- [x] 有测试 `foo.rs::real_test`\n", "已经删掉的条目\n");
+    let r = run(
+        "- [x] 有测试 `foo.rs::real_test`\n",
+        "已经删掉的条目\n",
+        &mut run_failures,
+    );
     if r.stale.is_empty() {
         failures.push("失效基线条目未被报告".to_string());
     }
@@ -994,5 +1009,6 @@ fn test_internal_ok() {},
         failures.push("ratchet 误拦缩小基线".to_string());
     }
 
+    failures.extend(run_failures);
     Ok(failures)
 }

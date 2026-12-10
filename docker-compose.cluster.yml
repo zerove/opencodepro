@@ -8,9 +8,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
-      - SISYPHUS_CLUSTER__ENABLED=true
-      - SISYPHUS_CLUSTER__NODE_ID=node-a
-      - SISYPHUS_CLUSTER__STATIC_PEERS=["http://node-b:50051", "http://node-c:50051"]
+      - SISYPHUS_CLUSTER_ENABLED=true
+      - SISYPHUS_CLUSTER_NODE_ID=node-a
+      - SISYPHUS_CLUSTER_PEERS=http://node-b:50051,http://node-c:50051
     ports:
       - "50051:50051"
       - "8080:8080"
@@ -21,9 +21,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
-      - SISYPHUS_CLUSTER__ENABLED=true
-      - SISYPHUS_CLUSTER__NODE_ID=node-b
-      - SISYPHUS_CLUSTER__STATIC_PEERS=["http://node-a:50051", "http://node-c:50051"]
+      - SISYPHUS_CLUSTER_ENABLED=true
+      - SISYPHUS_CLUSTER_NODE_ID=node-b
+      - SISYPHUS_CLUSTER_PEERS=http://node-a:50051,http://node-c:50051
     ports:
       - "50052:50051"
       - "8081:8080"
@@ -34,9 +34,9 @@ services:
     image: sisyphus-bridge:local
     environment:
       - RUST_LOG=info
-      - SISYPHUS_CLUSTER__ENABLED=true
-      - SISYPHUS_CLUSTER__NODE_ID=node-c
-      - SISYPHUS_CLUSTER__STATIC_PEERS=["http://node-a:50051", "http://node-b:50051"]
+      - SISYPHUS_CLUSTER_ENABLED=true
+      - SISYPHUS_CLUSTER_NODE_ID=node-c
+      - SISYPHUS_CLUSTER_PEERS=http://node-a:50051,http://node-b:50051
     ports:
       - "50053:50051"
       - "8082:8080"

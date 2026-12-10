@@ -316,9 +316,14 @@ fn render_toasts(frame: &mut ratatui::Frame, app: &App) {
 mod render_tests {
     use super::*;
 
-    #[test]
-    fn test_render_status_snapshot() {
-        let app = App::new("test-proj".into(), None, None);
+    #[tokio::test]
+    async fn test_render_status_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(
+            dir.path().to_path_buf(),
+            "localhost:50051".into(),
+            "http://[::1]:8080".into(),
+        );
         let line = render_status(&app);
         assert!(!line.spans.is_empty());
     }

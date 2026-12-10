@@ -8,6 +8,8 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::regex_or_never;
+
 const FORBIDDEN: &[(&str, &str)] = &[
     (
         "set_current_dir",
@@ -48,27 +50,21 @@ const PRODUCTION_ENV_VARS: &[&str] = &[
 const GUARD_IMPL_LINE_LIMITS: &[(&str, usize)] = &[("crates/sisyphus-types/src/env_guard.rs", 195)];
 
 lazy_static! {
-    static ref SET_VAR_RE: Regex =
-        Regex::new(r"(?:std::)?env::set_var\s*\(\s*").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref REMOVE_VAR_RE: Regex =
-        Regex::new(r"(?:std::)?env::remove_var\s*\(").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref BARRIER_RE: Regex = Regex::new(
+    static ref SET_VAR_RE: Regex = regex_or_never(r"(?:std::)?env::set_var\s*\(\s*");
+    static ref REMOVE_VAR_RE: Regex = regex_or_never(r"(?:std::)?env::remove_var\s*\(");
+    static ref BARRIER_RE: Regex = regex_or_never(
         r"\bassert|\bassert_eq!\b|\bassert_ne!\b|\bassert_matches!\b|\bpanic!\b|\bunreachable!\b|\btodo!\b|\.unwrap\(\)|\.expect\("
-    )
-    .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref FN_RE: Regex = Regex::new(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref GUARD_CONSTRUCT_RE: Regex = Regex::new(
+    );
+    static ref FN_RE: Regex = regex_or_never(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)");
+    static ref GUARD_CONSTRUCT_RE: Regex = regex_or_never(
         r#"\bEnvVarGuard\s*::\s*(?:set|unset|set_owned|unset_owned)\s*\(\s*(?:&?\s*)?"?([A-Za-z_][A-Za-z0-9_]*)"#
-    )
-    .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref VAR_NAME_RE: Regex = Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    );
+    static ref VAR_NAME_RE: Regex = regex_or_never(r"^[A-Za-z_][A-Za-z0-9_]*");
     static ref FORBIDDEN_RES: Vec<(&'static str, &'static str, Regex)> = FORBIDDEN
         .iter()
         .map(|(name, why)| {
             let pattern = format!(r"(?:::|\.){name}\s*\(");
-            let re = Regex::new(&pattern).unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+            let re = regex_or_never(&pattern);
             (*name, *why, re)
         })
         .collect();

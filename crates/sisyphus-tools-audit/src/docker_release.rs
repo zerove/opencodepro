@@ -8,29 +8,25 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde_yaml::Value as YamlValue;
 
+use crate::regex_or_never;
+
 const RELEASE_WF: &str = ".github/workflows/docker-release.yml";
 const COMPOSE: &str = "docker-compose.yml";
 const DOCS: &[&str] = &["README.md", "book/src/deployment.md"];
 
 lazy_static! {
-    static ref SEMVER_RE: Regex = Regex::new(
+    static ref SEMVER_RE: Regex = regex_or_never(
         r"^v?(?P<major>\d+)\.(?P<minor>\d+)\.(?P<patch>\d+)(?:-(?P<pre>[0-9A-Za-z.-]+))?$"
-    )
-    .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+    );
     static ref OWNER_EXPR_RE: Regex =
-        Regex::new(r"^\$\{\{\s*github\.repository_owner\s*\}\}/([A-Za-z0-9._-]+)$")
-            .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref OWNER_LITERAL_RE: Regex = Regex::new(r"^([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+        regex_or_never(r"^\$\{\{\s*github\.repository_owner\s*\}\}/([A-Za-z0-9._-]+)$");
+    static ref OWNER_LITERAL_RE: Regex = regex_or_never(r"^([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$");
     static ref COMPOSE_IMAGE_RE: Regex =
-        Regex::new(r"ghcr\.io/\$\{[^}:]+:-([A-Za-z0-9._-]+)\}/([A-Za-z0-9._-]+)")
-            .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref DOC_IMAGE_RE: Regex = Regex::new(r"ghcr\.io/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)")
-        .unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref TEMPLATE_RE: Regex =
-        Regex::new(r"\{\{(.*?)\}\}").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
-    static ref DATE_TEMPLATE_RE: Regex =
-        Regex::new(r"^date\s+'([^']+)'$").unwrap_or_else(|_| Regex::new(r"$^").unwrap());
+        regex_or_never(r"ghcr\.io/\$\{[^}:]+:-([A-Za-z0-9._-]+)\}/([A-Za-z0-9._-]+)");
+    static ref DOC_IMAGE_RE: Regex =
+        regex_or_never(r"ghcr\.io/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)");
+    static ref TEMPLATE_RE: Regex = regex_or_never(r"\{\{(.*?)\}\}");
+    static ref DATE_TEMPLATE_RE: Regex = regex_or_never(r"^date\s+'([^']+)'$");
 }
 
 /// 未建模的 metadata-action 写法（对应 Python 的 `UnsupportedSpec`）。
