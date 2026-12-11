@@ -608,7 +608,7 @@
 - [x] **ADR-010**: 跨节点经验的反熵补偿方案——dial 方发版本向量，peer 只回送差量，分页有界
 - [x] **P1 经验行标识碰撞，同秒写入静默丢数据**: 主键改为 `exp:{ts}:{origin}:{counter}`，接收端采用发送方主键；并连带修掉「本地 CRDT 时钟退化」（version 恒为 1、vc 计数恒为 1）。新增 `experience_id_collision.rs` 两例回归。详见 ADR-010「前置缺陷 P1」
   - [x] **重启后序号恢复**: `VectorExperienceBank::new` 从 `store.max_local_counter(origin)` 恢复，写入计数不再归零；回归 `sisyphus-mem/tests/experience_id_collision.rs::sequence_resumes_from_store_after_restart`（语义抽样豁免：本条是 9.1.2 chaos 扩展同一工作项的追踪条目，复用同一回归证据，非借用）
-  - [ ] **存量旧主键**: `exp:{timestamp}` 旧行不参与反熵摘要；0.x 采用清库而非迁移，需在发版说明中提示
+  - [x] **存量旧主键**: `exp:{timestamp}` 旧行不参与反熵摘要；0.x 采用清库而非迁移，需在发版说明中提示 — 证据：（无测试：文档任务，见 docs/adr/010-experience-anti-entropy.md「存量行」；提示已落 CHANGELOG [Unreleased] Fixed 与发布流程第 7 步）
 - [x] **启动时全量 sync**: 由 ADR-010 版本向量反熵覆盖——流建立后 dial 方立即发 `SyncRequest`，peer 只回送差量；`cluster_integration.rs::test_new_node_pulls_history_via_anti_entropy`（语义抽样豁免：10.2 是阶段 9 的追踪小节，与 9.1.1 同一工作项复用同一证据，非借用）
 - [x] **断线补偿**: 重连后按 vector clock 补差量；`anti_entropy_integration.rs::reconnect_delivers_only_the_gap` + `cluster_integration.rs::catchup_signal_sent_while_reconnecting_is_still_consumed`（语义抽样豁免：10.2 是阶段 9 的追踪小节，与 9.1.2 同一工作项复用同一证据，非借用）
 - [x] **`ExperienceSyncHandler` 关闭语义加固**: 任务全程持有 `Arc<PeerManager>`，Sender 存活由类型系统保证；`Closed` 分支由 `warn!` 提升为 `error!`
@@ -633,7 +633,7 @@
 - [x] **清理环境告警**: `executor_failure_semantics.rs` 已由 `fetch_update` 改用 `try_update`（clippy 无弃用告警）；`.cargo/config.toml` 的 `test-all` 别名补 `-j 1`（嵌套 cargo 仍由 `make test-all` 的 `CARGO_BUILD_JOBS=1` 覆盖）
 
 ### 10.5 发布技术债
-- [ ] **内部 crate 无法 `cargo package`**: `sisyphus-bridge-api` / `sisyphus-metrics` 等内部 crate 未发布到 crates.io，`cargo package` 报 "no matching package named ... found"。仓库现已全覆盖 `publish = false`，但那只阻止误发布，**不解决** `cargo package` 解析内部 path 依赖的问题；发布产物是平台二进制 + Docker 镜像。若将来要发布 crate：先整体发布内部 crate，或改用 workspace 依赖 + 私有 registry（2026-11-16 发现，2026-11-18 复核）
+- [x] **内部 crate 不发布（已决策，`cargo package` 失败为已知限制）**: 2026-11-17 决策本仓库 crate 永不发布到 crates.io（仅本地使用），28 个 manifest 全覆盖 `publish = false` 并由 `sisyphus-audit version` 门禁防回归；但 `publish = false` 只阻止误发布，不解决 `cargo package` 解析内部 path 依赖报 "no matching package named ... found" 的问题，属已接受的已知限制（发布产物为平台二进制 + Docker 镜像；若将来确需发布 crate，须先整体发布内部 crate 或改用 workspace 依赖 + 私有 registry）。— 证据：（无测试：决策文档，见 AGENTS.md 发布策略（2026-11-17 决策）与 CONTRIBUTING.md 已知限制）
 
 ### 10.6 评测（evals-ci）覆盖度技术债（2026-11）
 - [x] **evals-ci 稳定 case 的 Mock 覆盖率提升**（2026-11-21→22）：MockLlmClient 改为按 prompt 启发式返回 metis actionable/non-actionable、librarian 三段式 synthesis、scribe bun 更新；runner/schema 新增 `not_keyword`/`not_regex`（Rust `regex` 无 lookahead，lib-006 从负向 lookahead 改为 `not_regex`）；`scripts/evals-ci-run.sh` 稳定集纳入 not_*。验证：`./scripts/evals-ci-run.sh` → 7/7 pass（artifact `docs/benchmarks/evals-ci/2026-11-22-72b4ed7.json`，score 1.0，已提交到 git）

@@ -19,6 +19,7 @@
    （打 tag 前先跑 `make release-check` 校验版本/CHANGELOG/metadata 一致性）
 6. **GitHub Release**：release.yml 会自动从 `git log` 生成 release notes（`generate_release_notes: true`），
    此 CHANGELOG 段作为该版本的引用存档
+7. **存量数据处置提示**：如本版本涉及经验行主键或存储格式变更，在版本段显式提示存量行处置（保留但不参与反熵、0.x 清库重建、升级前备份），见 ADR-010「存量行」
 
 ### 模板骨架
 
@@ -75,6 +76,7 @@
 - **9.3.1 Mutation Testing（sisyphus-mem/vector_memory）**（2026-11-22）：`cargo mutants -p sisyphus-mem -f crates/sisyphus-mem/src/vector_memory.rs` 45 mutants → 40 caught / 1 missed / 4 unviable（原 8 missed）；新增 session_prefix/cosine/matches_filter 针对性测试。
 
 ### Fixed
+- **存量旧格式主键发版提示**：`exp:{timestamp}` 旧行保留但不参与反熵摘要与新格式检索命中；项目处于 0.x，采用清库重建而非迁移脚本，升级前请先备份 `data/*.db`（决策见 `docs/adr/010-experience-anti-entropy.md`「存量行」，`docs/adr/011-lagged-catchup-and-digest-holes.md`「旧格式主键仍无法补齐」同载）。
 - **evals-ci 稳定 case Mock 覆盖率修复**（2026-11-21）：`MockLlmClient` 按 prompt 启发式输出 metis actionable/non-actionable、librarian 三段式 synthesis、scribe bun 更新；`eval-runner`/`schema.json` 新增 `not_keyword`/`not_regex` check_type（Rust `regex` 无 lookahead）；`scripts/evals-ci-run.sh` 稳定集识别扩展。`./scripts/evals-ci-run.sh` 默认稳定集 7/7 pass（artifact `docs/benchmarks/evals-ci/2026-11-21-bf056a9.json`）
 
 ## [v0.4.2] - 2026-11-21
