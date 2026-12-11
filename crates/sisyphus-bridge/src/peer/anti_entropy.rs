@@ -467,7 +467,13 @@ mod tests {
     /// 既有 `paging_covers_exactly_once` 用 offset 步进 3（3、6），`*` 变异在
     /// `offset=0` 恒等价、`offset=3` 时 consumed 由 6 变 0（仍 <7，more 仍 true）
     /// 未被杀死；这里取 offset=5 < 差量长 7、页再取 2 条恰达表尾
-    /// （consumed=7），四条变异分别给出 more 的不同期望，一并杀死。
+    /// （consumed=7），逻辑上覆盖 `<` 三变体——但 2026-12-11 串行重跑实测
+    /// `+`→`*` 仍 missed：5*2=10 与 5+2=7 同侧（均 ≥7），`more` 不翻转；
+    /// 同一中段再取 1 条（consumed=6，`*` 下 5*1=5）亦同侧（均 <7），
+    /// 靠这两组都杀不掉 `*`。能杀 `*` 的只有 consumed 跨界的不对称组合：
+    /// 小 offset（1≤off<len）恰达表尾时 off*take < len ≤ off+take，
+    /// 故下方补 offset=1 恰达表尾一组（见第三组断言），2026-12-11 定向
+    /// 复测 2/2 caught 已实证。
     #[test]
     fn test_mid_delta_offset_more_flag_is_exact() {
         let many: Vec<(String, ExperienceTuple)> = (1..=7)
@@ -480,8 +486,9 @@ mod tests {
             .collect();
         let local = ExperienceDigest::new();
 
-        // 中间段恰达表尾：more 必须为 false（杀 `<`→`<=` 与 `<`→`>`，且
-        // `*` 变异下 consumed = 5*2 = 10 ≥ 7 会翻转 more）。
+        // 中间段恰达表尾：more 必须为 false（杀 `<`→`<=` 与 `<`→`>`；
+        // `*` 变异下 consumed = 5*2 = 10 同样 ≥ 7，此断言杀不掉 `*`，
+        // 杀 `*` 靠下方第三组 offset=1 恰达表尾，见函数文档）。
         let (page, more) = build_sync_page(&local, &many, 5, 2);
         assert_eq!(page.len(), 2);
         let keys: Vec<_> = page.iter().map(|e| e.exp_key.as_str()).collect();
@@ -489,11 +496,18 @@ mod tests {
         assert!(!more, "consumed(7) == 差量长(7) 时不应还有下一页");
 
         // 同一中段只取 1 条：consumed(6) < 7，more 必须为 true
-        // （杀 `<`→`==`：6 == 7 为假同样给 true，但与上一断言合并可区分；
-        // `*` 变异下 consumed = 5*1 = 5 < 7 仍为 true，故主要靠上一条杀 `*`）。
+        // （杀 `<`→`==` 与 `<`→`>`：6 与 7 的比较在两变体下均翻转）。
         let (page, more) = build_sync_page(&local, &many, 5, 1);
         assert_eq!(page.len(), 1);
         assert!(more, "consumed(6) < 差量长(7) 时必须还有下一页");
+
+        // 第三组（杀 `+`→`*`）：offset=1 恰达表尾取满 6 条。原逻辑
+        // consumed = 1+6 = 7，more=false；`*` 变异下 consumed = 1*6 = 6 < 7，
+        // more=true，断言翻转。offset=5 两组杀不掉 `*` 的原因是 5*2 与 5+2
+        // 同侧、5*1 与 5+1 同侧；只有小 offset 恰达表尾时乘积才落在界内侧。
+        let (page, more) = build_sync_page(&local, &many, 1, 6);
+        assert_eq!(page.len(), 6);
+        assert!(!more, "consumed(1+6=7) == 差量长(7) 时不应还有下一页");
     }
 
     /// offset 超过差量长度时返回空页而不是 panic。
@@ -605,5 +619,40 @@ mod tests {
         let origin = digest.get("node-a").expect("origin 必须保留");
         assert_eq!(origin.max, 5);
         assert_eq!(origin.holes, vec![1, 2, 4], "holes 必须升序去重");
+    }
+
+    /// `parse_sync_request_payload` 必须原样保留 origins（非空载荷不得退化为空摘要）。
+    ///
+    /// 针对 9.3.1 重跑的 missed（整函数替换为 `ExperienceDigest::new()`）：
+    /// 既有两条直接/往返断言都只在测试二进制内比较同一构造物（payload 由
+    /// `digest_to_sync_request_payload` 生成、或断言只看单个 origin 的字段），
+    /// 整函数替换为空摘要的变异下它们或未被执行、或断言强度不足。
+    /// 这里直接对解析结果逐字段断言（origin 名、max、holes 升序去重后内容），
+    /// 空摘要在每条上都对不上。
+    #[test]
+    fn test_parse_payload_preserves_origins() {
+        let payload = sisyphus_bridge_api::cluster_proto::SyncRequest {
+            origins: vec![
+                sisyphus_bridge_api::cluster_proto::OriginDigest {
+                    origin: "node-a".to_string(),
+                    max: 7,
+                    holes: vec![3, 1, 3],
+                },
+                sisyphus_bridge_api::cluster_proto::OriginDigest {
+                    origin: "node-b".to_string(),
+                    max: 2,
+                    holes: vec![],
+                },
+            ],
+            ..Default::default()
+        };
+        let digest = parse_sync_request_payload(&payload);
+        assert_eq!(digest.len(), 2, "两个 origin 都必须保留");
+        let a = digest.get("node-a").expect("node-a 必须保留");
+        assert_eq!(a.max, 7);
+        assert_eq!(a.holes, vec![1, 3], "holes 必须升序去重");
+        let b = digest.get("node-b").expect("node-b 必须保留");
+        assert_eq!(b.max, 2);
+        assert!(b.holes.is_empty());
     }
 }
