@@ -469,7 +469,7 @@ mod tests {
     /// 未被杀死；这里取 offset=5 < 差量长 7、页再取 2 条恰达表尾
     /// （consumed=7），四条变异分别给出 more 的不同期望，一并杀死。
     #[test]
-    fn mid_delta_offset_more_flag_is_exact() {
+    fn test_mid_delta_offset_more_flag_is_exact() {
         let many: Vec<(String, ExperienceTuple)> = (1..=7)
             .map(|i| {
                 (
@@ -560,7 +560,7 @@ mod tests {
     /// 这里直接断言事件载荷的 origin 数、max 与 cursor 与入参一致，
     /// 空事件在任一字段上都对不上。
     #[test]
-    fn sync_request_event_carries_digest_and_cursor() {
+    fn test_sync_request_event_carries_digest_and_cursor() {
         use sisyphus_bridge_api::cluster_proto::cluster_event::Event;
 
         let digest = digest_from_keys(["exp:1:node-a:3", "exp:2:node-b:7"]);
@@ -592,7 +592,7 @@ mod tests {
     /// 对端发来的 holes 可能乱序或带重复——解析时必须升序去重，
     /// 否则 `holds` 的二分查找失效（见 `parse_sync_request_payload` 文档）。
     #[test]
-    fn parse_payload_sorts_and_dedups_holes() {
+    fn test_parse_payload_sorts_and_dedups_holes() {
         let payload = sisyphus_bridge_api::cluster_proto::SyncRequest {
             origins: vec![sisyphus_bridge_api::cluster_proto::OriginDigest {
                 origin: "node-a".to_string(),
