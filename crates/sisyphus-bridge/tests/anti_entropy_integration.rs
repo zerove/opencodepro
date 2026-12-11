@@ -545,3 +545,90 @@ async fn zero_page_size_terminates_without_looping() {
     );
     assert_eq!(page.next_cursor, "", "游标不应凭空前进或重置到未确认的位置");
 }
+
+/// 第一批 512 键恰好收满一页、批外仍有缺失时，`more` 必须为 true。
+///
+/// 针对 9.3.1 重跑登记的 missed（193 行批尾 `>` 判定 `> page_size`
+/// 改 `==`/`>=`）：既有整数倍边界用例都在单批内结束，批尾恰满时
+/// （`page_keys.len() == page_size` 且游标后还有键）三条变异分别给出
+/// `more=true/false` 的错误组合而无人察觉。
+///
+/// 构造：600 条经验，page_size=8，dial 方持有 seeded[8..599]，
+/// 差量 = 开头 8 条（第一批 512 键内恰好收满一页）+ 最后 1 条
+/// （第二批内）。正确行为：第一页 8 条、`more=true`，且游标停在
+/// 第 8 条缺失键；第二页交付批外那 1 条并结束。
+#[tokio::test]
+async fn keyset_batch_exactly_full_still_reports_more() {
+    let peer = setup_bank("peer").await;
+    let seeded = seed(&peer, 600).await;
+
+    // 第一批（前 512 键）内缺失恰 8 条（开头 8 条），其余前段已持有；
+    // 第二批只缺最后 1 条。批尾恰满时若按 `==`/`>=` 截断扫描，
+    // 第一页的 more 会被误报为 false 而漏发最后 1 条。
+    let held = digest_from_keys(seeded[8..599].iter().map(|s| s.as_str()));
+    assert_eq!(held.len(), 1, "单节点写入应折叠成一个 origin");
+
+    let first = anti_entropy::serve_sync_request(&peer, &held, "", 8).await.expect("first page");
+    assert_eq!(first.experiences.len(), 8, "第一批恰好收满一页");
+    assert!(first.more, "第一批满页但批外仍有缺失，more 必须为 true");
+    assert_eq!(
+        first.next_cursor,
+        first.experiences.last().expect("非空页").exp_key,
+        "游标应为本页最后一个差量主键"
+    );
+
+    let second = anti_entropy::serve_sync_request(&peer, &held, &first.next_cursor, 8)
+        .await
+        .expect("second page");
+    assert_eq!(second.experiences.len(), 1, "第二页只剩批外那 1 条");
+    assert!(!second.more, "批外缺失送完后必须结束翻页");
+    assert_eq!(
+        second.experiences[0].exp_key, seeded[599],
+        "第二页交付的必须是尾部批量之外的那条"
+    );
+}
+
+/// `request_sync` 必须导出真实摘要、发出一条事件，并返回 origin 数。
+///
+/// 针对 9.3.1 重跑登记的三条 missed（`local_digest`/`request_sync`
+/// 整函数替换）：既有集成测试直连 `serve_sync_request`，dial 端三件套
+/// （摘要导出 → 事件封装 → 发送计数）从未被执行。
+///
+/// 经验库按写入节点的 origin 折叠摘要（本进程单节点写入恒为单 origin），
+/// 因此先播种一个节点，再用 `apply_remote` 引入另一 origin 的经验——
+/// 落库行带自己的主键 origin，摘要便有两个 origin。返回值与
+/// 事件载荷的 origin 数必须都为 2，`Ok(0)`/`Ok(1)` 等替换变异一目了然。
+#[tokio::test]
+async fn request_sync_exports_digest_and_sends_event() {
+    let bank = setup_bank("dialer-src").await;
+    let seeded = seed(&bank, 2).await;
+
+    // 引入另一 origin 的一行：主键含 node-other，摘要随之多一个 origin。
+    bank.apply_remote(&make_exp(99), "exp:1:node-other:99").await.expect("apply other origin");
+
+    let expected_origin_count =
+        anti_entropy::local_digest(&bank).await.expect("digest export").len();
+    assert_eq!(
+        expected_origin_count, 2,
+        "播种节点 + 外来 origin 应折叠成 2 个 origin"
+    );
+
+    let (tx, mut rx) =
+        tokio::sync::mpsc::unbounded_channel::<sisyphus_bridge_api::cluster_proto::ClusterEvent>();
+    let count = anti_entropy::request_sync(&bank, &tx, "").await.expect("request sync");
+    assert_eq!(
+        count, expected_origin_count,
+        "返回值必须是实际导出的 origin 数"
+    );
+
+    let event = rx.try_recv().expect("必须发出一条 SyncRequest 事件");
+    let Some(sisyphus_bridge_api::cluster_proto::cluster_event::Event::SyncRequest(payload)) =
+        event.event
+    else {
+        panic!("发出的一条事件必须是 SyncRequest");
+    };
+    assert_eq!(payload.origins.len(), 2, "载荷的 origin 数必须与摘要一致");
+    assert!(rx.try_recv().is_err(), "只能发出一条事件");
+
+    drop(seeded); // 播种主键仅用于构造摘要前置条件，不断言其内容
+}

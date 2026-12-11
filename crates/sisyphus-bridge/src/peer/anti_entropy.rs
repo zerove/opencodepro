@@ -461,6 +461,41 @@ mod tests {
         assert_eq!(unique.len(), 7, "不应重复补齐");
     }
 
+    /// offset 落在差量内部中间段：`more` 必须按 `min(offset,len)+本页条数 < 差量长` 判定。
+    ///
+    /// 针对 9.3.1 重跑登记的四条 missed（`+`→`*` 与 `<`→`>`/`==`/`<=`）：
+    /// 既有 `paging_covers_exactly_once` 用 offset 步进 3（3、6），`*` 变异在
+    /// `offset=0` 恒等价、`offset=3` 时 consumed 由 6 变 0（仍 <7，more 仍 true）
+    /// 未被杀死；这里取 offset=5 < 差量长 7、页再取 2 条恰达表尾
+    /// （consumed=7），四条变异分别给出 more 的不同期望，一并杀死。
+    #[test]
+    fn mid_delta_offset_more_flag_is_exact() {
+        let many: Vec<(String, ExperienceTuple)> = (1..=7)
+            .map(|i| {
+                (
+                    format!("exp:1:node-a:{i}"),
+                    exp(i as u64, &[("node-a", i as u64)]),
+                )
+            })
+            .collect();
+        let local = ExperienceDigest::new();
+
+        // 中间段恰达表尾：more 必须为 false（杀 `<`→`<=` 与 `<`→`>`，且
+        // `*` 变异下 consumed = 5*2 = 10 ≥ 7 会翻转 more）。
+        let (page, more) = build_sync_page(&local, &many, 5, 2);
+        assert_eq!(page.len(), 2);
+        let keys: Vec<_> = page.iter().map(|e| e.exp_key.as_str()).collect();
+        assert_eq!(keys, vec!["exp:1:node-a:6", "exp:1:node-a:7"]);
+        assert!(!more, "consumed(7) == 差量长(7) 时不应还有下一页");
+
+        // 同一中段只取 1 条：consumed(6) < 7，more 必须为 true
+        // （杀 `<`→`==`：6 == 7 为假同样给 true，但与上一断言合并可区分；
+        // `*` 变异下 consumed = 5*1 = 5 < 7 仍为 true，故主要靠上一条杀 `*`）。
+        let (page, more) = build_sync_page(&local, &many, 5, 1);
+        assert_eq!(page.len(), 1);
+        assert!(more, "consumed(6) < 差量长(7) 时必须还有下一页");
+    }
+
     /// offset 超过差量长度时返回空页而不是 panic。
     #[test]
     fn offset_beyond_delta_is_safe() {
@@ -516,5 +551,59 @@ mod tests {
     fn empty_sync_request_means_full_pull() {
         let parsed = parse_sync_request_payload(&Default::default());
         assert!(parsed.is_empty());
+    }
+
+    /// `sync_request_event` 必须把摘要与游标原样封进 `SyncRequest` 事件。
+    ///
+    /// 针对 9.3.1 重跑的 missed（整函数替换为 `Default::default()`）：
+    /// 集成测试经 `serve_sync_request` 直连服务端，dial 端封装从未被执行；
+    /// 这里直接断言事件载荷的 origin 数、max 与 cursor 与入参一致，
+    /// 空事件在任一字段上都对不上。
+    #[test]
+    fn sync_request_event_carries_digest_and_cursor() {
+        use sisyphus_bridge_api::cluster_proto::cluster_event::Event;
+
+        let digest = digest_from_keys(["exp:1:node-a:3", "exp:2:node-b:7"]);
+        let event = sync_request_event(&digest, "exp:1:node-a:3");
+
+        let Some(Event::SyncRequest(payload)) = event.event else {
+            panic!("事件必须是 SyncRequest 变体");
+        };
+        assert_eq!(payload.cursor, "exp:1:node-a:3");
+        assert_eq!(payload.origins.len(), 2, "两个 origin 的摘要必须都在");
+        // 已废弃字段必须显式读 0（ADR-012）：与 `digest_to_sync_request_payload`
+        // 的构造侧对称。这里先把字段读进局部量再断言，`allow` 才能压住
+        // 一条普通语句——直接写在 `assert_eq!` 上会被编译器忽略。
+        #[allow(deprecated)]
+        let offset = payload.offset;
+        assert_eq!(offset, 0, "已废弃的 offset 必须显式为 0（ADR-012）");
+
+        let by_origin: std::collections::HashMap<&str, u64> =
+            payload.origins.iter().map(|o| (o.origin.as_str(), o.max)).collect();
+        assert_eq!(by_origin.get("node-a"), Some(&3));
+        assert_eq!(by_origin.get("node-b"), Some(&7));
+
+        // 往返：封出去的载荷必须能被对端原样解回同一摘要——这同时杀
+        // `digest_to_sync_request_payload` 与 `parse_sync_request_payload`
+        // 的整函数替换变异（空默认值在上面任一字段都对不上）。
+        assert_eq!(parse_sync_request_payload(&payload), digest);
+    }
+
+    /// 对端发来的 holes 可能乱序或带重复——解析时必须升序去重，
+    /// 否则 `holds` 的二分查找失效（见 `parse_sync_request_payload` 文档）。
+    #[test]
+    fn parse_payload_sorts_and_dedups_holes() {
+        let payload = sisyphus_bridge_api::cluster_proto::SyncRequest {
+            origins: vec![sisyphus_bridge_api::cluster_proto::OriginDigest {
+                origin: "node-a".to_string(),
+                max: 5,
+                holes: vec![4, 2, 4, 1, 2],
+            }],
+            ..Default::default()
+        };
+        let digest = parse_sync_request_payload(&payload);
+        let origin = digest.get("node-a").expect("origin 必须保留");
+        assert_eq!(origin.max, 5);
+        assert_eq!(origin.holes, vec![1, 2, 4], "holes 必须升序去重");
     }
 }
