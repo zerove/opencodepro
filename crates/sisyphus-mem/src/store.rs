@@ -703,30 +703,13 @@ impl MfsStore {
         exp: &sisyphus_types::experience::ExperienceTuple,
         id: &str,
     ) -> Result<()> {
-        let vc_json = serde_json::to_string(&exp.vector_clock)
-            .context("Failed to serialize vector_clock for record_experience")?;
-        sqlx::query(
-            "INSERT INTO experiences
-                (id, context_text, context_hash, action_id, project_id,
-                 outcome_success, deviation_score, cost, timestamp,
-                 version, vector_clock)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        self.insert_experience_with_context(
+            exp,
+            id,
+            "Failed to serialize vector_clock for record_experience",
+            "Failed to record experience",
         )
-        .bind(id)
-        .bind(&exp.context_text)
-        .bind(&exp.context_hash)
-        .bind(&exp.action_id)
-        .bind(&exp.project_id)
-        .bind(exp.outcome_success)
-        .bind(exp.deviation_score)
-        .bind(exp.cost as i64)
-        .bind(exp.timestamp as i64)
-        .bind(exp.version as i64)
-        .bind(&vc_json)
-        .execute(&self.l2)
         .await
-        .context("Failed to record experience")?;
-        Ok(())
     }
 
     /// 查询本节点在库中已用掉的**最大写入计数**，供重启后恢复本地序号。
@@ -996,8 +979,23 @@ impl MfsStore {
         exp: &sisyphus_types::experience::ExperienceTuple,
         id: &str,
     ) -> Result<()> {
-        let vc_json = serde_json::to_string(&exp.vector_clock)
-            .context("Failed to serialize vector_clock for INSERT")?;
+        self.insert_experience_with_context(
+            exp,
+            id,
+            "Failed to serialize vector_clock for INSERT",
+            "Failed to insert experience (CRDT new entry)",
+        )
+        .await
+    }
+
+    async fn insert_experience_with_context(
+        &self,
+        exp: &sisyphus_types::experience::ExperienceTuple,
+        id: &str,
+        serialize_context: &'static str,
+        insert_context: &'static str,
+    ) -> Result<()> {
+        let vc_json = serde_json::to_string(&exp.vector_clock).context(serialize_context)?;
         sqlx::query(
             "INSERT INTO experiences
                 (id, context_text, context_hash, action_id, project_id,
@@ -1018,7 +1016,7 @@ impl MfsStore {
         .bind(&vc_json)
         .execute(&self.l2)
         .await
-        .context("Failed to insert experience (CRDT new entry)")?;
+        .context(insert_context)?;
         Ok(())
     }
 
