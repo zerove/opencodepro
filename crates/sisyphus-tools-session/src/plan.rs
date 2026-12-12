@@ -9,7 +9,8 @@ use std::path::Path;
 /// Create a new plan.
 pub fn plan_create(name: &str, description: &str, steps: Vec<PlanStep>) -> Plan {
     let now = now_iso();
-    let id = format!("plan_{:x}", now.len()); // simple unique-ish id
+    // 唯一性来自 uuid v4 随机值，而非时间字符串长度（now_iso 恒长会恒定碰撞）
+    let id = format!("plan_{}", uuid::Uuid::new_v4().simple());
     Plan {
         id,
         name: name.to_string(),
@@ -151,6 +152,28 @@ mod tests {
         assert_eq!(plan.name, "Test Plan");
         assert_eq!(plan.status, PlanStatus::Draft);
         assert_eq!(plan.steps.len(), 2);
+    }
+
+    #[test]
+    fn test_plan_create_ids_are_unique() {
+        let first = plan_create("A", "first", vec![]);
+        let second = plan_create("B", "second", vec![]);
+        assert_ne!(first.id, second.id);
+        assert!(first.id.starts_with("plan_"));
+        assert!(second.id.starts_with("plan_"));
+        assert_ne!(first.id, "plan_18");
+        assert_ne!(second.id, "plan_18");
+    }
+
+    #[test]
+    fn test_plan_from_requirements_ids_are_unique() {
+        let first = plan_from_requirements("A", "- step");
+        let second = plan_from_requirements("B", "- step");
+        assert_ne!(first.id, second.id);
+        assert!(first.id.starts_with("plan_"));
+        assert!(second.id.starts_with("plan_"));
+        assert_ne!(first.id, "plan_18");
+        assert_ne!(second.id, "plan_18");
     }
 
     #[test]

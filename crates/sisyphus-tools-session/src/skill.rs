@@ -42,10 +42,9 @@ impl SkillLoader {
         SkillLoader { dirs: Vec::new() }
     }
 
-    /// 添加用户全局技能目录 ~/.config/sisyphus/skills/
+    /// 添加用户全局技能目录（`XDG_CONFIG_HOME` 有效时用之，否则 `~/.config/sisyphus/skills/`）
     pub fn with_user_dir(mut self) -> Self {
-        if let Some(home) = dirs_next() {
-            let p = home.join(".config").join("sisyphus").join("skills");
+        if let Some(p) = sisyphus_types::dirs::user_skill_dir() {
             self.dirs.push(p);
         }
         self
@@ -186,14 +185,33 @@ impl Default for SkillLoader {
 // ── 来源分类 ──────────────────────────────────────────────────
 
 fn classify_source(dir: &Path) -> SkillSource {
-    let path_str = dir.to_string_lossy();
-    if path_str.contains(".config/sisyphus/skills") {
-        SkillSource::User
-    } else if path_str.contains(".sisyphus/skills") {
-        SkillSource::Project
-    } else {
-        SkillSource::BuiltIn
+    // 按路径组件判断来源，并以末段组件为准（不看完整子串）：
+    // - `<root>/.sisyphus/skills` 为项目来源；
+    // - `<config-root>/sisyphus/skills` 为用户来源，config-root 既可是
+    //   `~/.config` 也可是 XDG 自定义根（如 `/custom/xdg`），故只要求
+    //   末两段为 `sisyphus/skills` 且非项目布局；
+    // - 其余（含 `/usr/share/sisyphus/skills` 形式的内置布局）为 BuiltIn。
+    // 关键反例：`/usr/share/sisyphus/skills` 的末两段同为
+    // `sisyphus/skills`，若只看末两段会被误判为 User 并抬高优先级
+    //（User 20 > BuiltIn 10），故祖父段为 `share` 时必须落 BuiltIn。
+    // 注：旧实现用整串 contains，`/custom/xdg/sisyphus/skills` 也会落
+    // BuiltIn（与本判据不同），该旧行为靠测试锁定；新判据放行它是因为
+    // XDG 根下本就是用户目录语义。
+    let fields: Vec<&str> = dir.components().filter_map(|c| c.as_os_str().to_str()).collect();
+    if fields.len() >= 2
+        && fields[fields.len() - 2] == ".sisyphus"
+        && fields[fields.len() - 1] == "skills"
+    {
+        return SkillSource::Project;
     }
+    if fields.len() >= 3
+        && fields[fields.len() - 2] == "sisyphus"
+        && fields[fields.len() - 1] == "skills"
+        && fields[fields.len() - 3] != "share"
+    {
+        return SkillSource::User;
+    }
+    SkillSource::BuiltIn
 }
 
 // ── 文件解析 ──────────────────────────────────────────────────
@@ -328,8 +346,8 @@ pub fn render_instructions(skill: &Skill, vars: &HashMap<String, String>) -> Str
 
 /// Copy a SKILL.md file into the user's skill directory, returning the skill name.
 pub fn install_skill(source: &Path) -> Result<String, String> {
-    let home = dirs_next().ok_or("Cannot determine home directory")?;
-    let dest_dir = home.join(".config").join("sisyphus").join("skills");
+    let dest_dir =
+        sisyphus_types::dirs::user_skill_dir().ok_or("Cannot determine home directory")?;
     std::fs::create_dir_all(&dest_dir).map_err(|e| format!("Failed to create skill dir: {e}"))?;
 
     let stem = source
@@ -350,23 +368,13 @@ pub fn install_skill(source: &Path) -> Result<String, String> {
 
 /// Remove an installed skill by name from the user's skill directory.
 pub fn remove_skill(name: &str) -> Result<(), String> {
-    let home = dirs_next().ok_or("Cannot determine home directory")?;
-    let dir = home.join(".config").join("sisyphus").join("skills");
+    let dir = sisyphus_types::dirs::user_skill_dir().ok_or("Cannot determine home directory")?;
     let path = dir.join(format!("{name}.md"));
     if path.exists() {
         std::fs::remove_file(&path).map_err(|e| format!("Failed to remove skill: {e}"))
     } else {
         Err(format!("Skill '{name}' not found"))
     }
-}
-
-// ── Helpers ───────────────────────────────────────────────────
-
-fn dirs_next() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| std::env::var("USERPROFILE").ok().map(PathBuf::from))
 }
 
 // ── Tests ─────────────────────────────────────────────────────

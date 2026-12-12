@@ -175,10 +175,10 @@ impl CustomCommandLoader {
         Self { dirs: Vec::new() }
     }
 
-    /// 追加用户级目录 `~/.config/sisyphus/commands`（无法确定 HOME 时忽略）。
+    /// 追加用户级目录（`XDG_CONFIG_HOME` 有效时用之，否则 `~/.config/sisyphus/commands`；无法确定时忽略）。
     pub fn with_user_dir(mut self) -> Self {
-        if let Some(home) = home_dir() {
-            self.dirs.push(home.join(".config").join("sisyphus").join("commands"));
+        if let Some(dir) = sisyphus_types::dirs::user_command_dir() {
+            self.dirs.push(dir);
         }
         self
     }
@@ -314,12 +314,6 @@ fn split_frontmatter(content: &str) -> (Option<RawCommandMeta>, &str) {
         Ok(meta) => (Some(meta), body),
         Err(_) => (None, content),
     }
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
 }
 
 #[cfg(test)]

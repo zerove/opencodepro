@@ -597,6 +597,7 @@ pub(super) fn handle_dev_key(key: KeyEvent, app: &mut App) {
                         resume,
                         verify_cmd,
                         verify_fix_attempts,
+                        app.data_dir.clone(),
                     ));
                 }
             }

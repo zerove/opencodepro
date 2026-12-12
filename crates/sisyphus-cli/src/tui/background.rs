@@ -414,6 +414,13 @@ pub fn dev_checkpoint_dir(goal: &str) -> std::path::PathBuf {
     std::env::temp_dir().join("sisyphus_dev_agent").join(format!("{slug}-{digest:016x}"))
 }
 
+/// 开发代理权限构造（与主路径同口径）：优先数据目录规则文件并挂同目录审计路径。
+fn dev_permissions(data_dir: &std::path::Path) -> crate::permission::CliPermission {
+    crate::permission::CliPermission::load_with_data_dir(data_dir)
+        .unwrap_or_default()
+        .with_audit_path(data_dir.join("audit").join("permissions.jsonl"))
+}
+
 /// 启动运行开发代理并返回格式化报告的后台任务。
 ///
 /// T2.1 MVP：同时接线 checkpoint（支持 resume）、中断标志与审批闸（`DevApprover`）。
@@ -425,6 +432,7 @@ pub fn spawn_dev_agent(
     resume: bool,
     verify_cmd: Option<String>,
     verify_fix_attempts: Option<usize>,
+    data_dir: PathBuf,
 ) -> DevRunHandle {
     let (tx, result) = tokio::sync::oneshot::channel();
     let (ask_tx, asks) = tokio::sync::mpsc::unbounded_channel::<BgOp>();
@@ -471,7 +479,7 @@ pub fn spawn_dev_agent(
                 ask: ask_tx,
                 answer: tokio::sync::Mutex::new(answer_rx),
                 // 统一权限体系：dev 的工具调用同样受 glob 规则 / 危险默认 / 审计约束
-                perms: crate::permission::CliPermission::load(None).unwrap_or_default(),
+                perms: dev_permissions(&data_dir),
             }));
         if let Some(cmd) = verify_cmd {
             developer = developer.with_final_verification(cmd);
@@ -1160,6 +1168,42 @@ mod dev_approver_tests {
         CliPermission::load(Some(rules_path))
             .expect("加载规则")
             .with_audit_path(audit.to_path_buf())
+    }
+
+    #[test]
+    fn dev_permissions_reads_rules_from_data_dir() {
+        let dir = temp_dir("dev-perms-datadir");
+        std::fs::write(
+            dir.join(".sisyphus-permissions.json"),
+            r#"[{"pattern":"builtin:bash_exec","permission":"deny"}]"#,
+        )
+        .expect("写入数据目录规则文件");
+        let perms = dev_permissions(&dir);
+        assert_eq!(perms.rule_count(), 1, "应读到数据目录中的一条规则");
+        assert_eq!(
+            perms.check("builtin:bash_exec"),
+            Some(false),
+            "deny 规则应拒绝该工具"
+        );
+        assert_eq!(
+            perms.audit_path(),
+            dir.join("audit").join("permissions.jsonl"),
+            "审计路径应与主路径同口径挂到数据目录下"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dev_permissions_without_file_is_empty_rules() {
+        let dir = temp_dir("dev-perms-empty");
+        let perms = dev_permissions(&dir);
+        assert_eq!(perms.rule_count(), 0, "无规则文件时应为空规则");
+        assert_eq!(
+            perms.audit_path(),
+            dir.join("audit").join("permissions.jsonl"),
+            "无规则文件时审计路径仍应挂到数据目录下"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

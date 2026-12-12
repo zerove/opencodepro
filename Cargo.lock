@@ -5179,6 +5179,7 @@ dependencies = [
  "sisyphus-types",
  "tempfile",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

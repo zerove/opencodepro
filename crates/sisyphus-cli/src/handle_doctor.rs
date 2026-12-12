@@ -34,14 +34,6 @@ struct SkillHookSnapshot {
     load_issues: Vec<SkillLoadIssue>,
 }
 
-fn user_skill_dir() -> Option<std::path::PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var("USERPROFILE").ok().map(std::path::PathBuf::from))
-        .map(|home| home.join(".config").join("sisyphus").join("skills"))
-}
-
 /// 纯函数：按「用户目录 + 项目目录」口径盘点技能钩子。
 /// 目录以参数注入（不读真实家目录），便于单测用临时目录验证。
 fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHookSnapshot {
@@ -197,7 +189,7 @@ pub async fn handle_doctor(
     // 技能钩子计数与权限默认态：只读可见性，与 team 单机路径同口径。
     // 目录不存在时如实说明盘点范围，不假装 0 个为正常态；目录存在但非
     // 目录/不可读时以 WARN 标出，避免静默少注册掩盖问题。
-    let user_skills = user_skill_dir();
+    let user_skills = sisyphus_types::dirs::user_skill_dir();
     let project_skills = Path::new(".sisyphus/skills");
     let snapshot = snapshot_skill_hooks(user_skills.as_deref(), project_skills);
     let (is_warn, line) = skill_hook_line(&snapshot);

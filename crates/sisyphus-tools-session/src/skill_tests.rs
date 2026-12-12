@@ -242,10 +242,17 @@ fn test_classify_source_variants() {
     let user_dir = Path::new("/home/user/.config/sisyphus/skills");
     let project_dir = Path::new("/some/project/.sisyphus/skills");
     let builtin_dir = Path::new("/usr/share/sisyphus/skills");
+    // XDG 自定义配置根：末两段同为 sisyphus/skills，须判 User（旧整串
+    // contains 会落 BuiltIn，这是刻意修正而非回归）。
+    let xdg_user_dir = Path::new("/custom/xdg/sisyphus/skills");
+    // 内置布局反例：祖父段为 share，绝不能因末两段相同被抬成 User。
+    let share_builtin_dir = Path::new("/opt/share/sisyphus/skills");
 
     assert_eq!(classify_source(user_dir), SkillSource::User);
     assert_eq!(classify_source(project_dir), SkillSource::Project);
     assert_eq!(classify_source(builtin_dir), SkillSource::BuiltIn);
+    assert_eq!(classify_source(xdg_user_dir), SkillSource::User);
+    assert_eq!(classify_source(share_builtin_dir), SkillSource::BuiltIn);
 }
 
 #[test]

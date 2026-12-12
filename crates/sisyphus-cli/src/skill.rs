@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// 列出所有可用技能
 pub fn run_list() -> Result<()> {
@@ -11,8 +11,8 @@ pub fn run_list() -> Result<()> {
         println!("No skills found.");
         println!();
         println!("  Skill directories scanned:");
-        if let Some(home) = home_dir() {
-            println!("    {}/.config/sisyphus/skills/", home.display());
+        if let Some(dir) = sisyphus_types::dirs::user_skill_dir() {
+            println!("    {}/", dir.display());
         }
         println!("    .sisyphus/skills/");
         println!();
@@ -80,8 +80,8 @@ pub fn run_install(path: &Path) -> Result<()> {
         anyhow::bail!("File not found: {}", path.display());
     }
 
-    let skill_dir =
-        user_skill_dir().context("Cannot determine home directory for skill installation")?;
+    let skill_dir = sisyphus_types::dirs::user_skill_dir()
+        .context("Cannot determine home directory for skill installation")?;
     std::fs::create_dir_all(&skill_dir)?;
 
     // 用文件 stem 作为技能名，复制过去
@@ -114,7 +114,8 @@ pub fn run_install(path: &Path) -> Result<()> {
 
 /// 移除已安装的技能
 pub fn run_remove(name: &str) -> Result<()> {
-    let skill_dir = user_skill_dir().context("Cannot determine home directory")?;
+    let skill_dir =
+        sisyphus_types::dirs::user_skill_dir().context("Cannot determine home directory")?;
     let path = skill_dir.join(format!("{name}.md"));
 
     if !path.exists() {
@@ -125,17 +126,4 @@ pub fn run_remove(name: &str) -> Result<()> {
     println!("Removed skill '{}'", name);
 
     Ok(())
-}
-
-// ── 辅助 ───────────────────────────────────────────────────
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| std::env::var("USERPROFILE").ok().map(PathBuf::from))
-}
-
-fn user_skill_dir() -> Option<PathBuf> {
-    Some(home_dir()?.join(".config").join("sisyphus").join("skills"))
 }

@@ -28,6 +28,7 @@ pub mod trace;
 
 pub mod circuit_breaker;
 pub mod config;
+pub mod dirs;
 pub mod execution;
 pub mod graph;
 pub mod graph_dsl;
