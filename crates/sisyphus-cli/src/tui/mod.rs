@@ -23,6 +23,59 @@ pub use background::dev_checkpoint_dir;
 pub(crate) use event::handle_event;
 pub(crate) use render::ui;
 
+/// 续接结果：会话本体、读回的检查点（如实摘要已格式化）。
+pub(crate) struct ContinuedSession {
+    pub(crate) session: crate::tools::Session,
+    #[allow(dead_code)] // 呈现层与测试需读回的原始检查点（摘要为其派生）
+    pub(crate) checkpoint: Option<crate::tools::SessionCheckpoint>,
+    pub(crate) summary: String,
+}
+
+/// 检查点呈现摘要（纯函数，可测）：有检查点报条数与时间戳，
+/// 下标越界/会话不符如实报损坏，无检查点如实报无，不得假装恢复。
+pub(crate) fn checkpoint_summary(
+    checkpoint: Option<&crate::tools::SessionCheckpoint>,
+    message_count: usize,
+    session_id: &str,
+) -> String {
+    match checkpoint {
+        None => "检查点：无（尚无已完成回合）".to_string(),
+        Some(cp) if cp.session_id != session_id => {
+            format!("检查点：损坏（会话不符 {} ≠ {session_id}）", cp.session_id)
+        },
+        Some(cp) if cp.last_message_idx == 0 || cp.last_message_idx > message_count => {
+            format!(
+                "检查点：损坏（下标 {} 超出会话消息数 {message_count}）",
+                cp.last_message_idx
+            )
+        },
+        Some(cp) => {
+            format!(
+                "检查点：已保存到第 {} 条 / {}",
+                cp.last_message_idx, cp.timestamp
+            )
+        },
+    }
+}
+
+/// 可测续接辅助（不依赖终端/App）：按 id 读回会话并加载检查点。
+/// 会话不存在返回 Ok(None)；检查点缺失为如实 None，不静默假装恢复。
+pub(crate) fn continue_last_session(
+    db: &std::path::Path,
+    session_id: &str,
+) -> Result<Option<ContinuedSession>> {
+    let Some(session) = crate::tools::session_get(db, session_id).ok() else {
+        return Ok(None);
+    };
+    let checkpoint = crate::tools::session_load_checkpoint(db, session_id).ok();
+    let summary = checkpoint_summary(checkpoint.as_ref(), session.messages.len(), &session.id);
+    Ok(Some(ContinuedSession {
+        session,
+        checkpoint,
+        summary,
+    }))
+}
+
 // ── 公开入口 ────────────────────────────────────────
 
 /// Derive a REST base URL from a gRPC bridge address.
@@ -83,9 +136,25 @@ pub fn run_with_options(
     if continue_last {
         if let Some(recent) = app.sessions.first() {
             let id = recent.id.clone();
-            app.set_session_detail(crate::tools::session_get(&db, &id).ok());
-            app.session_detail_scroll = usize::MAX;
-            app.view = View::Session;
+            match continue_last_session(&db, &id) {
+                Ok(Some(outcome)) => {
+                    let summary = outcome.summary.clone();
+                    app.set_continued_session(outcome.session, summary.clone());
+                    app.add_toast(ToastKind::Info, summary);
+                    app.view = View::Session;
+                },
+                Ok(None) => {},
+                Err(e) => {
+                    app.add_log(LogEntry::Warn(format!(
+                        "续接最近会话失败（检查点未恢复）: {e}"
+                    )));
+                },
+            }
+        } else {
+            app.add_toast(ToastKind::Info, "检查点：暂无可续接的会话");
+            app.add_log(LogEntry::Warn(
+                "--continue：会话库为空，无最近会话可恢复".into(),
+            ));
         }
     }
 

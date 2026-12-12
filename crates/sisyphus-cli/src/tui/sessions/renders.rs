@@ -149,12 +149,18 @@ fn render_session_detail(
     } else {
         &session.created_at
     };
+    let mut title = format!(
+        " {} — {} msgs (created {}) ",
+        session.name, session.message_count, time_str
+    );
+    if let Some(summary) = &app.session_checkpoint_summary {
+        if app.session_detail.as_ref().is_some_and(|d| d.id == session.id) {
+            title = format!("{title}· {summary} ");
+        }
+    }
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(format!(
-            " {} — {} msgs (created {}) ",
-            session.name, session.message_count, time_str
-        ))
+        .title(title)
         .border_style(Style::default().fg(theme.border));
 
     let mut lines = Vec::new();

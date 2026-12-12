@@ -371,6 +371,8 @@ pub(crate) struct App {
     pub(crate) session_filter: String,
     pub(crate) session_sel: usize,
     pub(crate) session_detail: Option<crate::tools::Session>,
+    /// 续接时读回的检查点摘要（如实呈现，无检查点也写明）；会话变更时清空防残留。
+    pub(crate) session_checkpoint_summary: Option<String>,
     pub(crate) session_detail_scroll: usize,
     pub(crate) session_dirty: bool,
     pub(crate) session_input: String,
@@ -574,6 +576,7 @@ impl App {
             session_filter: String::new(),
             session_sel: 0,
             session_detail: None,
+            session_checkpoint_summary: None,
             session_detail_scroll: 0,
             session_dirty: true,
             session_input: String::new(),
@@ -727,7 +730,21 @@ impl App {
         self.session_detail = session;
         if changed {
             self.msg_line_cache.clear();
+            // 会话或消息数已变：旧检查点摘要可能已失效，必须清掉，
+            // 由续接路径（set_continued_session）在赋值后重新置入。
+            self.session_checkpoint_summary = None;
         }
+    }
+
+    /// 续接恢复：先走统一详情收尾，再置入如实读回的检查点摘要与底部滚动。
+    pub(crate) fn set_continued_session(
+        &mut self,
+        session: crate::tools::Session,
+        checkpoint_summary: String,
+    ) {
+        self.set_session_detail(Some(session));
+        self.session_checkpoint_summary = Some(checkpoint_summary);
+        self.session_detail_scroll = usize::MAX;
     }
 
     pub(crate) fn save_boulder(&mut self) {

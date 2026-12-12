@@ -305,6 +305,9 @@ pub enum DelegateCommands {
         ///最大并行代理数（默认：4）
         #[arg(short = 'c', long = "concurrent", default_value = "4")]
         max_concurrent: usize,
+        /// 非交互环境下自动放行 Ask 类工具判定（跳过人工确认；显式 deny 与默认危险工具 deny 仍然拒绝，--yes 不会绕过它们；危险工具放行仍需配置 tool_allow_dangerous）
+        #[arg(long = "yes", alias = "auto-approve")]
+        yes: bool,
     },
 }
 

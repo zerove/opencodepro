@@ -4,7 +4,7 @@ use crate::commands::*;
 use sisyphus_cli::delegate;
 
 /// Handle team.
-pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
+pub async fn handle_team(sub: &TeamCommands, sisyphus_cfg: &sisyphus_types::Config) -> Result<()> {
     match sub {
         TeamCommands::Run {
             goal,
@@ -15,6 +15,7 @@ pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
             strategy,
             checkpoint,
             resume,
+            yes,
         } => {
             // 加载配置文件 (如果提供)
             let mut team_config = if let Some(config_path) = config {
@@ -58,6 +59,8 @@ pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
                     path: checkpoint.clone(),
                     resume: *resume,
                 },
+                sisyphus_cfg.clone(),
+                *yes,
             )
             .await?;
         },
@@ -106,6 +109,7 @@ mod tests {
                 strategy,
                 checkpoint,
                 resume,
+                yes,
             }) => {
                 assert_eq!(goal, "fix bugs");
                 assert_eq!(context, Some("project X".to_string()));
@@ -115,6 +119,18 @@ mod tests {
                 assert_eq!(strategy, None);
                 assert_eq!(checkpoint, None);
                 assert!(!resume);
+                assert!(!yes);
+            },
+            _ => panic!("Expected Team/Run variant"),
+        }
+    }
+
+    #[test]
+    fn test_team_commands_parse_run_with_yes() {
+        let cmd = parse_commands(&["team", "run", "fix bugs", "--yes"]);
+        match cmd {
+            Commands::Team(TeamCommands::Run { yes, .. }) => {
+                assert!(yes, "--yes 应解析为 true 并经 handle_team 传入检查器");
             },
             _ => panic!("Expected Team/Run variant"),
         }

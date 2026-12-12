@@ -167,7 +167,7 @@ pub async fn dispatch(
         Commands::Metis(sub) => handle_metis::handle_metis(sub, llm_client.clone()).await?,
 
         // ── team ────────────────────────────────────────
-        Commands::Team(sub) => handle_team::handle_team(sub).await?,
+        Commands::Team(sub) => handle_team::handle_team(sub, sisyphus_cfg).await?,
 
         // ── 技能 ───────────────────────────────────────
         Commands::Skill(sub) => handle_skill::handle_skill(sub)?,
@@ -179,7 +179,9 @@ pub async fn dispatch(
         Commands::Lsp(sub) => handle_lsp::handle_lsp(sub).await?,
 
         // ── 委托 ────────────────────────────────────
-        Commands::Delegate(sub) => handle_delegate::handle_delegate(sub, cli_perms).await?,
+        Commands::Delegate(sub) => {
+            handle_delegate::handle_delegate(sub, cli_perms, sisyphus_cfg).await?
+        },
 
         // ── MCP ─────────────────────────────────────────
         Commands::Mcp(sub) => handle_mcp::handle_mcp(sub, llm_client.clone()).await?,

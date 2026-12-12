@@ -1089,3 +1089,71 @@ async fn test_set_session_detail_invalidates_cache_on_switch() {
     app.set_session_detail(Some(mk("s2", 2)));
     assert!(app.msg_line_cache.is_empty(), "消息数变化应清空行数缓存");
 }
+
+// ── TUI 续接呈现检查点（--continue）──────────────────────
+
+#[test]
+fn checkpoint_continue_presents_saved_after_assistant_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("sessions.json");
+    let s = crate::tools::session_create(&db, "cp-present").unwrap();
+    crate::tools::session_add_message(&db, &s.id, "user", "hello").unwrap();
+    crate::tools::session_add_message(&db, &s.id, "assistant", "hi there").unwrap();
+
+    let outcome = continue_last_session(&db, &s.id).unwrap().expect("session must exist");
+    let cp = outcome.checkpoint.expect("assistant turn must checkpoint");
+    assert_eq!(cp.session_id, s.id);
+    assert_eq!(cp.last_message_idx, 2);
+    assert!(!cp.timestamp.is_empty());
+    assert_eq!(
+        outcome.summary,
+        format!("检查点：已保存到第 2 条 / {}", cp.timestamp)
+    );
+    assert_eq!(outcome.session.messages.len(), 2);
+}
+
+#[test]
+fn checkpoint_continue_presents_none_without_assistant_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("sessions.json");
+    let s = crate::tools::session_create(&db, "cp-none").unwrap();
+    crate::tools::session_add_message(&db, &s.id, "user", "only user").unwrap();
+
+    let outcome = continue_last_session(&db, &s.id).unwrap().expect("session must exist");
+    assert!(outcome.checkpoint.is_none());
+    assert_eq!(outcome.summary, "检查点：无（尚无已完成回合）");
+}
+
+#[tokio::test]
+async fn checkpoint_presented_summary_cleared_on_session_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("sessions.json");
+    let s = crate::tools::session_create(&db, "cp-clear").unwrap();
+    crate::tools::session_add_message(&db, &s.id, "assistant", "done").unwrap();
+    let outcome = continue_last_session(&db, &s.id).unwrap().unwrap();
+
+    let mut app = App::new(
+        dir.path().to_path_buf(),
+        "addr".into(),
+        "http://[::1]:8080".into(),
+    );
+    app.set_continued_session(outcome.session.clone(), outcome.summary.clone());
+    assert_eq!(
+        app.session_checkpoint_summary.as_deref(),
+        Some(outcome.summary.as_str())
+    );
+    assert!(app
+        .session_checkpoint_summary
+        .as_ref()
+        .unwrap()
+        .starts_with("检查点：已保存到第 1 条"));
+
+    // 切换到另一会话：旧摘要必须清掉，不得残留误导。
+    let other = crate::tools::session_create(&db, "other").unwrap();
+    app.set_session_detail(Some(other));
+    assert!(app.session_checkpoint_summary.is_none());
+
+    // 会话不存在：续接辅助如实返回 None。
+    assert!(continue_last_session(&db, &outcome.session.id).is_ok());
+    assert!(continue_last_session(&db, "ses_missing_xyz").unwrap().is_none());
+}

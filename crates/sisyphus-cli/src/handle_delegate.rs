@@ -4,7 +4,11 @@ use crate::commands::*;
 use sisyphus_cli::permission::CliPermission;
 
 /// Handle delegate。
-pub async fn handle_delegate(sub: &DelegateCommands, perms: &CliPermission) -> Result<()> {
+pub async fn handle_delegate(
+    sub: &DelegateCommands,
+    perms: &CliPermission,
+    sisyphus_cfg: &sisyphus_types::Config,
+) -> Result<()> {
     match sub {
         DelegateCommands::Run {
             file,
@@ -25,12 +29,15 @@ pub async fn handle_delegate(sub: &DelegateCommands, perms: &CliPermission) -> R
             context,
             agents,
             max_concurrent,
+            yes,
         } => {
             sisyphus_cli::delegate::run_team(
                 goal.clone(),
                 context.clone(),
                 agents.clone(),
                 *max_concurrent,
+                sisyphus_cfg.clone(),
+                *yes,
             )
             .await?;
         },
@@ -82,12 +89,28 @@ mod tests {
                 context,
                 agents,
                 max_concurrent,
+                yes,
             }) => {
                 assert_eq!(goal, "fix bugs");
                 assert_eq!(context, Some("project X".to_string()));
                 assert_eq!(agents, Some("3".to_string()));
                 // 未指定时 --concurrent 默认为 4
                 assert_eq!(max_concurrent, 4);
+                assert!(!yes);
+            },
+            _ => panic!("Expected Delegate/Team variant"),
+        }
+    }
+
+    #[test]
+    fn test_delegate_team_parse_with_yes() {
+        let cmd = parse_commands(&["delegate", "team", "fix bugs", "--yes"]);
+        match cmd {
+            Commands::Delegate(DelegateCommands::Team { yes, .. }) => {
+                assert!(
+                    yes,
+                    "--yes 应解析为 true 并经 handle_delegate 传入 run_team"
+                );
             },
             _ => panic!("Expected Delegate/Team variant"),
         }

@@ -13,6 +13,113 @@ fn fail(msg: impl AsRef<str>) {
     println!("  [FAIL] {}", msg.as_ref());
 }
 
+/// 技能钩子只读盘点：与 team 单机路径相同的本地技能目录口径
+/// （用户目录 ~/.config/sisyphus/skills + 项目目录 ./.sisyphus/skills）。
+/// SkillLoader.load_all 对目录缺失/读取失败静默跳过（无错误返回），
+/// 故此处单独判目录存在性，如实区分“目录不存在”与“技能集为空”。
+/// 只读：仅 stat/read_dir 与内存解析，不创建/修改任何文件。
+struct SkillHookSnapshot {
+    /// 本次加载到的技能数。
+    skill_count: usize,
+    /// 已注册钩子数（与 team 路径共用 build_skill_hook_registry）。
+    hook_count: usize,
+    /// 存在但不可读或非目录的本地技能目录路径。
+    unreadable_dirs: Vec<std::path::PathBuf>,
+    /// 参与本次盘点的技能目录（用户 + 项目）；home 不可知时用户目录为空。
+    checked_dirs: Vec<std::path::PathBuf>,
+}
+
+fn user_skill_dir() -> Option<std::path::PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var("USERPROFILE").ok().map(std::path::PathBuf::from))
+        .map(|home| home.join(".config").join("sisyphus").join("skills"))
+}
+
+/// 纯函数：按「用户目录 + 项目目录」口径盘点技能钩子。
+/// 目录以参数注入（不读真实家目录），便于单测用临时目录验证。
+fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHookSnapshot {
+    let mut checked_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut unreadable_dirs: Vec<std::path::PathBuf> = Vec::new();
+    let mut loader = sisyphus_cli::tools::SkillLoader::new();
+    if let Some(dir) = user_dir {
+        checked_dirs.push(dir.to_path_buf());
+        if dir.is_dir() {
+            loader = loader.with_dir(dir.to_path_buf());
+        } else if dir.exists() {
+            unreadable_dirs.push(dir.to_path_buf());
+        }
+    }
+    checked_dirs.push(project_dir.to_path_buf());
+    if project_dir.is_dir() {
+        loader = loader.with_dir(project_dir.to_path_buf());
+    } else if project_dir.exists() {
+        unreadable_dirs.push(project_dir.to_path_buf());
+    }
+    let skill_count = loader.load_all().len();
+    let hook_count = sisyphus_cli::delegate::build_skill_hook_registry(&loader).len();
+    SkillHookSnapshot {
+        skill_count,
+        hook_count,
+        unreadable_dirs,
+        checked_dirs,
+    }
+}
+
+/// 纯函数：技能钩子盘点结果 → 诊断文本（含 WARN 级别标记）。
+fn skill_hook_line(snapshot: &SkillHookSnapshot) -> (bool, String) {
+    if !snapshot.unreadable_dirs.is_empty() {
+        let dirs: Vec<String> =
+            snapshot.unreadable_dirs.iter().map(|p| p.display().to_string()).collect();
+        return (
+            true,
+            format!(
+                "技能钩子: 目录不可读（{}），已注册 {} 个可能不完整（来自本地技能）",
+                dirs.join(", "),
+                snapshot.hook_count
+            ),
+        );
+    }
+    if snapshot.hook_count > 0 {
+        (
+            false,
+            format!(
+                "技能钩子: 已注册 {} 个（来自本地技能，共 {} 个技能）",
+                snapshot.hook_count, snapshot.skill_count
+            ),
+        )
+    } else if snapshot.skill_count > 0 {
+        (
+            false,
+            format!(
+                "技能钩子: 已注册 0 个（本地 {} 个技能均无带 hook_phase 的 trigger）",
+                snapshot.skill_count
+            ),
+        )
+    } else {
+        (
+            false,
+            "技能钩子: 已注册 0 个（本地技能集为空，无带 hook_phase 的技能）".to_string(),
+        )
+    }
+}
+
+/// 纯函数：危险工具放行清单（config.tool_allow_dangerous）→ 诊断文本。
+/// 与桥接/单机团队路径口径一致：默认空清单 = 拒绝全部危险工具。
+fn dangerous_allow_line(allow_dangerous: &[String]) -> String {
+    let cleaned: Vec<&str> =
+        allow_dangerous.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if cleaned.is_empty() {
+        "权限默认态: 危险工具放行清单为空，默认拒绝 bash_exec 等危险工具".to_string()
+    } else {
+        format!(
+            "权限默认态: 危险工具放行清单 [{}]（清单内工具放行，其余危险工具默认拒绝）",
+            cleaned.join(", ")
+        )
+    }
+}
+
 pub async fn handle_doctor(
     bridge_addr: &str,
     http_base: Option<&str>,
@@ -65,6 +172,24 @@ pub async fn handle_doctor(
             warn(format!("{label}缺失: {p}"));
         }
     }
+
+    // 技能钩子计数与权限默认态：只读可见性，与 team 单机路径同口径。
+    // 目录不存在时如实说明盘点范围，不假装 0 个为正常态；目录存在但非
+    // 目录/不可读时以 WARN 标出，避免静默少注册掩盖问题。
+    let user_skills = user_skill_dir();
+    let project_skills = Path::new(".sisyphus/skills");
+    let snapshot = snapshot_skill_hooks(user_skills.as_deref(), project_skills);
+    let (is_warn, line) = skill_hook_line(&snapshot);
+    if is_warn {
+        warn(line);
+    } else if snapshot.skill_count == 0 && snapshot.hook_count == 0 {
+        let scope: Vec<String> =
+            snapshot.checked_dirs.iter().map(|p| p.display().to_string()).collect();
+        warn(format!("{line}（已检查目录: {}）", scope.join(", ")));
+    } else {
+        ok(line);
+    }
+    println!("  {}", dangerous_allow_line(&config.tool_allow_dangerous));
 
     println!("\n== Bridge gRPC ==");
     match sisyphus_cli::bridge::BridgeClient::connect(bridge_addr).await {
@@ -157,7 +282,112 @@ pub async fn handle_doctor(
     println!("  - 快速上手: sisyphus quickstart");
     println!("  - 端到端演示: ./scripts/single-node-demo-flow.sh（需 bridge HTTP+gRPC 可达）");
     println!("  - 就绪检查:   ./scripts/single-node-readiness-check.sh");
-    println!("  - 快速契约冒烟: ./scripts/single-node-contract-smoke.sh --quick（可选 SMOKE_BRIDGE_HTTP=...）");
+    println!(
+        "  - 快速契约冒烟: ./scripts/single-node-contract-smoke.sh --quick（可选 SMOKE_BRIDGE_HTTP=...）"
+    );
     println!("  - 全量契约冒烟: make smoke-single-node（耗时较长）");
     Ok(())
+}
+
+#[cfg(test)]
+mod doctor_visibility_tests {
+    use super::{dangerous_allow_line, skill_hook_line, snapshot_skill_hooks};
+    use std::path::Path;
+
+    fn write_skill(dir: &Path, file: &str, content: &str) {
+        std::fs::create_dir_all(dir).expect("create skill dir");
+        std::fs::write(dir.join(file), content).expect("write skill");
+    }
+
+    const HOOK_SKILL: &str = "---\nname: hook-skill\ndescription: hook skill\ntriggers:\n  - tools: [\"file_read\"]\n    description: block-read\n    hook_phase: \"before\"\n    hook_effect: \"deny\"\n    hook_message: \"blocked\"\n---\nbody\n";
+    const PLAIN_SKILL: &str = "---\nname: plain-skill\ndescription: plain\n---\nbody\n";
+
+    #[test]
+    fn doctor_hook_skill_registers_hooks() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let user_dir = base.path().join("user-skills");
+        let project_dir = base.path().join("project-skills");
+        write_skill(&project_dir, "hook-skill.md", HOOK_SKILL);
+        let snapshot = snapshot_skill_hooks(Some(&user_dir), &project_dir);
+        assert_eq!(snapshot.skill_count, 1);
+        assert!(snapshot.hook_count > 0, "带 hook_phase 的技能应注册钩子");
+        assert!(snapshot.unreadable_dirs.is_empty());
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(!is_warn);
+        assert!(line.contains("已注册"), "{line}");
+        assert!(line.contains("来自本地技能"), "{line}");
+    }
+
+    #[test]
+    fn doctor_mixed_skills_count_only_hook_phase() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let project_dir = base.path().join("skills");
+        write_skill(&project_dir, "plain-skill.md", PLAIN_SKILL);
+        write_skill(
+            &project_dir,
+            "hook-skill.md",
+            &HOOK_SKILL.replace("hook-skill", "mixed-skill"),
+        );
+        let snapshot = snapshot_skill_hooks(None, &project_dir);
+        assert_eq!(snapshot.skill_count, 2);
+        assert!(snapshot.hook_count > 0);
+    }
+
+    #[test]
+    fn doctor_no_hook_phase_skills_report_zero_with_reason() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let project_dir = base.path().join("skills");
+        write_skill(&project_dir, "plain-skill.md", PLAIN_SKILL);
+        let snapshot = snapshot_skill_hooks(None, &project_dir);
+        assert_eq!(snapshot.skill_count, 1);
+        assert_eq!(snapshot.hook_count, 0);
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(!is_warn);
+        assert!(line.contains("已注册 0 个"), "{line}");
+        assert!(line.contains("hook_phase"), "{line}");
+    }
+
+    #[test]
+    fn doctor_missing_dirs_report_empty_skill_set() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let user_dir = base.path().join("no-user");
+        let project_dir = base.path().join("no-project");
+        let snapshot = snapshot_skill_hooks(Some(&user_dir), &project_dir);
+        assert_eq!(snapshot.skill_count, 0);
+        assert_eq!(snapshot.hook_count, 0);
+        assert!(snapshot.unreadable_dirs.is_empty());
+        assert_eq!(snapshot.checked_dirs.len(), 2);
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(!is_warn);
+        assert!(line.contains("本地技能集为空"), "{line}");
+    }
+
+    #[test]
+    fn doctor_file_in_place_of_skill_dir_warns() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let not_a_dir = base.path().join("not-a-dir");
+        std::fs::write(&not_a_dir, "x").expect("write file");
+        let snapshot = snapshot_skill_hooks(Some(&not_a_dir), &base.path().join("missing"));
+        assert_eq!(snapshot.unreadable_dirs, vec![not_a_dir]);
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(is_warn, "目录不可读必须 warn，不假装 0 个正常: {line}");
+        assert!(line.contains("目录不可读"), "{line}");
+    }
+
+    #[test]
+    fn doctor_dangerous_allow_empty_means_default_deny() {
+        let line = dangerous_allow_line(&[]);
+        assert!(line.contains("默认拒绝 bash_exec"), "{line}");
+        let blank = dangerous_allow_line(&[String::new(), "  ".to_string()]);
+        assert!(blank.contains("默认拒绝 bash_exec"), "{blank}");
+    }
+
+    #[test]
+    fn doctor_dangerous_allow_lists_granted_tools() {
+        let line = dangerous_allow_line(&["bash_exec".to_string(), "  file_write ".to_string()]);
+        assert!(line.contains("bash_exec"), "{line}");
+        assert!(line.contains("file_write"), "{line}");
+        assert!(!line.contains("  file_write "), "条目应 trim: {line}");
+        assert!(line.contains("其余危险工具默认拒绝"), "{line}");
+    }
 }

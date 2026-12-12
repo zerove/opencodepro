@@ -143,6 +143,24 @@ impl TeamCheckpointOptions {
     }
 }
 
+/// 组装单机团队路径的工具轨权限检查器（与桥接路径同口径）：
+/// 配置 `tool_allow_dangerous` 中的工具名作为显式 `Allow` 规则，排在
+/// 默认危险工具 `Deny` 之前；`auto_approve`（CLI `--yes`）仅放行 `Ask`
+/// 判定，不绕过 `Deny`（含默认危险工具 deny）。
+pub fn build_team_permission_checker(
+    config: &sisyphus_types::Config,
+    auto_approve: bool,
+) -> crate::tools::permissions::PermissionChecker {
+    crate::tools::permissions::PermissionChecker::with_default_dangerous_deny(
+        config
+            .tool_allow_dangerous
+            .iter()
+            .map(|p| (p.clone(), sisyphus_tools_core::Permission::Allow))
+            .collect(),
+    )
+    .with_auto_approve(auto_approve)
+}
+
 pub async fn run_team_with_config(
     goal: String,
     context: Option<String>,
@@ -150,6 +168,8 @@ pub async fn run_team_with_config(
     max_concurrent: usize,
     team_config: sisyphus_tools_agent::team_config::TeamConfig,
     checkpoint_options: TeamCheckpointOptions,
+    app_config: sisyphus_types::Config,
+    auto_approve: bool,
 ) -> Result<()> {
     let _ = max_concurrent;
     use crate::tools::agent_registry::AgentRegistry;
@@ -157,7 +177,6 @@ pub async fn run_team_with_config(
     use crate::tools::llm::DynamicLlmClient;
     use crate::tools::metis::{DummyLlmClient, LlmClient};
     use crate::tools::team::{TeamGoal, TeamOrchestrator};
-    use sisyphus_types::Config;
     use std::collections::HashSet;
     use std::sync::{Arc, RwLock};
     use uuid::Uuid;
@@ -169,7 +188,10 @@ pub async fn run_team_with_config(
     println!("⚙️  执行策略: {}", team_config.strategy);
 
     // 用选中的代理构建注册表
-    let config = Arc::new(RwLock::new(Config::default()));
+    // 调用方传入的全局配置（--config/env 已解析）：既供 LLM 客户端读取端点，
+    // 也供下方 permission_checker 读 tool_allow_dangerous，不再用默认配置覆盖。
+    let permission_checker = Arc::new(build_team_permission_checker(&app_config, auto_approve));
+    let config = Arc::new(RwLock::new(app_config));
     let llm_client = Arc::new(DynamicLlmClient::new(config));
     let registry = Arc::new(AgentRegistry::new(llm_client.clone()));
 
@@ -243,10 +265,9 @@ pub async fn run_team_with_config(
         llm_client: dummy_llm,
         feedback_store: feedback,
         file_mutation_sink,
-        // 默认装载工具轨权限检查：危险工具 deny，显式规则可覆盖。
-        permission_checker: Some(Arc::new(
-            crate::tools::permissions::PermissionChecker::default_checked(),
-        )),
+        // 工具轨权限检查（与桥接路径同口径）：配置显式放行危险工具优先，
+        // --yes 仅放行 Ask 判定，Deny 仍拒绝。
+        permission_checker: Some(permission_checker),
     });
 
     // 用规划 LLM 创建编排器（共享上下文，便于工具回调与调度层统一观测）
@@ -645,9 +666,8 @@ pub async fn run_inline(
 
 /// 把已加载技能的钩子（带 hook_phase 的 trigger）注册进执行器注册表。
 /// 单机路径与桥接路径共用此逻辑，避免空注册表成为生产默认值来源。
-pub(crate) fn build_skill_hook_registry(
-    loader: &crate::tools::SkillLoader,
-) -> crate::tools::HookRegistry {
+/// doctor 只读诊断亦复用此函数统计已注册钩子数（bin 侧为独立 crate，故为 pub）。
+pub fn build_skill_hook_registry(loader: &crate::tools::SkillLoader) -> crate::tools::HookRegistry {
     let mut registry = crate::tools::HookRegistry::new();
     for skill in loader.load_all() {
         let hooks =
@@ -663,6 +683,8 @@ pub async fn run_team(
     context: Option<String>,
     agents: Option<String>,
     max_concurrent: usize,
+    app_config: sisyphus_types::Config,
+    auto_approve: bool,
 ) -> Result<()> {
     let team_config = sisyphus_tools_agent::team_config::TeamConfig::default();
     run_team_with_config(
@@ -672,14 +694,50 @@ pub async fn run_team(
         max_concurrent,
         team_config,
         TeamCheckpointOptions::default(),
+        app_config,
+        auto_approve,
     )
     .await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::build_skill_hook_registry;
+    use super::{build_skill_hook_registry, build_team_permission_checker};
     use crate::tools::{HookPhase, SkillLoader};
+    use sisyphus_types::Config;
+
+    #[test]
+    fn team_checker_without_yes_or_config_still_denies_dangerous() {
+        let checker = build_team_permission_checker(&Config::default(), false);
+        assert!(
+            checker.require("bash_exec").is_err(),
+            "无放行时危险工具必须仍被拒绝"
+        );
+        assert!(checker.require("file_read").is_ok());
+    }
+
+    #[test]
+    fn team_checker_config_allow_dangerous_overrides_default_deny() {
+        let mut cfg = Config::default();
+        cfg.tool_allow_dangerous = vec!["bash_exec".to_string()];
+        let checker = build_team_permission_checker(&cfg, false);
+        assert!(
+            checker.require("bash_exec").is_ok(),
+            "配置显式放行应优先于默认 deny"
+        );
+        assert!(
+            checker.require("exec").is_err(),
+            "未列入配置的危险工具仍应被拒绝"
+        );
+    }
+
+    #[test]
+    fn team_checker_auto_approve_does_not_bypass_deny() {
+        // --yes 语义仅放行 Ask；默认危险工具为 Deny，开启后仍拒（与 PermissionChecker 约定一致）。
+        let checker = build_team_permission_checker(&Config::default(), true);
+        assert!(checker.require("bash_exec").is_err(), "--yes 不得绕过 Deny");
+        assert!(checker.require("file_read").is_ok());
+    }
 
     #[test]
     fn skill_hooks_registered_and_triggerable() {

@@ -144,6 +144,9 @@ pub enum TeamCommands {
         ///从 --checkpoint 指定的检查点恢复，跳过已完成任务（计划与已完成结果取自检查点，goal 参数仍必填但仅用于展示）
         #[arg(short = 'r', long = "resume")]
         resume: bool,
+        /// 非交互环境下自动放行 Ask 类工具判定（跳过人工确认；显式 deny 与默认危险工具 deny 仍然拒绝，--yes 不会绕过它们；危险工具放行仍需配置 tool_allow_dangerous）
+        #[arg(long = "yes", alias = "auto-approve")]
+        yes: bool,
     },
     ///列出所有可用内置代理
     List,
