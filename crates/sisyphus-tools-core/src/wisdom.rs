@@ -21,11 +21,38 @@
 //! or LLM context window.
 
 use serde::{Deserialize, Serialize};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::fs;
 
 use crate::ToolResult;
+
+/// 同步原子写：写同目录临时文件（名带进程 id 与纳秒时间戳）后 rename 覆盖。
+///
+/// 记事条目为小文本，在异步上下文短时同步阻塞可接受，与 tools-session
+/// 现行做法一致。父目录不存在时自动创建（保持 record 既有语义）；
+/// rename 失败清理临时文件，Windows 占用时降级直写。
+fn write_atomic(path: &Path, content: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut tmp_name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    tmp_name.push(format!(".tmp-{}-{stamp}", std::process::id()));
+    let tmp_path = path.with_file_name(tmp_name);
+    std::fs::write(&tmp_path, content)?;
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        if cfg!(windows) {
+            return std::fs::write(path, content);
+        }
+        return Err(err);
+    }
+    Ok(())
+}
 
 /// All valid notepad categories.
 ///
@@ -209,13 +236,7 @@ impl NotepadManager {
     ) -> ToolResult<NotepadEntry> {
         let entry = NotepadEntry::new(category, name, content, tags);
         let path = self.entry_path(category, name);
-
-        if !path.exists() {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent).await?;
-            }
-        }
-        fs::write(&path, entry.to_markdown()).await?;
+        write_atomic(&path, entry.to_markdown().as_bytes())?;
         Ok(entry)
     }
 
@@ -567,6 +588,62 @@ mod tests {
             entry.content,
             "new
 "
+        );
+    }
+
+    #[tokio::test]
+    async fn test_record_roundtrip_no_temp_residue_and_overwrite() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mgr = NotepadManager::new(dir.path());
+        mgr.record(
+            NotepadCategory::Patterns,
+            "atomic_fact",
+            "first body",
+            vec!["atomic".into()],
+        )
+        .await
+        .unwrap();
+        let got = mgr
+            .get(NotepadCategory::Patterns, "atomic_fact")
+            .await
+            .unwrap()
+            .expect("recorded entry");
+        assert_eq!(got.content, "first body\n");
+        assert_eq!(got.tags, vec!["atomic"]);
+        let cat_dir = dir.path().join("patterns");
+        let names: Vec<_> = std::fs::read_dir(&cat_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["atomic_fact.md"],
+            "不应残留临时文件，实际: {names:?}"
+        );
+        mgr.record(
+            NotepadCategory::Patterns,
+            "atomic_fact",
+            "second body",
+            vec![],
+        )
+        .await
+        .unwrap();
+        let got = mgr
+            .get(NotepadCategory::Patterns, "atomic_fact")
+            .await
+            .unwrap()
+            .expect("overwritten entry");
+        assert_eq!(got.content, "second body\n");
+        let names: Vec<_> = std::fs::read_dir(&cat_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["atomic_fact.md"],
+            "覆盖后不应残留临时文件，实际: {names:?}"
         );
     }
 

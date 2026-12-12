@@ -74,7 +74,7 @@ impl FeedbackStore {
 
         let json = serde_json::to_string_pretty(&feedbacks).map_err(std::io::Error::other)?;
 
-        fs::write(path, json).await?;
+        atomic_write(&path, json).await?;
         Ok(())
     }
 
@@ -150,4 +150,37 @@ impl FeedbackStore {
 
         Ok(filtered)
     }
+}
+
+/// 原子写：同目录临时文件写满后 rename 覆盖目标，失败清理临时文件。
+///
+/// Windows 上目标被占用时 rename 可能失败（占用 / 已存在），降级为直写目标
+/// （与旧行为一致，不比改造前更差）。父目录须已存在（保持 `save_feedback`
+/// 现行为：调用方先建父目录）。
+async fn atomic_write<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> std::io::Result<()> {
+    let path = path.as_ref();
+    let contents = contents.as_ref();
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("feedback.json");
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}-{nanos}", std::process::id()));
+
+    let write_result = async {
+        fs::write(&tmp_path, contents).await?;
+        match fs::rename(&tmp_path, path).await {
+            Ok(()) => Ok(()),
+            Err(rename_err) if cfg!(target_os = "windows") => {
+                let _ = fs::remove_file(&tmp_path).await;
+                fs::write(path, contents).await.map_err(|_| rename_err)
+            },
+            Err(e) => Err(e),
+        }
+    }
+    .await;
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp_path).await;
+    }
+    write_result
 }

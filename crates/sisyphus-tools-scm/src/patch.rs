@@ -1,4 +1,5 @@
 use sisyphus_tools_core::ToolResult;
+use std::io::Write;
 use std::path::Path;
 
 /// A single hunk in a unified diff.
@@ -46,10 +47,76 @@ pub fn apply_patch(path: &Path, patch_content: &str) -> ToolResult<Vec<String>> 
 
     let content = std::fs::read_to_string(path).map_err(sisyphus_tools_core::ToolError::Io)?;
     let result = apply_hunks(&content, &hunks)?;
-    std::fs::write(path, &result).map_err(sisyphus_tools_core::ToolError::Io)?;
+    write_atomic(path, &result)?;
     modified.push(path.to_string_lossy().to_string());
 
     Ok(modified)
+}
+
+/// Write `content` to `path` atomically: write a temp file in the same
+/// directory (pid + nanosecond timestamp, so concurrent writers and
+/// leftover temps do not collide), then rename it over `path`. Rename
+/// within one directory is atomic on POSIX, so a crash mid-write can
+/// never leave a half-written target file. On any failure the temp
+/// file is removed and the error keeps the `ToolError::Io` mapping.
+///
+/// On Windows a rename over an occupied destination fails instead of
+/// replacing it, so there we fall back to a direct write (the previous
+/// behaviour) and still clean up the temp file.
+fn write_atomic(path: &Path, content: &str) -> ToolResult<()> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let parent =
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let base_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "patch-target".to_string());
+    let pid = std::process::id();
+
+    // CreateNew guards against colliding with a live writer's temp file.
+    let (temp_path, mut temp_file) = loop {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let temp_path = parent.join(format!(".{base_name}.tmp-{pid}-{nanos}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&temp_path) {
+            Ok(file) => break (temp_path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(sisyphus_tools_core::ToolError::Io(e)),
+        }
+    };
+
+    // Write fully, then close before renaming (required on Windows).
+    let write_result = temp_file
+        .write_all(content.as_bytes())
+        .and_then(|()| temp_file.flush())
+        .map_err(sisyphus_tools_core::ToolError::Io);
+    drop(temp_file);
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(e);
+    }
+
+    match std::fs::rename(&temp_path, path) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            #[cfg(windows)]
+            {
+                let _ = &rename_err;
+                // Destination may be held open by another process, which
+                // makes rename-over fail on Windows; degrade to a direct
+                // write, then drop the temp file either way.
+                let fallback =
+                    std::fs::write(path, content).map_err(sisyphus_tools_core::ToolError::Io);
+                let _ = std::fs::remove_file(&temp_path);
+                return fallback;
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = std::fs::remove_file(&temp_path);
+                Err(sisyphus_tools_core::ToolError::Io(rename_err))
+            }
+        },
+    }
 }
 
 /// Parse a unified-diff string into hunks.  Ignores header lines.
@@ -295,6 +362,65 @@ mod tests {
 
         let content = fs::read_to_string(&file_path).unwrap();
         assert_eq!(content, "fn main() {\n    new_fn();\n}\n");
+    }
+
+    fn sorted_dir_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn test_apply_patch_atomic_write_no_temp_residue() {
+        let dir = TempDir::new().unwrap();
+        let file_path = dir.path().join("target.rs");
+        fs::write(&file_path, "fn main() {\n    old_fn();\n}\n").unwrap();
+
+        let patch = "\
+--- a/target.rs
++++ b/target.rs
+@@ -1,3 +1,3 @@
+ fn main() {
+-    old_fn();
++    new_fn();
+ }
+"
+        .to_string();
+        let result = apply_patch(&file_path, &patch).unwrap();
+        assert_eq!(result, vec![file_path.to_string_lossy().into_owned()]);
+
+        let content = fs::read_to_string(&file_path).unwrap();
+        assert_eq!(content, "fn main() {\n    new_fn();\n}\n");
+        // The rename consumed the temp file: only the target remains.
+        assert_eq!(sorted_dir_names(dir.path()), vec!["target.rs"]);
+    }
+
+    #[test]
+    fn test_apply_patch_mismatch_leaves_file_unchanged() {
+        let dir = TempDir::new().unwrap();
+        let file_path = dir.path().join("target.rs");
+        let original = "line1\nold\n";
+        fs::write(&file_path, original).unwrap();
+
+        // Context line does not match the file, so no hunk applies.
+        let patch = "\
+--- a/target.rs
++++ b/target.rs
+@@ -1,2 +1,2 @@
+ missing-context
+-old
++new
+"
+        .to_string();
+        let result = apply_patch(&file_path, &patch);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("mismatch"));
+
+        assert_eq!(fs::read_to_string(&file_path).unwrap(), original);
+        assert_eq!(sorted_dir_names(dir.path()), vec!["target.rs"]);
     }
 
     #[test]

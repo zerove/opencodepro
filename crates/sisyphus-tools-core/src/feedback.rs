@@ -465,4 +465,84 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn test_save_twice_roundtrip_no_tmp_residue() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = FeedbackStore::new(tmp.path());
+
+        store
+            .save_feedback(sample_feedback(
+                "agent_atomic",
+                "req-1",
+                "out-1",
+                "corr-1",
+                vec!["t1"],
+            ))
+            .await
+            .expect("first save");
+        store
+            .save_feedback(sample_feedback(
+                "agent_atomic",
+                "req-2",
+                "out-2",
+                "corr-2",
+                vec!["t2"],
+            ))
+            .await
+            .expect("second save");
+
+        let loaded = store.load_all_for_agent("agent_atomic").await.expect("load after two saves");
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].original_request, "req-1");
+        assert_eq!(loaded[0].original_output, "out-1");
+        assert_eq!(loaded[0].corrected_output, "corr-1");
+        assert_eq!(loaded[0].tags, vec!["t1".to_string()]);
+        assert_eq!(loaded[1].original_request, "req-2");
+        assert_eq!(loaded[1].original_output, "out-2");
+        assert_eq!(loaded[1].corrected_output, "corr-2");
+        assert_eq!(loaded[1].tags, vec!["t2".to_string()]);
+
+        let mut names: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["agent_atomic.json".to_string()],
+            "无临时文件残留"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_save_on_corrupt_file_errors_and_preserves_original() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = FeedbackStore::new(tmp.path());
+        let corrupt = b"{ not valid json";
+        std::fs::write(tmp.path().join("agent_corrupt.json"), corrupt).expect("seed corrupt file");
+
+        let result = store
+            .save_feedback(sample_feedback(
+                "agent_corrupt",
+                "req",
+                "out",
+                "corr",
+                vec![],
+            ))
+            .await;
+        assert!(result.is_err(), "损坏文件时 save 应报错: {result:?}");
+
+        // 如实断言现行行为：load 同样 Err，不在此预设修法。
+        assert!(store.load_all_for_agent("agent_corrupt").await.is_err());
+
+        let after = std::fs::read(tmp.path().join("agent_corrupt.json")).expect("read after");
+        assert_eq!(after, corrupt, "原文件不变");
+        let residue: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|n| n.contains(".tmp."))
+            .collect();
+        assert!(residue.is_empty(), "无临时残留: {residue:?}");
+    }
 }
