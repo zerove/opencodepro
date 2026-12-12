@@ -3,10 +3,6 @@
 # 新增条目等于承认漂移，必须在提交说明里给出收敛计划。
 crates/sisyphus-bridge/src/http/handlers.rs::approve_proposal_handler
 crates/sisyphus-bridge/src/http/handlers.rs::reject_proposal_handler
-crates/sisyphus-cli/src/build.rs::run_build
-crates/sisyphus-cli/src/build.rs::run_check
-crates/sisyphus-cli/src/tui/background.rs::spawn_fetch_available_skills
-crates/sisyphus-cli/src/tui/background.rs::spawn_fetch_installed_skills
 crates/sisyphus-cli/src/tui/theme.rs::dark
 crates/sisyphus-cli/src/tui/theme.rs::light
 crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist

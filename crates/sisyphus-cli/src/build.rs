@@ -81,21 +81,7 @@ pub fn run_check(
     let backend = resolve_backend(lang.as_deref(), dir)?;
     let dir_ref = cwd_or_current(cwd);
     let out = backend.check(package.as_deref(), all, dir_ref.as_deref())?;
-    if out.success {
-        println!("Check passed (no errors).");
-    } else {
-        println!("Check FAILED:");
-    }
-    print_diags("Errors", &out.errors);
-    print_diags("Warnings", &out.warnings);
-    if !out.success {
-        anyhow::bail!(
-            "{} error(s), {} warning(s)",
-            out.errors.len(),
-            out.warnings.len()
-        );
-    }
-    Ok(())
+    report_build_outcome(&out, "Check passed (no errors).", "Check FAILED:")
 }
 
 /// Run build.
@@ -109,10 +95,18 @@ pub fn run_build(
     let backend = resolve_backend(lang.as_deref(), dir)?;
     let dir_ref = cwd_or_current(cwd);
     let out = backend.build(package.as_deref(), release, dir_ref.as_deref())?;
+    report_build_outcome(&out, "Build succeeded.", "Build FAILED:")
+}
+
+fn report_build_outcome(
+    out: &crate::tools::build::BuildOutput,
+    success_message: &str,
+    failure_message: &str,
+) -> Result<()> {
     if out.success {
-        println!("Build succeeded.");
+        println!("{success_message}");
     } else {
-        println!("Build FAILED:");
+        println!("{failure_message}");
     }
     print_diags("Errors", &out.errors);
     print_diags("Warnings", &out.warnings);
