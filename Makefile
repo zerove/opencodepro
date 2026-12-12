@@ -448,8 +448,22 @@ audit-links:
 	@$(AUDIT_BIN) links
 	@$(AUDIT_BIN) links --self-check
 
+# 重复实现扫描（AST 指纹，ratchet 基线）：函数体规范化后跨文件同指纹判为
+# 重复实现（如历史 resolve_backend 多副本形态）。既存重复登记在
+# scripts/dup_baseline.txt（只减不增）：基线外新重复组、或已登记组混入
+# 新成员（漂移前兆）直接失败；基线过期成员提示收缩。收敛重复后运行
+# `make audit-dup-scan-update` 重生成基线。advisory 起步：登记存量后
+# 退出码只对增量变红，不对既存技术债变红。
+audit-dup-scan:
+	@$(AUDIT_BIN) dup-scan
+	@$(AUDIT_BIN) dup-scan --self-check
+
+# 收缩重复基线：仅在确已收敛重复（或经评审接受的正当重复登记）时运行。
+audit-dup-scan-update:
+	@$(AUDIT_BIN) dup-scan --update-baseline
+
 # 全部结构审计（不需编译）
-audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool
+audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links audit-dup-scan todo-audit audit-todo-semantic audit-llm-spawns version-tool
 
 # 版本 bump 脚本的判别用例。版本号在仓库里出现上百处（28 个 [package]
 # version + 内部 path 依赖约束；精确计数以脚本输出为准），手改必漏；而脚本
@@ -459,7 +473,7 @@ version-tool:
 	@$(AUDIT_BIN) bump-version --check
 	@$(AUDIT_BIN) bump-version --self-check
 
-.PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
+.PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links audit-dup-scan audit-dup-scan-update todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
 
 # 统一 bump workspace 版本号（[package] version + 内部 path 依赖约束）。
 # 先 --dry-run 看改动，再实际写入，最后 `make release-check` 复核。

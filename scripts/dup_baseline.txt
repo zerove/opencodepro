@@ -1,0 +1,42 @@
+# 重复实现基线（AST 指纹分组，scripts/dup_scan 经 sisyphus-audit dup-scan 维护）。
+# 只减不增：收敛一处重复后运行 `make audit-dup-scan-update` 重生成本文件；
+# 新增条目等于承认漂移，必须在提交说明里给出收敛计划。
+crates/sisyphus-bridge/src/http/handlers.rs::approve_proposal_handler
+crates/sisyphus-bridge/src/http/handlers.rs::reject_proposal_handler
+crates/sisyphus-cli/src/build.rs::run_build
+crates/sisyphus-cli/src/build.rs::run_check
+crates/sisyphus-cli/src/tui/background.rs::spawn_fetch_available_skills
+crates/sisyphus-cli/src/tui/background.rs::spawn_fetch_installed_skills
+crates/sisyphus-cli/src/tui/theme.rs::dark
+crates/sisyphus-cli/src/tui/theme.rs::light
+crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist
+crates/sisyphus-core/src/tests.rs::test_execute_goal_streaming_blocks_when_critical_flaws_persist
+crates/sisyphus-mem/src/sql_store.rs::list_keys_with_prefix
+crates/sisyphus-mem/src/store.rs::insert_experience_full
+crates/sisyphus-mem/src/store.rs::list_keys_with_prefix
+crates/sisyphus-mem/src/store.rs::record_experience
+crates/sisyphus-roadmap/src/milestone_generator_tests.rs::setup_manager
+crates/sisyphus-roadmap/src/strategic_reflection.rs::setup_manager
+crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_tool_not_matching_agent_fails
+crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_unknown_agent_fails
+crates/sisyphus-tools-audit/src/doc_counts.rs::walk
+crates/sisyphus-tools-audit/src/ignored.rs::rglob_rs
+crates/sisyphus-tools-audit/src/links.rs::walk
+crates/sisyphus-tools-audit/src/orphans.rs::rglob_rs
+crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_errors
+crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_with_ansi_colors
+crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_empty_args
+crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_unmapped_tool_passes_through
+crates/sisyphus-tools-llm/src/http_client.rs::retry_policy_env_var_parses_correctly
+crates/sisyphus-tools-llm/src/http_client.rs::tls_roots_env_var_parses_correctly
+crates/sisyphus-tools-llm/src/llm/dynamic.rs::get_params_for
+crates/sisyphus-tools-llm/src/llm/dynamic.rs::get_params_for_category
+crates/sisyphus-tools-llm/src/provider.rs::test_anthropic_provider_new
+crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_limited
+crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient
+crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
+crates/sisyphus-tools-session/src/collaboration.rs::save
+evals/golden_sop/recall_benchmark.rs::jaccard_ranking
+evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
+webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body
+webui/src/lib.rs::test_htmx_skill_install_accepts_form_encoded_body

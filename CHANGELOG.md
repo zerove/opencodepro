@@ -74,6 +74,8 @@
 - **10.3 podman/docker 实测路径**（2026-11-22）：新增 `TODO 10.3: podman/docker 环境验证` 与 `10.3: 3 节点 Docker Compose 真实实测`；本环境守护进程权限不足，`docker-compose.cluster.yml` 头注含手动实测命令（`docker network disconnect/connect` 模拟分区）；语义验证由 in-process 测试兜底（`cluster_integration.rs::test_three_node_experience_sync_converges`、`test_three_node_partition_recovery_catches_up`）
 - **9.3.2 Fuzz/Proptest 扩展**（2026-11-22）：sandbox `SchemaValidator` 新增 array/required/unicode-maxLength/任意字节边界 proptest；bridge 新增 `fuzz_payloads`（6 HTTP serde + 4 gRPC prost decode 任意字节不 panic）。
 - **9.3.1 Mutation Testing（sisyphus-mem/vector_memory）**（2026-11-22）：`cargo mutants -p sisyphus-mem -f crates/sisyphus-mem/src/vector_memory.rs` 45 mutants → 40 caught / 1 missed / 4 unviable（原 8 missed）；新增 session_prefix/cosine/matches_filter 针对性测试。
+- **重复实现扫描门禁（AST 指纹）**（2026-12-12）：`sisyphus-audit dup-scan` + `make audit-dup-scan` + CI `audit-sources`。此前被否决的正则 + 字节比对抓不住「复制后各自加注释」的真实漂移形态（状态报告 6.1）；新门禁用 `syn` 解析函数体、规范化 token 流分组（注释在 AST 层天然消失、标识符与字面量归一），阈值 120 tokens、四行样板与测试样板出局，存量登记在 `scripts/dup_baseline.txt`（ratchet）。实测 20 组登记内重复（含自检四类判别用例：复制加注释、改名、结构不同、阈值以下）。
+- **视觉结构化输出登记为待办**（2026-12-12）：TODO 阶段 2 新增未勾选条目 `#visual-structured-output`：`HttpVlmProvider::analyze_image` 未定义输出模式（schema）、`detected_elements` 恒为空；端到端验证需真实视觉模型服务，暂不实施。
 
 ### Fixed
 - **反熵拨号分页无进展护栏**（2026-12-12）：服务端 `more` 恒真而游标不前进时，拨号方按原逻辑会用同一游标无限重发同一页（同步永久卡住，与 `page_size = 0` 死循环同构）。新增共用纯函数 `paging_makes_progress`（空串、原地不动或后退游标判停页），`fallback.rs` 与 `service.rs` 两处分页循环接入；配套 `test_paging_makes_progress_guard` 7 断言、集成 `drain_sync` 同口径断言（15/15 通过）。

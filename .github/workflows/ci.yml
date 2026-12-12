@@ -126,6 +126,16 @@ jobs:
         run: |
           "$AUDIT_BIN" llm-spawns
           "$AUDIT_BIN" llm-spawns --self-check
+      # 重复实现扫描（AST 指纹）：复制后各自加注释的漂移形态字节比对抓不住，
+      # 正则方案（状态报告 6.1）据此被否决；本步用 syn 规范化函数体分组。
+      # 存量重复登记在 scripts/dup_baseline.txt（ratchet，只减不增），
+      # 基线外的新重复组与旧组混入新成员直接拦截。
+      - name: Audit duplicated implementations (AST)
+        env:
+          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
+        run: |
+          "$AUDIT_BIN" dup-scan
+          "$AUDIT_BIN" dup-scan --self-check
       # 文档计数门禁（ADR-021 决策 4）：活文档里不写会漂移的测试计数。
       # 这类缺陷没有任何测试会变红——文档写着「116 passed」，代码加到 140
       # 也照样全绿。落地前仓库里同一件事并存两种数（`quality_record`

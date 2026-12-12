@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand};
 use sisyphus_tools_audit::{
-    audit_doc_counts, audit_docker_release, audit_dockerfile, audit_ignored, audit_links,
-    audit_llm_spawns, audit_orphans, audit_test_global_state, audit_test_paths, audit_todo,
-    audit_todo_semantic, audit_version, audit_workflows, bump_version,
+    audit_doc_counts, audit_docker_release, audit_dockerfile, audit_dup_scan, audit_ignored,
+    audit_links, audit_llm_spawns, audit_orphans, audit_test_global_state, audit_test_paths,
+    audit_todo, audit_todo_semantic, audit_version, audit_workflows, bump_version,
 };
 use std::path::PathBuf;
 
@@ -189,6 +189,21 @@ enum Commands {
         self_check: bool,
     },
 
+    /// Audit duplicated function bodies via AST fingerprint (baseline-ratcheted)
+    DupScan {
+        /// Run self-check on known samples
+        #[arg(long)]
+        self_check: bool,
+
+        /// Output results as JSON
+        #[arg(long)]
+        json: bool,
+
+        /// Regenerate scripts/dup_baseline.txt from current scan (shrink-only discipline)
+        #[arg(long)]
+        update_baseline: bool,
+    },
+
     /// Run all audits (used by `make audit`)
     All {
         /// Output results as JSON
@@ -280,6 +295,14 @@ fn main() -> anyhow::Result<()> {
             let result = audit_workflows(self_check)?;
             std::process::exit(result);
         },
+        Commands::DupScan {
+            self_check,
+            json,
+            update_baseline,
+        } => {
+            let result = audit_dup_scan(self_check, json, update_baseline)?;
+            std::process::exit(result);
+        },
         Commands::All { json } => {
             let mut all_passed = true;
 
@@ -309,6 +332,7 @@ fn main() -> anyhow::Result<()> {
             run_audit!("Version", audit_version);
             run_audit!("Doc Counts", audit_doc_counts);
             run_audit!("Links", |sc, j| audit_links(sc, j, false));
+            run_audit!("Dup Scan", |sc, j| audit_dup_scan(sc, j, false));
 
             if all_passed {
                 println!("\n=== ALL AUDITS PASSED ===");

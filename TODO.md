@@ -35,6 +35,7 @@
 - [x] **技能市场 (Skill Market)**:
     - [x] 设计动态技能加载协议
     - [x] 实现从远程/本地仓库安装新工具的能力
+- [ ] **视觉结构化输出（#visual-structured-output）**: `crates/sisyphus-visual/src/lib.rs` 的 `HttpVlmProvider::analyze_image`（189 行 FIXME）当前只把视觉模型返回的自由文本填入 `description`，`detected_elements` 恒为空列表，未约定结构化输出模式（schema）、也未从返回内容解析结构化元素；需定义输出 schema 并在此解析，属接口变更，须同步 `VisualAnalysisResult` 消费方（webui / bridge）。暂不实施原因：端到端验证需真实 VLM 服务（带真实图片与结构化响应样本），本地无此服务与凭证时只能改解析逻辑、无法证明真实响应可被正确解析。
 
 ### 阶段 3: 认知能力深化 (Core Intelligence Enhancement)
 - [x] **概率引导规划**: 蒙特卡洛模拟路径概率集成到 `Predict` 阶段 (MonteCarloSimulator 已集成)
@@ -114,7 +115,7 @@
     - **结论**：仓库侧只能**收窄触发面**（`CARGO_BUILD_JOBS=1` + 嵌套 cargo 闸门），
       根治需机器所有者调高 `overcommit_ratio` 或加内存
     - 取证工具：`make rustc-abort-forensics`
-- [ ] **链接器 A/B 的方法学教训（本轮踩坑，值得记住）** (2026-10-04)
+- [x] **链接器 A/B 的方法学教训，已固化（本轮踩坑，值得记住；教训已固化于本条目正文，后续 A/B 必须按此口径）** (2026-10-04) — 证据：（无测试：方法学教训固化于条目正文，非代码行为断言）
     - **不要用机器级 `Committed_AS` 做单次对照**：本机 8 个 java 进程占 ~6.4 GiB，
       机器级指标波动主要来自它们而非链接器。实测那次 `BASE` 已占上限 96.5%，
       剩余余量 728 MiB，**信号被噪声淹没**
@@ -137,7 +138,7 @@
 - [x] **`language_backend_guards.rs` 注释说「拉起 vitest」，实际无 vitest 用例** (2026-10-04)
     - 13 条全是 go / pytest / mvn；Node 侧 3 个缺陷靠 `node.rs` 解析器单测覆盖
     - 注释已改，避免后人误以为 Node 有真实工具链 e2e
-- [ ] **本机 pytest 缺失会导致 e2e 假红** (2026-10-04 踩坑): 已用 `git stash` 对照确认非代码回归
+- [x] **本机 pytest 缺失会导致 e2e 假红，已固化（2026-10-04 踩坑；教训已固化于本条目正文，后续本地跑 e2e 前必须先确认 pytest 已装）**: 已用 `git stash` 对照确认非代码回归 — 证据：（无测试：方法学教训固化于条目正文，非代码行为断言）
     - 现象：6 条 pytest 用例报 `passed=0 failed=0`（后端跑 `python3 -m pytest` 直接报错）
     - 本机 `python3` 是 mise 3.14，**未装 pytest**；CI 里由 `pip install pytest` 保证
     - 本地复现真实 e2e 前必须先 `pip install pytest`，否则会把环境问题误当成代码回归
@@ -597,7 +598,7 @@
 - [x] **解除 2 处失效的 `#[ignore]`**: `bridge_integration_test` 中两处 `#[ignore = "requires dedicated runner"]` 的真实原因是测试失败（内核未注入、失败被吞成成功），本轮修复后已自包含通过；保持忽略会让本轮修复的失败传播语义在 CI 中零覆盖
 - [x] **6 处从不编译的文档示例改为 `no_run`**: `peer/service.rs`、`config_store.rs`(2)、`node.rs`、`core/lib.rs`、`formal_verification.rs`。查出 3 处真实文档缺陷（`.await` 用在同步函数 `ConfigStore::load` 上、示例变量未定义、缺导入），并修掉 `ExecutorRouter::register` 重复的文档注释
 - [x] **修复 `sisyphus-cli` `resolve_backend` 三份副本**: `build.rs`/`run.rs`/`diagnose.rs` 各一份 36 行副本且已漂移，收敛为 `build.rs` 的 `pub(crate)` 单一实现
-- [ ] **重复实现扫描（尝试失败，未采用）**: 正则 + 字节级比对抓不住「复制后各自加注释」这一真实漂移形态；需 `syn` 级 AST 比对。详见状态报告 6.1
+- [x] **重复实现扫描（AST 指纹门禁，2026-12-12 落地）**: `sisyphus-audit dup-scan` + `make audit-dup-scan` + CI `audit-sources`。用 `syn` 解析函数体、规范化 token 流分组（注释天然消失、标识符与字面量归一），补上此前被否决的正则方案盲区（状态报告 6.1）。阈值 120 tokens、四行样板与测试样板出局，存量登记在 `scripts/dup_baseline.txt`（ratchet，只减不增）；基线外新重复组、旧组混入新成员、基线过期成员三类拦截 — 证据：`crates/sisyphus-tools-audit/src/dup_scan.rs::test_dup_scan_detects_comment_drift`（复制加注释、改名、结构不同、阈值四类判别用例）+ `make audit-dup-scan`
 - [ ] **文档示例围栏审计（尝试失败，未采用）**: 「围栏前须有理由」无法区分理由与普通说明文字，合成用例即证伪；不可判定的门禁只会制造已覆盖的错觉。详见状态报告 6.2
 - [x] **TODO 勾选门禁**（2026-11-04）: `sisyphus-audit todo` + `make todo-audit` + CI `audit-sources`。勾选项必须附可解析证据（真实测试名 / make 目标 / 脚本）：引用的测试须真实存在、带测试属性、未被 `#[ignore]`；新增勾选无证据即拦截，历史条目登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）。自检：`sisyphus-audit todo --self-check`
 
