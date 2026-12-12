@@ -19,6 +19,7 @@ mod widgets;
 
 use crate::permission::CliPermission;
 pub(crate) use app::{App, DevFocus, LogEntry, Mode, ToastKind, View};
+pub use background::dev_checkpoint_dir;
 pub(crate) use event::handle_event;
 pub(crate) use render::ui;
 

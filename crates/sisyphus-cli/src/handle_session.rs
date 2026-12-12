@@ -73,10 +73,34 @@ pub(crate) async fn handle_session(sub: &SessionCommands, session_db: &Path) -> 
             );
         },
         SessionCommands::Continue { id } => {
-            let session = sisyphus_cli::tools::session_continue(session_db, id)?;
+            let resumed = sisyphus_cli::tools::session_continue_with_checkpoint(session_db, id)?;
+            let session = &resumed.session;
             println!(
                 "Continued session {} — {} messages",
                 session.id, session.message_count
+            );
+            match &resumed.checkpoint {
+                Some(cp) => println!(
+                    "Checkpoint: restored to message {}/{} at {}",
+                    cp.last_message_idx,
+                    session.messages.len(),
+                    cp.timestamp
+                ),
+                None => println!("Checkpoint: none (no completed turn saved yet)"),
+            }
+        },
+        SessionCommands::Checkpoint { id } => {
+            // 手动落检查点：助手回合结束时已自动保存，此入口供脚本在关键点
+            // 显式建立可恢复点（下标取保存时真实消息数）。
+            sisyphus_cli::tools::session_save_checkpoint(
+                session_db,
+                id,
+                std::collections::HashMap::new(),
+            )?;
+            let cp = sisyphus_cli::tools::session_load_checkpoint(session_db, id)?;
+            println!(
+                "Checkpoint saved for session {} — restored to message {} at {}",
+                id, cp.last_message_idx, cp.timestamp
             );
         },
         SessionCommands::Undo { id } => {

@@ -464,7 +464,22 @@ pub fn session_delete(path: &Path, id: &str) -> ToolResult<()> {
     store.save(path)
 }
 
+/// 续接结果：会话本体与（若存在）其检查点。
+///
+/// `checkpoint` 为在续接时真正读回的落盘检查点；无检查点时为 `None`。
+/// 调用方应据 `checkpoint.last_message_idx` 定位恢复点，而非仅刷新时间戳。
+#[derive(Debug, Clone)]
+pub struct SessionContinueResult {
+    pub session: Session,
+    pub checkpoint: Option<SessionCheckpoint>,
+}
+
 /// Append a message to a session.
+///
+/// 回合结束语义：一轮对话 = 用户消息 + 助手回复。助手消息落盘后视为本轮
+/// 完成，在此保存检查点（下标 = 当前消息数，元数据含触发角色），续接方
+/// 可据此定位到本轮末尾。用户/系统消息只让已有检查点失效（恢复已消费），
+/// 不触发全量写入，避免每条消息都写检查点。
 pub fn session_add_message(
     path: &Path,
     id: &str,
@@ -490,6 +505,13 @@ pub fn session_add_message(
     session.updated_at = now_iso();
     let result = session.clone();
     store.save(path)?;
+    // 回合结束才写检查点：仅助手回复落盘后触发（见函数文档的回合语义）。
+    // 写失败不回滚已落盘消息，但向上报错让调用方知晓恢复点未建立。
+    if role == "assistant" {
+        let mut meta = HashMap::new();
+        meta.insert("trigger_role".to_string(), role.to_string());
+        session_save_checkpoint(path, id, meta)?;
+    }
     Ok(result)
 }
 
@@ -525,13 +547,23 @@ pub fn session_fork(path: &Path, id: &str, new_name: &str) -> ToolResult<Session
 
 /// Continue a session — refresh `updated_at` so it sorts first in `session_list`.
 ///
-/// 注意：这不是断点恢复。若存在检查点，仅告警并返回完整历史；
-/// 按检查点下标截断/标注未完成消息尚未实现，调用方不要据此假设
-/// 已跳过已完成消息。
+/// 续接语义：保留刷新时间戳行为以便列表排序，同时真正读回落盘检查点
+/// 返回给调用方（见 [`session_continue_with_checkpoint`]）；本函数仅丢弃
+/// 检查点结果，适合不需要定位恢复点的旧调用方。
 pub fn session_continue(path: &Path, id: &str) -> ToolResult<Session> {
-    if session_load_checkpoint(path, id).is_ok() {
-        tracing::warn!("Session {id} has an existing checkpoint. Recovery may be needed.");
-    }
+    Ok(session_continue_with_checkpoint(path, id)?.session)
+}
+
+/// 续接并带回检查点：刷新 `updated_at` 后返回会话与真正读回的检查点。
+///
+/// 检查点不存在返回 `checkpoint: None`；存在时其 `last_message_idx` 为
+/// 保存时会话的真实消息数（见 [`session_save_checkpoint`]），调用方据此
+/// 知晓「已有完整历史到第几条」。不截断会话消息（续接 ≠ 回放）。
+pub fn session_continue_with_checkpoint(
+    path: &Path,
+    id: &str,
+) -> ToolResult<SessionContinueResult> {
+    let checkpoint = session_load_checkpoint(path, id).ok();
     let mut store = SessionStore::load_or_empty(path);
     let session = store
         .sessions
@@ -540,7 +572,10 @@ pub fn session_continue(path: &Path, id: &str) -> ToolResult<Session> {
     session.updated_at = now_iso();
     let result = session.clone();
     store.save(path)?;
-    Ok(result)
+    Ok(SessionContinueResult {
+        session: result,
+        checkpoint,
+    })
 }
 
 /// Undo the last message in a session — removes it and decrements message count.

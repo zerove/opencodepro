@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 
 use crate::commands::*;
+use sisyphus_cli::delegate;
 
 /// Handle team.
 pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
@@ -12,6 +13,8 @@ pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
             max_concurrent,
             config,
             strategy,
+            checkpoint,
+            resume,
         } => {
             // 加载配置文件 (如果提供)
             let mut team_config = if let Some(config_path) = config {
@@ -51,6 +54,10 @@ pub async fn handle_team(sub: &TeamCommands) -> Result<()> {
                 agents.clone(),
                 *max_concurrent,
                 team_config,
+                delegate::TeamCheckpointOptions {
+                    path: checkpoint.clone(),
+                    resume: *resume,
+                },
             )
             .await?;
         },
@@ -97,6 +104,8 @@ mod tests {
                 max_concurrent,
                 config,
                 strategy,
+                checkpoint,
+                resume,
             }) => {
                 assert_eq!(goal, "fix bugs");
                 assert_eq!(context, Some("project X".to_string()));
@@ -104,6 +113,8 @@ mod tests {
                 assert_eq!(max_concurrent, 2);
                 assert_eq!(config, None);
                 assert_eq!(strategy, None);
+                assert_eq!(checkpoint, None);
+                assert!(!resume);
             },
             _ => panic!("Expected Team/Run variant"),
         }

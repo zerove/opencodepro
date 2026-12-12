@@ -391,7 +391,10 @@ impl crate::tools::developer::DevApprover for DevAskApprover {
 /// 同一目标的中断与恢复必须落在同一目录（resume 才能读到 checkpoint）；
 /// 不同目标必须隔离 —— 否则 A 的 checkpoint 会被 B 覆盖，恢复 A 时按 B 的
 /// 已完成步骤跳过，造成「跳过了没做过的步骤」。
-fn dev_checkpoint_dir(goal: &str) -> std::path::PathBuf {
+///
+/// TUI（`spawn_dev_agent`）与命令行 `dev --resume` 共用同一派生规则，
+/// 保证同一目标在两种入口间中断后仍能互相恢复。
+pub fn dev_checkpoint_dir(goal: &str) -> std::path::PathBuf {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 

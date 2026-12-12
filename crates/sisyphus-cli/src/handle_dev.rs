@@ -46,6 +46,11 @@ pub(crate) async fn handle_dev(
     // token 成本维度）。`Developer` 只拿到 trait object，读不到用量。
     let llm = Arc::new(sisyphus_cli::tools::llm::DynamicLlmClient::new(config));
     let mut developer = sisyphus_cli::tools::developer::Developer::new(llm.clone());
+    // 接入检查点（与 TUI 共用按目标派生的目录）：`--resume` 才能读到上次进度，
+    // 且运行中每步落盘的中断点在下次调用时可续。此前 CLI 路径未设置目录，
+    // `--resume` 永远读不到任何检查点（静默成为从零重跑）。
+    // usage-scope: entry:cli-dev-checkpoint-dir
+    developer = developer.with_checkpoint(sisyphus_cli::tui::dev_checkpoint_dir(goal));
     // 权限闸：计划里的 RunCommand 是任意 shell，必须走统一权限体系
     // （与 TUI 的 dev 路径同一口径）。非交互环境默认拒绝 —— 自动化必须显式
     // `--yes`，否则模型可以静默执行任意命令。

@@ -294,7 +294,7 @@ pub fn cmd_time_convert(args: Value) -> Result<Vec<u8>, ToolError> {
         _ => {
             return Err(ToolError::InvalidInput(format!(
                 "Unsupported timezone: {target_tz}"
-            )))
+            )));
         },
     };
 

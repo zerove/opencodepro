@@ -697,8 +697,13 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
         }
 
         // --- Resume: load checkpoint and skip completed steps ---
+        // 检查点仅在目标与上下文一致时复用：目录被复用（例如 CLI 按目标派生目录
+        // 后目标文本微调）时，旧检查点的已完成步骤不能被当成新目标的进度跳过。
         let (plan, existing_results, mut artifacts) = if resume {
-            if let Some(cp) = self.load_checkpoint() {
+            let reusable = self
+                .load_checkpoint()
+                .filter(|cp| cp.goal == goal && cp.project_context == project_context);
+            if let Some(cp) = reusable {
                 let plan = self.plan(goal, project_context).await?;
                 (plan, cp.step_results, cp.artifacts)
             } else {
@@ -715,6 +720,13 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 Vec::new(),
             )
         };
+
+        // 计划每次由模型重新生成：检查点中当前计划不存在的 step_id 直接丢弃，
+        // 避免把上次计划的步骤结果当成当前计划的进度（幻影步骤会进最终报告）。
+        let mut existing_results = existing_results;
+        let plan_step_ids: std::collections::HashSet<usize> =
+            plan.steps.iter().map(|s| s.id).collect();
+        existing_results.retain(|r| plan_step_ids.contains(&r.step_id));
 
         // Filter out already-completed steps
         let completed_ids: std::collections::HashSet<usize> =

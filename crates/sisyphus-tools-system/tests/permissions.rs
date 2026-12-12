@@ -106,9 +106,11 @@ fn checker_require_deny() {
 
 #[test]
 fn checker_require_ask_succeeds() {
-    // In this implementation, Ask → Ok (a real system would prompt).
+    // Ask 无交互通道时 fail-safe 拒绝；显式 auto_approve（--yes 语义）才放行。
     let rules = vec![("ask_me".into(), Permission::Ask)];
-    let checker = PermissionChecker::new(rules);
+    let checker = PermissionChecker::new(rules.clone());
+    assert!(checker.require("ask_me_op").is_err());
+    let checker = PermissionChecker::new(rules).with_auto_approve(true);
     assert!(checker.require("ask_me_op").is_ok());
 }
 

@@ -119,12 +119,37 @@ pub async fn run_tasks(
 }
 
 /// 使用配置文件运行代理团队
+/// 团队检查点命令选项（`team run --checkpoint/--resume`）。
+///
+/// `path` 未给定时回退到环境变量 `SISYPHUS_TEAM_CHECKPOINT_OUT`（保持既有脚本口径）；
+/// `resume` 为真时必须能定位到检查点文件，否则报错退出而不是静默从零重跑。
+#[derive(Debug, Clone, Default)]
+pub struct TeamCheckpointOptions {
+    pub path: Option<PathBuf>,
+    pub resume: bool,
+}
+
+impl TeamCheckpointOptions {
+    /// 解析生效的检查点路径：显式参数优先，其次环境变量。
+    fn resolved_path(&self) -> Option<PathBuf> {
+        if let Some(p) = &self.path {
+            return Some(p.clone());
+        }
+        std::env::var("SISYPHUS_TEAM_CHECKPOINT_OUT")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+    }
+}
+
 pub async fn run_team_with_config(
     goal: String,
     context: Option<String>,
     agents: Option<String>,
     max_concurrent: usize,
     team_config: sisyphus_tools_agent::team_config::TeamConfig,
+    checkpoint_options: TeamCheckpointOptions,
 ) -> Result<()> {
     let _ = max_concurrent;
     use crate::tools::agent_registry::AgentRegistry;
@@ -206,12 +231,22 @@ pub async fn run_team_with_config(
 
     let dummy_llm: Arc<dyn LlmClient> = Arc::new(DummyLlmClient);
     let feedback = Arc::new(crate::tools::FeedbackStore::default_dir());
+    // 单机路径与桥接路径对齐：加载本地技能并把带 hook_phase 的 trigger
+    // 注册为钩子（此前恒为空注册表，技能钩子在单机路径从不生效）。
+    let skill_loader = crate::tools::SkillLoader::new()
+        .with_user_dir()
+        .with_project_dir(std::path::Path::new("."));
+    let hook_registry = build_skill_hook_registry(&skill_loader);
+    println!("🪝  已注册 {} 个技能钩子", hook_registry.len());
     let executor = Arc::new(BuiltinToolExecutor {
-        registry: crate::tools::HookRegistry::new(),
+        registry: hook_registry,
         llm_client: dummy_llm,
         feedback_store: feedback,
         file_mutation_sink,
-        permission_checker: None,
+        // 默认装载工具轨权限检查：危险工具 deny，显式规则可覆盖。
+        permission_checker: Some(Arc::new(
+            crate::tools::permissions::PermissionChecker::default_checked(),
+        )),
     });
 
     // 用规划 LLM 创建编排器（共享上下文，便于工具回调与调度层统一观测）
@@ -226,15 +261,40 @@ pub async fn run_team_with_config(
     };
 
     println!("🚀 启动团队执行...");
-    let plan = orchestrator
-        .decompose_goal(&team_goal)
-        .await
-        .map_err(|e| anyhow::anyhow!("Team goal decomposition failed: {}", e))?;
-    let checkpoint_out = std::env::var("SISYPHUS_TEAM_CHECKPOINT_OUT")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let checkpoint_path = checkpoint_out.as_ref().map(std::path::Path::new);
+    // 恢复模式：计划与已完成结果直接取自检查点文件，不再重新分解目标
+    // （重新分解会生成新计划，原检查点的已完成结果对不上号）。
+    // 检查点文件缺失/损坏时报错退出——resume 的语义是「接着上次干」，
+    // 静默从零重跑会让调用方误以为进度被续上了。
+    let resume_checkpoint = if checkpoint_options.resume {
+        let path = checkpoint_options.resolved_path().ok_or_else(|| {
+            anyhow::anyhow!(
+                "--resume 需要检查点路径：请同时指定 --checkpoint <path> 或设置 SISYPHUS_TEAM_CHECKPOINT_OUT"
+            )
+        })?;
+        let ckpt = crate::tools::team::TeamCheckpoint::load_from_file(&path)
+            .map_err(|e| anyhow::anyhow!("加载团队检查点失败 ({}): {}", path.display(), e))?;
+        println!(
+            "🔁 从检查点恢复: {}（已完成 {} 个任务，剩余 {} 个）",
+            path.display(),
+            ckpt.completed_results.len(),
+            ckpt.remaining_task_ids().len()
+        );
+        Some((path, ckpt))
+    } else {
+        None
+    };
+    let plan = if let Some((_, ckpt)) = &resume_checkpoint {
+        ckpt.plan.clone()
+    } else {
+        orchestrator
+            .decompose_goal(&team_goal)
+            .await
+            .map_err(|e| anyhow::anyhow!("Team goal decomposition failed: {}", e))?
+    };
+    let checkpoint_out = checkpoint_options.resolved_path();
+    let checkpoint_path = checkpoint_out.as_deref();
+    let resumed_context =
+        resume_checkpoint.as_ref().map(|(_, ckpt)| Arc::new(ckpt.restore_context()));
     let interrupt_after_batches = std::env::var("SISYPHUS_TEAM_INTERRUPT_AFTER_BATCHES")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
@@ -252,7 +312,23 @@ pub async fn run_team_with_config(
             impact_retry_rounds
         );
     }
-    let mut report = if checkpoint_path.is_some() || interrupt_after_batches.is_some() {
+    let mut report = if let Some((_, ckpt)) = resume_checkpoint {
+        // 恢复执行：已完成结果与上下文快照来自检查点，仍走同一周期保存路径
+        // （恢复期间再次中断时，检查点继续前进而不是停留在恢复入口那一刻）。
+        let resume_state = ckpt.to_resume_state();
+        let resume_context = resumed_context.clone().unwrap_or_else(|| team_context.clone());
+        orchestrator
+            .execute_plan_with_resume_and_checkpoint(
+                plan.clone(),
+                None,
+                resume_context,
+                Some(resume_state),
+                checkpoint_path,
+                interrupt_after_batches,
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("Team execution failed: {}", e))?
+    } else if checkpoint_path.is_some() || interrupt_after_batches.is_some() {
         if let Some(path) = checkpoint_path {
             println!("💾 周期性检查点保存已启用: {}", path.display());
         }
@@ -361,15 +437,18 @@ pub async fn run_team_with_config(
 
     // S5：执行结束后再保存一次最终检查点快照（若启用周期性保存则覆盖为最终状态）
     if let Some(path) = checkpoint_out.as_deref() {
-        let ckpt = crate::tools::team::TeamCheckpoint::from_report(
-            plan.clone(),
-            team_context.as_ref(),
-            &report,
-        );
+        // 恢复运行的执行上下文已切换为检查点还原的上下文，最终快照须从同一来源构建，
+        // 否则会把恢复后的进度写回成一份空的初始上下文快照。
+        let final_context: &crate::tools::team::TeamContext = match &resumed_context {
+            Some(ctx) => ctx.as_ref(),
+            None => team_context.as_ref(),
+        };
+        let ckpt =
+            crate::tools::team::TeamCheckpoint::from_report(plan.clone(), final_context, &report);
         if let Err(e) = ckpt.save_to_file(path) {
-            println!("⚠️  保存团队检查点失败 ({}): {}", path, e);
+            println!("⚠️  保存团队检查点失败 ({}): {}", path.display(), e);
         } else {
-            println!("💾 团队检查点已保存(最终): {}", path);
+            println!("💾 团队检查点已保存(最终): {}", path.display());
         }
     }
 
@@ -564,6 +643,20 @@ pub async fn run_inline(
     Ok(())
 }
 
+/// 把已加载技能的钩子（带 hook_phase 的 trigger）注册进执行器注册表。
+/// 单机路径与桥接路径共用此逻辑，避免空注册表成为生产默认值来源。
+pub(crate) fn build_skill_hook_registry(
+    loader: &crate::tools::SkillLoader,
+) -> crate::tools::HookRegistry {
+    let mut registry = crate::tools::HookRegistry::new();
+    for skill in loader.load_all() {
+        let hooks =
+            crate::tools::hooks_from_skill(&skill.name, &skill.triggers, &skill.instructions);
+        registry.register_all(hooks);
+    }
+    registry
+}
+
 /// 运行代理团队完成复杂目标
 pub async fn run_team(
     goal: String,
@@ -572,5 +665,48 @@ pub async fn run_team(
     max_concurrent: usize,
 ) -> Result<()> {
     let team_config = sisyphus_tools_agent::team_config::TeamConfig::default();
-    run_team_with_config(goal, context, agents, max_concurrent, team_config).await
+    run_team_with_config(
+        goal,
+        context,
+        agents,
+        max_concurrent,
+        team_config,
+        TeamCheckpointOptions::default(),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_skill_hook_registry;
+    use crate::tools::{HookPhase, SkillLoader};
+
+    #[test]
+    fn skill_hooks_registered_and_triggerable() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let skill_path = dir.path().join("hook-skill.md");
+        let skill_content = "---\nname: hook-skill\ndescription: hook skill\ntriggers:\n  - tools: [\"file_read\"]\n    description: block-read\n    hook_phase: \"before\"\n    hook_effect: \"deny\"\n    hook_message: \"blocked-by-skill-hook\"\n---\nbody\n";
+        std::fs::write(&skill_path, skill_content).expect("write skill");
+        let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+        let registry = build_skill_hook_registry(&loader);
+        assert!(registry.len() > 0, "含 hook_phase 的技能应注册非空钩子表");
+        let before = registry.run_before("file_read");
+        assert!(!before.allowed, "deny 钩子应可被触发");
+        assert_eq!(before.deny_reason.as_deref(), Some("blocked-by-skill-hook"));
+        assert!(!registry.match_hooks("file_read", HookPhase::Before).is_empty());
+    }
+
+    #[test]
+    fn skill_without_hook_phase_registers_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let skill_path = dir.path().join("plain-skill.md");
+        std::fs::write(
+            &skill_path,
+            "---\nname: plain-skill\ndescription: plain\n---\nbody\n",
+        )
+        .expect("write skill");
+        let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+        let registry = build_skill_hook_registry(&loader);
+        assert_eq!(registry.len(), 0);
+    }
 }

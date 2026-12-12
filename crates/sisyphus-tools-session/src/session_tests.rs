@@ -384,6 +384,58 @@ fn test_session_continue_not_found() {
     assert!(result.is_err());
 }
 
+// 生产接线回归：助手回合落盘自动存检查点、续接真正读回，下标与真实消息数一致。
+#[test]
+fn test_production_add_message_auto_saves_checkpoint_and_continue_reads_back() {
+    let (_d, path) = fresh_db();
+    let s = session_create(&path, "wired").unwrap();
+
+    // 用户消息只是半轮：不写检查点（已有检查点会被清掉，尚无则无）。
+    session_add_message(&path, &s.id, "user", "hello").unwrap();
+    assert!(session_load_checkpoint(&path, &s.id).is_err());
+
+    // 助手回复落盘 = 回合结束：自动写检查点，下标=真实消息数 2。
+    let s = session_add_message(&path, &s.id, "assistant", "hi there").unwrap();
+    assert_eq!(s.messages.len(), 2);
+    let cp = session_load_checkpoint(&path, &s.id).unwrap();
+    assert_eq!(cp.session_id, s.id);
+    assert_eq!(cp.last_message_idx, 2);
+    assert_eq!(
+        cp.metadata.get("trigger_role").map(String::as_str),
+        Some("assistant")
+    );
+
+    // 下一轮用户消息使旧检查点失效，助手回复后检查点跟进到 4。
+    session_add_message(&path, &s.id, "user", "again").unwrap();
+    assert!(session_load_checkpoint(&path, &s.id).is_err());
+    let s = session_add_message(&path, &s.id, "assistant", "sure").unwrap();
+    assert_eq!(s.messages.len(), 4);
+    let cp = session_load_checkpoint(&path, &s.id).unwrap();
+    assert_eq!(cp.last_message_idx, 4);
+
+    // 续接真正读回同一检查点（与直接 load 一致），会话消息不截断。
+    let resumed = session_continue_with_checkpoint(&path, &s.id).unwrap();
+    let cp2 = resumed.checkpoint.expect("checkpoint must round-trip");
+    assert_eq!(cp2.last_message_idx, cp.last_message_idx);
+    assert_eq!(cp2.timestamp, cp.timestamp);
+    assert_eq!(resumed.session.messages.len(), 4);
+    // 下标指向的正是本轮末条助手消息。
+    assert_eq!(
+        resumed.session.messages[cp2.last_message_idx - 1].content,
+        "sure"
+    );
+}
+
+#[test]
+fn test_continue_with_checkpoint_none_without_completed_turn() {
+    let (_d, path) = fresh_db();
+    let s = session_create(&path, "no-turn").unwrap();
+    session_add_message(&path, &s.id, "user", "only user").unwrap();
+    let resumed = session_continue_with_checkpoint(&path, &s.id).unwrap();
+    assert!(resumed.checkpoint.is_none());
+    assert_eq!(resumed.session.messages.len(), 1);
+}
+
 // ── 会话回放页渲染（T2.3）────────────────────────────────────
 
 fn msg(role: &str, content: &str) -> Message {

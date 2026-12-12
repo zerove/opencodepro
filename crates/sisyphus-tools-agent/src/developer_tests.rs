@@ -531,6 +531,73 @@ async fn test_develop_resume_skips_completed_steps() {
     assert_eq!(resumed.steps.len(), 2);
 }
 
+#[tokio::test]
+async fn test_develop_resume_ignores_checkpoint_for_other_goal() {
+    // 目录复用但目标不同：旧检查点不得被当成新目标的进度跳过步骤。
+    let dir = tempdir().unwrap();
+    let dev = Developer::new(Arc::new(FixedResponseClient(T2_1_SLICE1_PLAN.to_string())))
+        .with_checkpoint(&dir);
+    let stale = StepResult {
+        step_id: 1,
+        status: StepStatus::Success,
+        output: "from-other-goal-checkpoint".to_string(),
+        verification_output: None,
+    };
+    dev.save_checkpoint(
+        "another goal",
+        "ctx",
+        &[1],
+        std::slice::from_ref(&stale),
+        &[],
+    );
+
+    let resumed = dev.develop("T2.1 Slice1 Goal", "ctx", false, true).await.unwrap();
+    assert_eq!(resumed.overall_status, DevOverallStatus::Success);
+    assert_eq!(resumed.steps.len(), 2);
+    assert!(
+        resumed.steps.iter().all(|s| s.output != "from-other-goal-checkpoint"),
+        "异目标检查点的步骤结果不应进入报告: {:?}",
+        resumed.steps
+    );
+}
+
+#[tokio::test]
+async fn test_develop_resume_drops_steps_absent_from_new_plan() {
+    // 同目标检查点里混入当前计划不存在的 step_id=99：报告不应出现幻影步骤。
+    let dir = tempdir().unwrap();
+    let dev = Developer::new(Arc::new(FixedResponseClient(T2_1_SLICE1_PLAN.to_string())))
+        .with_checkpoint(&dir);
+    let done = StepResult {
+        step_id: 1,
+        status: StepStatus::Success,
+        output: "done-1".to_string(),
+        verification_output: None,
+    };
+    let phantom = StepResult {
+        step_id: 99,
+        status: StepStatus::Success,
+        output: "phantom".to_string(),
+        verification_output: None,
+    };
+    dev.save_checkpoint("T2.1 Slice1 Goal", "ctx", &[1, 99], &[done, phantom], &[]);
+
+    let resumed = dev.develop("T2.1 Slice1 Goal", "ctx", false, true).await.unwrap();
+    assert_eq!(
+        resumed.steps.len(),
+        2,
+        "当前计划只有 2 步: {:?}",
+        resumed.steps
+    );
+    assert!(
+        resumed.steps.iter().any(|s| s.output == "done-1"),
+        "已完成步骤应被跳过复用"
+    );
+    assert!(
+        resumed.steps.iter().all(|s| s.step_id != 99),
+        "幻影步骤不应进入报告"
+    );
+}
+
 struct DenyApprover;
 
 #[async_trait::async_trait]

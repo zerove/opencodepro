@@ -136,6 +136,14 @@ pub enum TeamCommands {
         ///执行策略：parallel/sequential/pipeline/competitive
         #[arg(short = 's', long = "strategy")]
         strategy: Option<String>,
+        ///检查点文件路径：与 --resume 配合从该文件恢复未完成任务
+        ///
+        /// 未指定 --resume 时，它同时是周期保存路径（等价于环境变量 SISYPHUS_TEAM_CHECKPOINT_OUT）。
+        #[arg(long = "checkpoint")]
+        checkpoint: Option<PathBuf>,
+        ///从 --checkpoint 指定的检查点恢复，跳过已完成任务（计划与已完成结果取自检查点，goal 参数仍必填但仅用于展示）
+        #[arg(short = 'r', long = "resume")]
+        resume: bool,
     },
     ///列出所有可用内置代理
     List,

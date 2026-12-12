@@ -251,10 +251,10 @@ pub mod session {
 }
 pub use session::{
     session_add_message, session_clear_checkpoint, session_compress, session_continue,
-    session_create, session_delete, session_estimate_token_count, session_export,
-    session_export_html, session_fork, session_get, session_import, session_list,
+    session_continue_with_checkpoint, session_create, session_delete, session_estimate_token_count,
+    session_export, session_export_html, session_fork, session_get, session_import, session_list,
     session_load_checkpoint, session_rename, session_save_checkpoint, session_undo,
-    CompressStrategy, Message, Session, SessionCheckpoint,
+    CompressStrategy, Message, Session, SessionCheckpoint, SessionContinueResult,
 };
 
 pub mod custom_command {

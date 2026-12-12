@@ -63,8 +63,10 @@ pub enum SessionCommands {
     Rename { id: String, name: String },
     /// 分叉会话 — 创建包含全部消息的新副本
     Fork { id: String, name: String },
-    /// 继续会话 — 刷新更新时间使会话在列表中靠前（非断点恢复）
+    /// 继续会话 — 刷新更新时间使会话在列表中靠前，并报告已落盘检查点（回合末助手消息）
     Continue { id: String },
+    /// 手动保存会话检查点（记录当前真实消息数，供 continue 定位恢复点）
+    Checkpoint { id: String },
     /// 撤销会话中的最后一条消息
     Undo { id: String },
     /// 将会话导出到文件（json 或 html 格式）
