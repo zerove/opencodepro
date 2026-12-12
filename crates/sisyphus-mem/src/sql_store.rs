@@ -13,6 +13,7 @@
 //! Replaces MfsStore's simple KV with structured tables for SOPs, Traces, Experiences, Vector embeddings.
 
 use crate::error::MemError;
+use crate::store::list_state_keys_with_prefix;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use lru::LruCache;
@@ -956,28 +957,7 @@ impl SqlStore {
         project_id: Option<&str>,
         prefix: &str,
     ) -> Result<Vec<String>> {
-        let prefix_query = match project_id {
-            Some(pid) => format!("{}:{}%", pid, prefix),
-            None => format!("%{}%", prefix),
-        };
-        let rows: Vec<(String,)> =
-            sqlx::query_as("SELECT key FROM state WHERE key LIKE ? ORDER BY key")
-                .bind(prefix_query)
-                .fetch_all(&self.pool)
-                .await?;
-
-        let results = rows
-            .into_iter()
-            .map(|(k,)| {
-                if let Some(pid) = project_id {
-                    k.strip_prefix(&format!("{}:", pid)).unwrap_or(&k).to_string()
-                } else {
-                    k
-                }
-            })
-            .collect();
-
-        Ok(results)
+        list_state_keys_with_prefix(&self.pool, project_id, prefix).await
     }
 
     /// Record an execution trace event.

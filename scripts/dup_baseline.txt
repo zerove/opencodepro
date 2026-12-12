@@ -5,8 +5,6 @@ crates/sisyphus-cli/src/tui/theme.rs::dark
 crates/sisyphus-cli/src/tui/theme.rs::light
 crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist
 crates/sisyphus-core/src/tests.rs::test_execute_goal_streaming_blocks_when_critical_flaws_persist
-crates/sisyphus-mem/src/sql_store.rs::list_keys_with_prefix
-crates/sisyphus-mem/src/store.rs::list_keys_with_prefix
 crates/sisyphus-roadmap/src/milestone_generator_tests.rs::setup_manager
 crates/sisyphus-roadmap/src/strategic_reflection.rs::setup_manager
 crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_tool_not_matching_agent_fails

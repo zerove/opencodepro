@@ -81,6 +81,7 @@
 - **CLI 构建与技能抓取收敛**（2026-12-12）：`run_build`/`run_check` 共用 `report_build_outcome`（提示语与失败计数格式逐字保留）；`spawn_fetch_available_skills`/`spawn_fetch_installed_skills` 共用 `spawn_fetch_skills`（路径段与成功变体参数化，错误文案不变）；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **桥接审批处理收敛**（2026-12-12）：`approve_proposal_handler`/`reject_proposal_handler` 共用 `proposal_action`（目标方法、日志动作与消息参数化，错误状态映射不变）；桥接 crate 单独检查通过；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **会话保存入口收敛**（2026-12-12）：协作模块四个文件保存入口（版本历史、共享注册表、会话分支、协作日志）共用文件级 `save_json_file`（子目录、文件名与序列化错误标签参数化，注册表支保持不建目录）；`justrust test -p sisyphus-tools-session collaboration` 27 通过，重复扫描复跑与基线一致。
+- **键列表查询收敛**（2026-12-12）：`sisyphus-mem` 的一级存储（具体池）与可选特性的二级存储（多数据库池）的 `list_keys_with_prefix` 共用按执行器与数据库类型泛型的 `list_state_keys_with_prefix`（LIKE 模式拼装与项目前缀剥离抽为纯函数，查询条件与排序逐字不变）；默认与 `--features alt-sql-store` 检查均通过，顺序回归测试通过，重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **视觉结构化输出登记为待办**（2026-12-12）：TODO 阶段 2 新增未勾选条目 `#visual-structured-output`：`HttpVlmProvider::analyze_image` 未定义输出模式（schema）、`detected_elements` 恒为空；端到端验证需真实视觉模型服务，暂不实施。
 
 ### Fixed

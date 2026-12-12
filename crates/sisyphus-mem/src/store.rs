@@ -118,6 +118,43 @@ pub struct MfsStore {
     pub(crate) write_tx: mpsc::UnboundedSender<WriteOp>,
 }
 
+/// state 键列表的 LIKE 模式与项目前缀剥离，两处存储实现共用。
+fn state_key_like_pattern(project_id: Option<&str>, prefix: &str) -> String {
+    match project_id {
+        Some(pid) => format!("{}:{}%", pid, prefix),
+        None => format!("%{}%", prefix),
+    }
+}
+
+fn strip_state_key_project(key: String, project_id: Option<&str>) -> String {
+    match project_id {
+        Some(pid) => key.strip_prefix(&format!("{}:", pid)).unwrap_or(&key).to_string(),
+        None => key,
+    }
+}
+
+/// 按连接池执行器执行的 state 键列表查询（具体池与多数据库池共用）。
+pub(crate) async fn list_state_keys_with_prefix<'e, E, DB>(
+    executor: E,
+    project_id: Option<&str>,
+    prefix: &str,
+) -> Result<Vec<String>>
+where
+    DB: sqlx::Database,
+    DB::Arguments<'e>: sqlx::IntoArguments<'e, DB>,
+    E: sqlx::Executor<'e, Database = DB>,
+    String: sqlx::Type<DB> + sqlx::Encode<'e, DB> + sqlx::Decode<'e, DB>,
+    usize: sqlx::ColumnIndex<DB::Row>,
+    (String,): for<'r> sqlx::FromRow<'r, DB::Row>,
+{
+    let rows: Vec<(String,)> =
+        sqlx::query_as::<DB, _>("SELECT key FROM state WHERE key LIKE ? ORDER BY key")
+            .bind(state_key_like_pattern(project_id, prefix))
+            .fetch_all(executor)
+            .await?;
+    Ok(rows.into_iter().map(|(k,)| strip_state_key_project(k, project_id)).collect())
+}
+
 /// CRDT (TODO 8.3.2) `apply_remote_experience` 的返回结果。
 ///
 /// 与 `sisyphus_types::experience::MergeDecision` 1:1 对应，但用
@@ -654,28 +691,7 @@ impl MfsStore {
         project_id: Option<&str>,
         prefix: &str,
     ) -> Result<Vec<String>> {
-        let prefix_query = match project_id {
-            Some(pid) => format!("{}:{}%", pid, prefix),
-            None => format!("%{}%", prefix),
-        };
-        let rows: Vec<(String,)> =
-            sqlx::query_as("SELECT key FROM state WHERE key LIKE ? ORDER BY key")
-                .bind(prefix_query)
-                .fetch_all(&self.l2)
-                .await?;
-
-        let results = rows
-            .into_iter()
-            .map(|(k,)| {
-                if let Some(pid) = project_id {
-                    k.strip_prefix(&format!("{}:", pid)).unwrap_or(&k).to_string()
-                } else {
-                    k
-                }
-            })
-            .collect();
-
-        Ok(results)
+        list_state_keys_with_prefix(&self.l2, project_id, prefix).await
     }
 
     /// 删除一个 state 条目：L1 立即失效，L2 通过写队列异步删除。
