@@ -77,6 +77,7 @@
 - **重复实现扫描门禁（AST 指纹）**（2026-12-12）：`sisyphus-audit dup-scan` + `make audit-dup-scan` + CI `audit-sources`。此前被否决的正则 + 字节比对抓不住「复制后各自加注释」的真实漂移形态（状态报告 6.1）；新门禁用 `syn` 解析函数体、规范化 token 流分组（注释在 AST 层天然消失、标识符与字面量归一），阈值 120 tokens、四行样板与测试样板出局，存量登记在 `scripts/dup_baseline.txt`（ratchet）。实测 20 组登记内重复（含自检四类判别用例：复制加注释、改名、结构不同、阈值以下）。
 - **审计 crate 共享路径工具收敛**（2026-12-12）：新增 `crates/sisyphus-tools-audit/src/path_utils.rs`，把 `doc_counts`/`links` 的 `glob_match` 与其内部 `walk`、`ignored`/`orphans` 的 `rglob_rs` 收敛为单一实现，并补两项路径遍历单测；`scripts/dup_baseline.txt` 由四十余个成员收缩到 35 个非注释成员（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **经验写入收敛**（2026-12-12）：`sisyphus-mem` 的 `record_experience` 与 `insert_experience_full` 改为共用私有 `insert_experience_with_context`，原两处错误上下文文案逐字保留；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
+- **动态参数映射收敛**（2026-12-12）：`sisyphus-tools-llm` 的 `get_params_for` 与 `get_params_for_category` 改为共用私有 `params_with_override`，仅查表来源不同、回退语义不变；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **视觉结构化输出登记为待办**（2026-12-12）：TODO 阶段 2 新增未勾选条目 `#visual-structured-output`：`HttpVlmProvider::analyze_image` 未定义输出模式（schema）、`detected_elements` 恒为空；端到端验证需真实视觉模型服务，暂不实施。
 
 ### Fixed

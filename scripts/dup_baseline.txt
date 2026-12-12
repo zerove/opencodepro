@@ -23,8 +23,6 @@ crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_empty_args
 crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_unmapped_tool_passes_through
 crates/sisyphus-tools-llm/src/http_client.rs::retry_policy_env_var_parses_correctly
 crates/sisyphus-tools-llm/src/http_client.rs::tls_roots_env_var_parses_correctly
-crates/sisyphus-tools-llm/src/llm/dynamic.rs::get_params_for
-crates/sisyphus-tools-llm/src/llm/dynamic.rs::get_params_for_category
 crates/sisyphus-tools-llm/src/provider.rs::test_anthropic_provider_new
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_limited
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient

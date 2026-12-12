@@ -296,15 +296,27 @@ impl DynamicLlmClient {
     /// come from the base config.
     pub fn get_params_for_category(&self, category: &str) -> (String, String, String) {
         let cfg = self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let override_fields = cfg.llm.categories.get(category).map(|override_| {
+            (
+                override_.endpoint.clone(),
+                override_.api_key.clone(),
+                override_.model.clone(),
+            )
+        });
+        Self::params_with_override(&cfg, override_fields)
+    }
 
-        if let Some(override_) = cfg.llm.categories.get(category) {
-            let endpoint = override_.endpoint.as_deref().unwrap_or(&cfg.llm.endpoint).to_string();
-            let api_key = match &override_.api_key {
+    fn params_with_override(
+        cfg: &Config,
+        override_fields: Option<(Option<String>, Option<String>, String)>,
+    ) -> (String, String, String) {
+        if let Some((endpoint_override, api_key_override, model_override)) = override_fields {
+            let endpoint = endpoint_override.as_deref().unwrap_or(&cfg.llm.endpoint).to_string();
+            let api_key = match &api_key_override {
                 Some(k) => Self::resolve_api_key(k),
                 None => Self::resolve_api_key(&cfg.llm.api_key),
             };
-            let model = override_.model.clone();
-            (api_key, endpoint, model)
+            (api_key, endpoint, model_override)
         } else {
             let api_key = Self::resolve_api_key(&cfg.llm.api_key);
             (api_key, cfg.llm.endpoint.clone(), cfg.llm.model.clone())
@@ -582,19 +594,14 @@ impl LlmClient for DynamicLlmClient {
 
     fn get_params_for(&self, agent_id: &str) -> (String, String, String) {
         let cfg = self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        if let Some(override_) = cfg.llm.agents.get(agent_id) {
-            let endpoint = override_.endpoint.as_deref().unwrap_or(&cfg.llm.endpoint).to_string();
-            let api_key = match &override_.api_key {
-                Some(k) => Self::resolve_api_key(k),
-                None => Self::resolve_api_key(&cfg.llm.api_key),
-            };
-            let model = override_.model.clone();
-            (api_key, endpoint, model)
-        } else {
-            let api_key = Self::resolve_api_key(&cfg.llm.api_key);
-            (api_key, cfg.llm.endpoint.clone(), cfg.llm.model.clone())
-        }
+        let override_fields = cfg.llm.agents.get(agent_id).map(|override_| {
+            (
+                override_.endpoint.clone(),
+                override_.api_key.clone(),
+                override_.model.clone(),
+            )
+        });
+        Self::params_with_override(&cfg, override_fields)
     }
 
     fn breaker(&self) -> crate::circuit_breaker::CircuitBreaker {
