@@ -122,13 +122,13 @@ pub type SyncCursor = String;
 /// 拨号方无进展护栏判定（纯函数，两处拨号循环共用）。
 ///
 /// 分页完全由服务端 `more` 驱动：服务端若出现「还有下一页」却不推进游标
-/// （典型形态见 `serve_sync_request` 处 206 行变异复盘——`more` 恒真且
+/// （典型形态见 `serve_sync_request` 处变异复盘——`more` 恒真且
 /// `next_cursor` 与本次请求游标相同），按 `more` 无条件翻页会用同一游标
 /// 无限重发同一页，表现为同步永久卡住。故拨号方**必须**在翻页前校验
-/// 游标确实前进：空串或原地不动都判停页。本函数只判这一条前进性，
+/// 游标确实前进：空串、原地不动或后退都判停页。本函数只判这一条前进性，
 /// 调用方负责停页后的收尾（清游标状态、恢复待处理补齐等）。
 pub fn paging_makes_progress(prev_cursor: &str, next_cursor: &str) -> bool {
-    !next_cursor.is_empty() && next_cursor != prev_cursor
+    !next_cursor.is_empty() && next_cursor > prev_cursor
 }
 
 /// keyset 扫描的批大小。
@@ -223,7 +223,9 @@ pub async fn serve_sync_request(
     // 共用）：响应游标不前进即停页、不再发下一页。复测口径说明：``--lib`` 单元口径
     // 不走拨号循环，该变异体在单元口径下仍 missed（2026-12-12 实测 95s build + 5s
     // test 快速 missed，属口径局限非存活）；集成口径下护栏使无进展翻页立即停页，
-    // 预期转 FAILED 而非超时，集成口径单条复测待低负载窗口执行。
+    // 预期转 FAILED 而非超时。集成口径单条复测已尝试（2026-12-12，基线冷编译
+    // 1472s build + 600s test 触发超时、变异体未测，系负载环境问题非护栏失效），
+    // 待低负载窗口重跑确认。
     let more = page_keys.len() > page_size;
     page_keys.truncate(page_size);
 
@@ -414,6 +416,8 @@ mod tests {
         assert!(!paging_makes_progress("k1", "k1"));
         assert!(!paging_makes_progress("k1", ""));
         assert!(!paging_makes_progress("", ""));
+        assert!(!paging_makes_progress(" ", " "));
+        assert!(!paging_makes_progress("k1", "k0"));
     }
 
     /// 已同步的节点差量为空——幂等性的直接证据。

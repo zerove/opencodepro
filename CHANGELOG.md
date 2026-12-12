@@ -76,6 +76,7 @@
 - **9.3.1 Mutation Testing（sisyphus-mem/vector_memory）**（2026-11-22）：`cargo mutants -p sisyphus-mem -f crates/sisyphus-mem/src/vector_memory.rs` 45 mutants → 40 caught / 1 missed / 4 unviable（原 8 missed）；新增 session_prefix/cosine/matches_filter 针对性测试。
 
 ### Fixed
+- **反熵拨号分页无进展护栏**（2026-12-12）：服务端 `more` 恒真而游标不前进时，拨号方按原逻辑会用同一游标无限重发同一页（同步永久卡住，与 `page_size = 0` 死循环同构）。新增共用纯函数 `paging_makes_progress`（空串、原地不动或后退游标判停页），`fallback.rs` 与 `service.rs` 两处分页循环接入；配套 `test_paging_makes_progress_guard` 7 断言、集成 `drain_sync` 同口径断言（15/15 通过）。
 - **存量旧格式主键发版提示**：`exp:{timestamp}` 旧行保留但不参与反熵摘要与新格式检索命中；项目处于 0.x，采用清库重建而非迁移脚本，升级前请先备份 `data/*.db`（决策见 `docs/adr/010-experience-anti-entropy.md`「存量行」，`docs/adr/011-lagged-catchup-and-digest-holes.md`「旧格式主键仍无法补齐」同载）。
 - **evals-ci 稳定 case Mock 覆盖率修复**（2026-11-21）：`MockLlmClient` 按 prompt 启发式输出 metis actionable/non-actionable、librarian 三段式 synthesis、scribe bun 更新；`eval-runner`/`schema.json` 新增 `not_keyword`/`not_regex` check_type（Rust `regex` 无 lookahead）；`scripts/evals-ci-run.sh` 稳定集识别扩展。`./scripts/evals-ci-run.sh` 默认稳定集 7/7 pass（artifact `docs/benchmarks/evals-ci/2026-11-21-bf056a9.json`）
 

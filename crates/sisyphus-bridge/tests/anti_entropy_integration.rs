@@ -85,6 +85,12 @@ async fn drain_sync(peer: &Arc<VectorExperienceBank>, dialer: &ExperienceDigest)
             .expect("serve sync request");
 
         collected.extend(page.experiences.iter().map(|e| e.exp_key.clone()));
+        if page.more && !anti_entropy::paging_makes_progress(&cursor, &page.next_cursor) {
+            panic!(
+                "无进展护栏触发：游标未前进（prev={cursor:?} next={:?}）",
+                page.next_cursor
+            );
+        }
         cursor = page.next_cursor;
 
         if !page.more {
