@@ -323,6 +323,12 @@ async fn fully_synced_peer_yields_empty_delta() {
     seed(&peer, 4).await;
 
     let received = drain_sync(&peer, &ExperienceDigest::new()).await;
+    // 无进展护栏前提复核：正常推进时空摘要拉取必须拿到经验（游标离开空串），
+    // 否则拨号方护栏会误杀正常翻页。此断言与后续幂等断言同为正确性证据。
+    assert!(
+        !received.is_empty(),
+        "空摘要拉取应拿到经验，护栏不得误杀正常翻页"
+    );
     let dialer_digest = digest_from_keys(received.iter().map(|s| s.as_str()));
 
     let again = drain_sync(&peer, &dialer_digest).await;

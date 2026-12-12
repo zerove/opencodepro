@@ -340,34 +340,57 @@ async fn run_stream(
                         if let Some(cursor) = paging.as_mut() {
                             if let Some(marker) = cursor.absorb_page_end(&proto_evt) {
                                 if marker.more {
-                                    // 先把游标推进到本轮的 next_cursor，再发下一页请求。
-                                    // 顺序不能颠倒：用旧游标请求会拿到**同一页**，
-                                    // 形成死循环且永不前进。
                                     let next_cursor = marker.next_cursor.clone();
-                                    cursor.set_cursor(next_cursor.clone());
-                                    match anti_entropy::request_sync(
-                                        cursor.bank(),
-                                        &sync_tx,
+                                    // 无进展护栏：游标为空或与本页请求游标相同即停页，
+                                    // 否则会用同一游标无限重发同一页（判定见
+                                    // `paging_makes_progress`，与 `service.rs` 出向
+                                    // 拉取共用同一口径）。
+                                    if !anti_entropy::paging_makes_progress(
                                         cursor.cursor(),
-                                    )
-                                    .await
-                                    {
-                                        Ok(_) => {},
-                                        Err(e) => {
-                                            tracing::warn!(
-                                                error = %e,
-                                                cursor = %next_cursor,
-                                                "anti-entropy: paging request failed; stopping paging"
-                                            );
-                                            paging = None;
-                                            resume_pending_catchup(
-                                                &mut catchup_pending,
-                                                experience_bank,
-                                                &mut paging,
-                                                &sync_tx,
-                                            )
-                                            .await;
-                                        },
+                                        &next_cursor,
+                                    ) {
+                                        tracing::warn!(
+                                            cursor = cursor.cursor(),
+                                            next_cursor = %next_cursor,
+                                            "anti-entropy: paging made no progress; stopping paging"
+                                        );
+                                        paging = None;
+                                        resume_pending_catchup(
+                                            &mut catchup_pending,
+                                            experience_bank,
+                                            &mut paging,
+                                            &sync_tx,
+                                        )
+                                        .await;
+                                    } else {
+                                        // 先把游标推进到本轮的 next_cursor，再发下一页请求。
+                                        // 顺序不能颠倒：用旧游标请求会拿到**同一页**，
+                                        // 形成死循环且永不前进。
+                                        cursor.set_cursor(next_cursor.clone());
+                                        match anti_entropy::request_sync(
+                                            cursor.bank(),
+                                            &sync_tx,
+                                            cursor.cursor(),
+                                        )
+                                        .await
+                                        {
+                                            Ok(_) => {},
+                                            Err(e) => {
+                                                tracing::warn!(
+                                                    error = %e,
+                                                    cursor = %next_cursor,
+                                                    "anti-entropy: paging request failed; stopping paging"
+                                                );
+                                                paging = None;
+                                                resume_pending_catchup(
+                                                    &mut catchup_pending,
+                                                    experience_bank,
+                                                    &mut paging,
+                                                    &sync_tx,
+                                                )
+                                                .await;
+                                            },
+                                        }
                                     }
                                 } else {
                                     tracing::info!(

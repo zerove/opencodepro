@@ -119,6 +119,18 @@ pub struct SyncPage {
 /// 分页游标：上一页最后一个已送达的主键；空串表示从头开始。
 pub type SyncCursor = String;
 
+/// 拨号方无进展护栏判定（纯函数，两处拨号循环共用）。
+///
+/// 分页完全由服务端 `more` 驱动：服务端若出现「还有下一页」却不推进游标
+/// （典型形态见 `serve_sync_request` 处 206 行变异复盘——`more` 恒真且
+/// `next_cursor` 与本次请求游标相同），按 `more` 无条件翻页会用同一游标
+/// 无限重发同一页，表现为同步永久卡住。故拨号方**必须**在翻页前校验
+/// 游标确实前进：空串或原地不动都判停页。本函数只判这一条前进性，
+/// 调用方负责停页后的收尾（清游标状态、恢复待处理补齐等）。
+pub fn paging_makes_progress(prev_cursor: &str, next_cursor: &str) -> bool {
+    !next_cursor.is_empty() && next_cursor != prev_cursor
+}
+
 /// keyset 扫描的批大小。
 ///
 /// 与 [`SYNC_PAGE_SIZE`] 解耦：游标之后的键里可能夹着大量对端已持有的行
@@ -203,13 +215,15 @@ pub async fn serve_sync_request(
         }
     }
 
-    // 变异存活复盘（2026-12-12）：``>`` 改 ``<`` 后 ``more`` 恒为真（且 ``next_cursor``
-    // 停在同一点），集成测试的分页循环便用同一游标无限重发同一页，只能靠变异工具
-    // 的超时判定为 caught（放大超时到 1800s 仍超时）。这条路径与拨号器在真实
-    // ``page_size = 0`` 时的死循环同构（见 `fallback.rs` 的 paging 循环与下文护栏），
-    // 属真实缺陷而非假超时，列入等价慢（equiv-slow）：测试口径无统一上限时的固有
-    // 代价即为一次超时运行（约 38m）。可整改方向是给拨号分页加「无进展即停」护栏
-    // （响应游标与上次相同且 more 为真时中止），届时该变异体应转 FAILED 而非超时。
+    // 变异存活复盘（2026-12-12，护栏落地后更新）：``>`` 改 ``<`` 后 ``more`` 恒为真
+    // 且 ``next_cursor`` 停在同一点，拨号方按 ``more`` 无条件翻页会用同一游标无限
+    // 重发同一页——集成口径下只能靠变异工具超时判定（1800s 仍超时，约 38m），
+    // 与真实 ``page_size = 0`` 死循环同构，属真实缺陷而非假超时。拨号侧已加无进展
+    // 护栏（`paging_makes_progress`，`fallback.rs` 与 `service.rs` 两处分页循环
+    // 共用）：响应游标不前进即停页、不再发下一页。复测口径说明：``--lib`` 单元口径
+    // 不走拨号循环，该变异体在单元口径下仍 missed（2026-12-12 实测 95s build + 5s
+    // test 快速 missed，属口径局限非存活）；集成口径下护栏使无进展翻页立即停页，
+    // 预期转 FAILED 而非超时，集成口径单条复测待低负载窗口执行。
     let more = page_keys.len() > page_size;
     page_keys.truncate(page_size);
 
@@ -389,6 +403,17 @@ mod tests {
         assert_eq!(page.len(), 2);
         assert!(!more);
         assert_eq!(page[0].exp_key, "exp:1:node-a:1");
+    }
+
+    /// 无进展护栏：游标原地不动或为空都判停页（防同一页无限重发），
+    /// 正常推进放行；空游标起步拿到首个真实游标也放行。
+    #[test]
+    fn test_paging_makes_progress_guard() {
+        assert!(paging_makes_progress("", "k1"));
+        assert!(paging_makes_progress("k1", "k2"));
+        assert!(!paging_makes_progress("k1", "k1"));
+        assert!(!paging_makes_progress("k1", ""));
+        assert!(!paging_makes_progress("", ""));
     }
 
     /// 已同步的节点差量为空——幂等性的直接证据。

@@ -606,8 +606,22 @@ impl Cluster for ClusterServiceImpl {
                             if outbound_pull_cursor.is_some() {
                                 if marker.more {
                                     let next_cursor = marker.next_cursor.clone();
-                                    outbound_pull_cursor = Some(next_cursor.clone());
-                                    if let Some(bank) = bank_for_inbound.as_ref() {
+                                    // 无进展护栏（口径与 `fallback.rs` 拨号分页共用
+                                    // `paging_makes_progress`）：游标为空或与本页请求
+                                    // 游标相同即停拉，不再发下一页，避免用同一游标
+                                    // 无限重发同一页。
+                                    let prev_cursor = outbound_pull_cursor.as_deref().unwrap_or("");
+                                    if !anti_entropy::paging_makes_progress(
+                                        prev_cursor,
+                                        &next_cursor,
+                                    ) {
+                                        tracing::warn!(
+                                            cursor = %prev_cursor,
+                                            next_cursor = %next_cursor,
+                                            "anti-entropy: outbound paging made no progress; stopping paging"
+                                        );
+                                        outbound_pull_cursor = None;
+                                    } else if let Some(bank) = bank_for_inbound.as_ref() {
                                         if let Err(e) = anti_entropy::request_sync(
                                             bank,
                                             &out_tx_sync,
