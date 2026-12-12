@@ -156,6 +156,9 @@ impl Default for Config {
 
 impl Config {
     /// Save configuration to a TOML file.
+    ///
+    /// 原子写：先写同目录临时文件再 `rename` 覆盖，避免崩溃留下半截
+    /// 配置导致下次启动解析失败（见 crate 原子写模块）。
     pub fn save_to_file(&self, path: &str) -> Result<(), TypesError> {
         let content = toml::to_string_pretty(self).map_err(|e| {
             TypesError::StateStoreError(format!("Config serialization failed: {e}"))
@@ -166,10 +169,12 @@ impl Config {
                 source,
             })?;
         }
-        std::fs::write(path, &content).map_err(|source| TypesError::ConfigReadError {
-            path: path.into(),
-            source,
-        })
+        crate::atomic_write::write_atomic(std::path::Path::new(path), content.as_bytes()).map_err(
+            |source| TypesError::ConfigReadError {
+                path: path.into(),
+                source,
+            },
+        )
     }
 
     /// Load a configuration from a TOML file at `path`.
@@ -1076,5 +1081,75 @@ deviation_weight = 0.2
         let mut disabled = Config::default();
         disabled.cluster.strategy_sync_interval_secs = 0;
         assert!(disabled.cluster.validate().is_ok());
+    }
+
+    // ── save_to_file 原子写 ──────────────────────────────────────────
+
+    fn assert_no_tmp_residue(dir: &std::path::Path) {
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件：{leftovers:?}");
+    }
+
+    /// 保存后 `from_file` 往返应与原配置序列化等价，并无临时残留。
+    /// Config 未派生 PartialEq，故比较两侧的 TOML 序列化文本；
+    /// 字段取最小显式改动（auth_token），避免与 Default 的差异掩盖丢字段。
+    #[test]
+    fn test_save_to_file_roundtrip_and_no_tmp_residue() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config::default();
+        config.auth_token = "roundtrip-marker".to_string();
+
+        config.save_to_file(path.to_str().expect("utf-8 path")).unwrap();
+
+        let loaded = Config::from_file(path.to_str().expect("utf-8 path")).unwrap();
+        assert_eq!(
+            toml::to_string_pretty(&loaded).unwrap(),
+            toml::to_string_pretty(&config).unwrap()
+        );
+        assert_eq!(loaded.auth_token, "roundtrip-marker");
+        assert_no_tmp_residue(dir.path());
+    }
+
+    /// 重复保存应覆盖旧内容（rename 覆盖语义），且不残留临时文件。
+    #[test]
+    fn test_save_to_file_overwrites_existing() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let path_str = path.to_str().expect("utf-8 path");
+
+        let mut first = Config::default();
+        first.auth_token = "first".to_string();
+        first.save_to_file(path_str).unwrap();
+
+        let mut second = Config::default();
+        second.auth_token = "second".to_string();
+        second.save_to_file(path_str).unwrap();
+
+        let loaded = Config::from_file(path_str).unwrap();
+        assert_eq!(loaded.auth_token, "second");
+        assert_no_tmp_residue(dir.path());
+    }
+
+    /// 保存到深层不存在的父目录应自动建目录并写成功（既有语义不变）。
+    #[test]
+    fn test_save_to_file_creates_deep_parent_dir() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("a/b/c/config.toml");
+        let config = Config::default();
+
+        config.save_to_file(path.to_str().expect("utf-8 path")).unwrap();
+
+        assert!(path.exists());
+        let loaded = Config::from_file(path.to_str().expect("utf-8 path")).unwrap();
+        assert_eq!(
+            toml::to_string_pretty(&loaded).unwrap(),
+            toml::to_string_pretty(&config).unwrap()
+        );
+        assert_no_tmp_residue(path.parent().unwrap());
     }
 }

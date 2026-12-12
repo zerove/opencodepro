@@ -144,6 +144,7 @@ impl ContinuousBenchmark {
         self.trends.keys().cloned().collect()
     }
 
+    /// 加载趋势。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回空，签名不变）。
     fn load_trends(path: &PathBuf) -> HashMap<String, Vec<BenchmarkRun>> {
         std::fs::create_dir_all(path).ok();
         let file_path = path.join("benchmarks.json");
@@ -158,7 +159,8 @@ impl ContinuousBenchmark {
         let file_path = self.storage_path.join("benchmarks.json");
         let content = serde_json::to_string_pretty(&self.trends)
             .map_err(|e| crate::ToolError::Generic(e.to_string()))?;
-        std::fs::write(&file_path, content).map_err(crate::ToolError::Io)
+        crate::atomic_write::write_atomic(&file_path, content.as_bytes())
+            .map_err(crate::ToolError::Io)
     }
 }
 
@@ -290,6 +292,40 @@ mod tests {
         let list = bm.list_benchmarks();
         assert!(list.contains(&"a".to_string()));
         assert!(list.contains(&"b".to_string()));
+    }
+
+    #[test]
+    fn benchmark_atomic_roundtrip_no_tmp_residue_and_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_string();
+        let mk = |name: &str, dur: f64| BenchmarkRun {
+            name: name.to_string(),
+            timestamp: 1,
+            duration_secs: dur,
+            success: true,
+            metrics: serde_json::json!({}),
+        };
+        {
+            let mut bm = ContinuousBenchmark::new(&path);
+            bm.record_result(mk("bench_a", 1.0)).unwrap();
+            bm.record_result(mk("bench_a", 2.0)).unwrap();
+        }
+        // 往返不丢
+        let bm2 = ContinuousBenchmark::new(&path);
+        assert_eq!(bm2.get_trend("bench_a", 10).len(), 2);
+        // 重复保存覆盖旧值（save_trends 再走一次原子写）
+        let mut bm3 = ContinuousBenchmark::new(&path);
+        bm3.record_result(mk("bench_b", 3.0)).unwrap();
+        bm3.record_result(mk("bench_b", 4.0)).unwrap();
+        let bm4 = ContinuousBenchmark::new(&path);
+        assert_eq!(bm4.get_trend("bench_a", 10).len(), 2);
+        assert_eq!(bm4.get_trend("bench_b", 10).len(), 2);
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件: {leftovers:?}");
     }
 
     #[test]

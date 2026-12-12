@@ -268,6 +268,7 @@ impl MetaLearner {
         self.save_samples()
     }
 
+    /// 加载样本。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回空，签名不变）。
     fn load_samples(path: &PathBuf) -> Vec<MetaLearningSample> {
         std::fs::create_dir_all(path).ok();
         let file_path = path.join("samples.json");
@@ -282,7 +283,7 @@ impl MetaLearner {
         let file_path = self.storage_path.join("samples.json");
         let content = serde_json::to_string_pretty(&self.samples)
             .map_err(|e| ToolError::Generic(e.to_string()))?;
-        std::fs::write(&file_path, content).map_err(ToolError::Io)
+        crate::atomic_write::write_atomic(&file_path, content.as_bytes()).map_err(ToolError::Io)
     }
 
     /// Save the latest learning insight to disk.
@@ -291,10 +292,10 @@ impl MetaLearner {
         let file_path = self.storage_path.join("insight.json");
         let content =
             serde_json::to_string_pretty(insight).map_err(|e| ToolError::Generic(e.to_string()))?;
-        std::fs::write(&file_path, content).map_err(ToolError::Io)
+        crate::atomic_write::write_atomic(&file_path, content.as_bytes()).map_err(ToolError::Io)
     }
 
-    /// Load the latest learning insight from disk.
+    /// 加载最新洞察。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回 None，签名不变）。
     pub fn load_latest_insight(&self) -> Option<LearningInsight> {
         let file_path = self.storage_path.join("insight.json");
         std::fs::read_to_string(&file_path)
@@ -479,6 +480,38 @@ mod tests {
 
         let insight = ml.learn();
         assert_eq!(insight.trend, "stable");
+    }
+
+    #[test]
+    fn meta_atomic_roundtrip_no_tmp_residue_and_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_string();
+        {
+            let mut ml = MetaLearner::new(&path);
+            ml.record_outcome(sample("v1", true, json!({}))).unwrap();
+            ml.record_outcome(sample("v2", false, json!({}))).unwrap();
+            // 重复保存 insight 覆盖旧值
+            let insight = ml.learn();
+            ml.save_insight(&insight).unwrap();
+            ml.save_insight(&insight).unwrap();
+            assert!(ml.load_latest_insight().is_some());
+        }
+        // 往返不丢
+        let ml2 = MetaLearner::new(&path);
+        assert_eq!(ml2.all_samples().len(), 2);
+        assert_eq!(ml2.all_samples()[1].strategy, "v2");
+        assert!(ml2.load_latest_insight().is_some());
+        // 重复 save_samples 覆盖（clear 后再 reload 应为空）
+        let mut ml3 = MetaLearner::new(&path);
+        ml3.clear().unwrap();
+        assert!(MetaLearner::new(&path).all_samples().is_empty());
+        // 无 .tmp- 残留
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件: {leftovers:?}");
     }
 
     #[test]

@@ -4,6 +4,12 @@
 # 正当重复保留说明：`tui::theme::Theme::dark/light` 是两套完整色彩表，
 # 十六个字段全部不同，合并为参数表只会把重复藏进数据里、降低直读性，
 # 因此按正当重复长期保留，不做结构收敛。
+# 正当重复保留说明二：`write_atomic` 在 sisyphus-tools-session 与
+# sisyphus-types 两 crate 各有一份（同目录临时文件加 rename、Windows
+# 占用降级直写）。types 是被全部 crate 依赖的基础层，不能反向依赖
+# tools-session，故跨 crate 共享须先把原子写下沉为独立小 crate 或
+# 并入 types 并由 tools-session 改依赖 types——属结构变更，列入后续
+# 收敛计划；在此之前两份实现保持逐行同口径，任一处改动须同步另一处。
 crates/sisyphus-cli/src/tui/theme.rs::dark
 crates/sisyphus-cli/src/tui/theme.rs::light
 crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist
@@ -22,6 +28,8 @@ crates/sisyphus-tools-llm/src/provider.rs::test_anthropic_provider_new
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_limited
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient
 crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
+crates/sisyphus-tools-session/src/atomic_write.rs::write_atomic
+crates/sisyphus-types/src/atomic_write.rs::write_atomic
 evals/golden_sop/recall_benchmark.rs::jaccard_ranking
 evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
 webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body

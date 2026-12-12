@@ -477,6 +477,91 @@ fn test_session_export_html_creates_valid_output() {
     );
 }
 
+fn assert_no_tmp_residue(dir: &std::path::Path) {
+    let leftovers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "导出后不应残留 .tmp- 临时文件: {leftovers:?}"
+    );
+}
+
+#[test]
+fn test_export_json_roundtrip_complete_and_no_tmp_residue() {
+    let (d1, path1) = fresh_db();
+    let (_d2, path2) = fresh_db();
+    let s = session_create(&path1, "export-roundtrip").unwrap();
+    let s = session_add_message(&path1, &s.id, "user", "hello roundtrip").unwrap();
+    let s = session_add_message(&path1, &s.id, "assistant", "hi roundtrip").unwrap();
+
+    let out_dir = d1.path().join("out");
+    // write_atomic 会建父目录，但导出层已显式校验：此路径父目录须先存在（为既有 out 目录手建）
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let export_path = out_dir.join("session_export.json");
+    session_export(&path1, &s.id, &export_path).unwrap();
+
+    let content = std::fs::read_to_string(&export_path).unwrap();
+    let parsed: Session = serde_json::from_str(&content).unwrap();
+    assert_eq!(parsed.id, s.id);
+    assert_eq!(parsed.name, "export-roundtrip");
+    assert_eq!(parsed.messages.len(), 2);
+    assert_eq!(parsed.messages[0].content, "hello roundtrip");
+    assert_eq!(parsed.messages[1].content, "hi roundtrip");
+
+    let imported = session_import(&path2, &export_path).unwrap();
+    assert_eq!(imported.id, s.id);
+    let fetched = session_get(&path2, &s.id).unwrap();
+    assert_eq!(fetched.messages.len(), 2);
+    assert_eq!(fetched.messages[1].content, "hi roundtrip");
+    assert_no_tmp_residue(&out_dir);
+}
+
+#[test]
+fn test_export_html_complete_and_no_tmp_residue() {
+    let (d, path) = fresh_db();
+    let s = session_create(&path, "export-html-atomic").unwrap();
+    let s = session_add_message(&path, &s.id, "user", "atomic hello").unwrap();
+    let out_dir = d.path().join("html-out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let html_path = out_dir.join("export.html");
+    session_export_html(&path, &s.id, &html_path).unwrap();
+    let content = std::fs::read_to_string(&html_path).unwrap();
+    assert!(content.starts_with("<!DOCTYPE html>"));
+    assert!(content.contains("atomic hello"));
+    assert!(
+        content.contains("1 messages"),
+        "HTML 应含完整统计: {content}"
+    );
+    assert_no_tmp_residue(&out_dir);
+}
+
+#[test]
+fn test_export_missing_parent_dir_errors_and_creates_nothing() {
+    // 父目录语义选择：保留改前 fs::write 报错语义——父目录不存在时返回 ToolError::Io，
+    // 不由 write_atomic 静默创建目录，且不留下目标文件或 .tmp- 残留。
+    let (d, path) = fresh_db();
+    let s = session_create(&path, "export-missing-parent").unwrap();
+    let missing_parent = d.path().join("no-such-dir");
+    let json_out = missing_parent.join("export.json");
+    let err = session_export(&path, &s.id, &json_out).unwrap_err();
+    assert!(
+        matches!(err, sisyphus_tools_core::ToolError::Io(_)),
+        "JSON 导出父目录缺失应为 ToolError::Io，实际: {err:?}"
+    );
+    let html_out = missing_parent.join("export.html");
+    let err = session_export_html(&path, &s.id, &html_out).unwrap_err();
+    assert!(
+        matches!(err, sisyphus_tools_core::ToolError::Io(_)),
+        "HTML 导出父目录缺失应为 ToolError::Io，实际: {err:?}"
+    );
+    assert!(!missing_parent.exists(), "父目录缺失时不得静默创建");
+    assert!(!json_out.exists() && !html_out.exists());
+    assert_no_tmp_residue(d.path());
+}
+
 #[test]
 fn test_session_continue_not_found() {
     let (_d, path) = fresh_db();

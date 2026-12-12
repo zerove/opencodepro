@@ -14,6 +14,7 @@
 #![allow(clippy::double_must_use)]
 pub mod agent_channel;
 pub mod asset;
+pub(crate) mod atomic_write;
 pub mod benchmark;
 pub mod env_guard;
 pub mod errors;

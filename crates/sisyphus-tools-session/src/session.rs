@@ -160,12 +160,32 @@ pub fn session_clear_checkpoint(path: &Path, session_id: &str) -> ToolResult<()>
     }
 }
 
+/// Export helper: validates the existing parent-directory contract, then atomically writes.
+///
+/// 父目录语义（保留改前 `fs::write` 行为，不采用 `write_atomic` 的自动建目录）：
+/// 父路径非空且不存在/非目录时返回 `ToolError::Io`（`NotFound`），不静默创建。
+/// 这样路径拼写错误仍会显式失败，导出改动仅原子性变化（同目录临时文件 + rename）。
+fn write_export_atomic(output: &Path, content: &str) -> ToolResult<()> {
+    if let Some(parent) = output.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            return Err(ToolError::Io(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!(
+                    "export parent directory does not exist: {}",
+                    parent.display()
+                ),
+            )));
+        }
+    }
+    crate::atomic_write::write_atomic(output, content.as_bytes()).map_err(ToolError::Io)
+}
+
 /// Exports a session as a standalone JSON file.
 pub fn session_export(path: &Path, id: &str, output: &Path) -> ToolResult<()> {
     let session = session_get(path, id)?;
     let content = serde_json::to_string_pretty(&session)
         .map_err(|e| ToolError::TodoError(format!("serialize failed: {e}")))?;
-    fs::write(output, content).map_err(ToolError::Io)
+    write_export_atomic(output, &content)
 }
 
 /// Export a session as a self-contained HTML file for sharing in a browser.
@@ -174,7 +194,7 @@ pub fn session_export(path: &Path, id: &str, output: &Path) -> ToolResult<()> {
 pub fn session_export_html(path: &Path, id: &str, output: &Path) -> ToolResult<()> {
     let session = session_get(path, id)?;
     let html = render_session_html(&session);
-    fs::write(output, html).map_err(ToolError::Io)
+    write_export_atomic(output, &html)
 }
 
 /// 把会话渲染为离线 HTML。
