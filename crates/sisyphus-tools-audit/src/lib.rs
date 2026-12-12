@@ -32,6 +32,7 @@ pub mod ignored;
 pub mod links;
 pub mod llm_spawns;
 pub mod orphans;
+pub mod path_utils;
 pub mod test_global_state;
 pub mod test_paths;
 pub mod todo;

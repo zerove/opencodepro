@@ -599,7 +599,7 @@
 - [x] **6 处从不编译的文档示例改为 `no_run`**: `peer/service.rs`、`config_store.rs`(2)、`node.rs`、`core/lib.rs`、`formal_verification.rs`。查出 3 处真实文档缺陷（`.await` 用在同步函数 `ConfigStore::load` 上、示例变量未定义、缺导入），并修掉 `ExecutorRouter::register` 重复的文档注释
 - [x] **修复 `sisyphus-cli` `resolve_backend` 三份副本**: `build.rs`/`run.rs`/`diagnose.rs` 各一份 36 行副本且已漂移，收敛为 `build.rs` 的 `pub(crate)` 单一实现
 - [x] **重复实现扫描（AST 指纹门禁，2026-12-12 落地）**: `sisyphus-audit dup-scan` + `make audit-dup-scan` + CI `audit-sources`。用 `syn` 解析函数体、规范化 token 流分组（注释天然消失、标识符与字面量归一），补上此前被否决的正则方案盲区（状态报告 6.1）。阈值 120 tokens、四行样板与测试样板出局，存量登记在 `scripts/dup_baseline.txt`（ratchet，只减不增）；基线外新重复组、旧组混入新成员、基线过期成员三类拦截 — 证据：`crates/sisyphus-tools-audit/src/dup_scan.rs::test_dup_scan_detects_comment_drift`（复制加注释、改名、结构不同、阈值四类判别用例）+ `make audit-dup-scan`
-- [ ] **文档示例围栏审计（尝试失败，未采用）**: 「围栏前须有理由」无法区分理由与普通说明文字，合成用例即证伪；不可判定的门禁只会制造已覆盖的错觉。详见状态报告 6.2
+- [x] **文档示例围栏审计（已固化否决，2026-12-12 复核）**: 「围栏前须有理由」无法区分理由与普通说明文字，合成用例即证伪；不可判定的门禁只会制造已覆盖的错觉，详见状态报告 6.2（`docs/project-status-2026-10-02.md:238-242`）与开发计划明确不做（`docs/dev-plan-2026-10-02.md:444-447`）。真实防线是编译器本身：6 处从不编译的文档示例已改为 `no_run`（本节上方条目）。若未来需要，仅可立项「未闭合围栏＋新增 `ignore` 围栏棘轮」窄子集（现有合法 `ignore` 围栏 2 处），不重开理由判定。— 证据：（无测试：决策文档，见状态报告 6.2 与开发计划明确不做）
 - [x] **TODO 勾选门禁**（2026-11-04）: `sisyphus-audit todo` + `make todo-audit` + CI `audit-sources`。勾选项必须附可解析证据（真实测试名 / make 目标 / 脚本）：引用的测试须真实存在、带测试属性、未被 `#[ignore]`；新增勾选无证据即拦截，历史条目登记在 `scripts/todo_baseline.txt`（ratchet，只减不增）。自检：`sisyphus-audit todo --self-check`
 
 ### 10.2 阶段 9 剩余

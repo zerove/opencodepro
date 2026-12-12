@@ -9,6 +9,7 @@ use anyhow::Result as AnyResult;
 use lazy_static::lazy_static;
 use regex::Regex;
 
+use crate::path_utils::glob_match;
 use crate::regex_or_never;
 
 lazy_static! {
@@ -122,75 +123,6 @@ fn check_external_with_client(
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
     ("unreachable", last_detail)
-}
-
-fn glob_match(pattern: &str, root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if !pattern.contains('*') {
-        let p = root.join(pattern);
-        if p.is_file() {
-            out.push(p);
-        }
-        return out;
-    }
-    let base = pattern.split('/').next().unwrap_or("");
-    let walk_root = if base.contains('*') {
-        root.to_path_buf()
-    } else {
-        root.join(base)
-    };
-    let pat_parts: Vec<&str> = pattern.split('/').collect();
-    fn walk(dir: &Path, parts: &[&str], idx: usize, out: &mut Vec<PathBuf>) {
-        if idx >= parts.len() {
-            return;
-        }
-        let part = parts[idx];
-        let last = idx + 1 == parts.len();
-        if part == "**" {
-            walk(dir, parts, idx + 1, out);
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for e in entries.flatten() {
-                    let p = e.path();
-                    if p.is_dir() {
-                        walk(&p, parts, idx, out);
-                    }
-                }
-            }
-            return;
-        }
-        if part.contains('*') {
-            let re_pat = "^".to_string() + &regex::escape(part).replace("\\*", "[^/]*") + "$";
-            let Ok(re) = Regex::new(&re_pat) else { return };
-            if let Ok(entries) = std::fs::read_dir(dir) {
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if !re.is_match(&name) {
-                        continue;
-                    }
-                    let p = e.path();
-                    if last {
-                        if p.is_file() {
-                            out.push(p);
-                        }
-                    } else if p.is_dir() {
-                        walk(&p, parts, idx + 1, out);
-                    }
-                }
-            }
-            return;
-        }
-        let next = dir.join(part);
-        if last {
-            if next.is_file() {
-                out.push(next);
-            }
-        } else if next.is_dir() {
-            walk(&next, parts, idx + 1, out);
-        }
-    }
-    let skip = if base.contains('*') { 0 } else { 1 };
-    walk(&walk_root, &pat_parts[skip..], 0, &mut out);
-    out
 }
 
 pub fn live_docs(root: &Path) -> Vec<PathBuf> {

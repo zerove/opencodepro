@@ -8,6 +8,7 @@ use lazy_static::lazy_static;
 use regex::Regex;
 use serde::Serialize;
 
+use crate::path_utils::rglob_rs;
 use crate::regex_or_never;
 
 lazy_static! {
@@ -239,26 +240,6 @@ fn real_ignores(src: &str, spans: &[(usize, usize)]) -> Vec<(usize, usize, Strin
             Some((char_start, char_end, reason))
         })
         .collect()
-}
-
-fn rglob_rs(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                out.push(p);
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 fn scan(root: &Path) -> Vec<IgnoredFinding> {

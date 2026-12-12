@@ -19,10 +19,6 @@ crates/sisyphus-roadmap/src/milestone_generator_tests.rs::setup_manager
 crates/sisyphus-roadmap/src/strategic_reflection.rs::setup_manager
 crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_tool_not_matching_agent_fails
 crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_unknown_agent_fails
-crates/sisyphus-tools-audit/src/doc_counts.rs::walk
-crates/sisyphus-tools-audit/src/ignored.rs::rglob_rs
-crates/sisyphus-tools-audit/src/links.rs::walk
-crates/sisyphus-tools-audit/src/orphans.rs::rglob_rs
 crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_errors
 crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_with_ansi_colors
 crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_empty_args
