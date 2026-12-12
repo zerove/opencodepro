@@ -141,7 +141,7 @@ token 维度只在 provider 上报了 usage 的记录上统计（`dev` 链路自
 
 ### 规则文件
 
-默认读取工作目录下的 `./.sisyphus-permissions.json`：
+规则文件按以下顺序解析（兼容优先）：**显式参数**（开发/测试入口的 `Some(path)` 传参）≥ **数据目录** `<data-dir>/.sisyphus-permissions.json`（存在时；`data-dir` 由 `--data-dir`/`SISYPHUS_DATA_DIR` 或配置推导，TUI 与非交互 CLI 两条路径一致）≥ **当前工作目录** `./.sisyphus-permissions.json`。规则文件专用的环境变量此前不存在，故不新造；`SISYPHUS_PERMISSION_AUDIT` 仍只管审计日志文件。最后一级为旧口径兼容回退：`scripts/l3-dev-permission-check.sh` 等在工作目录写规则文件的脚本不受影响；但若数据目录与当前工作目录**同时**存在规则文件，数据目录优先。
 
 ```json
 [

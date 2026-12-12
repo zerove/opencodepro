@@ -72,20 +72,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     // 解析配置：先文件，再环境变量，最后默认值
-    let sisyphus_cfg = if let Some(ref config_path) = cli.config {
-        match sisyphus_types::Config::from_file(&config_path.to_string_lossy()) {
-            Ok(cfg) => cfg,
-            Err(e) => {
-                eprintln!(
-                    "Warning: failed to load config '{}': {e}",
-                    config_path.display()
-                );
-                sisyphus_types::Config::default()
-            },
-        }
-    } else {
-        sisyphus_types::Config::default()
-    };
+    let sisyphus_cfg = resolve_config(cli.config.as_deref());
 
     let data_dir = cli.data_dir.clone().unwrap_or_else(|| {
         let sqlite = PathBuf::from(&sisyphus_cfg.cache.database_url);
@@ -112,7 +99,7 @@ async fn main() -> Result<()> {
     // 确保数据目录存在
     std::fs::create_dir_all(&data_dir)?;
 
-    let cli_perms = sisyphus_cli::permission::CliPermission::load(None)
+    let cli_perms = sisyphus_cli::permission::CliPermission::load_with_data_dir(&data_dir)
         .unwrap_or_default()
         .with_audit_path(data_dir.join("audit").join("permissions.jsonl"));
 
@@ -142,4 +129,91 @@ async fn main() -> Result<()> {
         &sisyphus_cfg.http_address,
     )
     .await
+}
+
+fn default_with_env_overrides() -> sisyphus_types::Config {
+    let mut config = sisyphus_types::Config::default();
+    config.apply_env_overrides();
+    config
+}
+
+fn resolve_config_with(
+    config_path: Option<&Path>,
+    default_with_env: impl FnOnce() -> sisyphus_types::Config,
+) -> sisyphus_types::Config {
+    match config_path {
+        Some(path) => match sisyphus_types::Config::from_file(&path.to_string_lossy()) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                eprintln!("Warning: failed to load config '{}': {e}", path.display());
+                default_with_env()
+            },
+        },
+        None => default_with_env(),
+    }
+}
+
+fn resolve_config(config_path: Option<&Path>) -> sisyphus_types::Config {
+    resolve_config_with(config_path, default_with_env_overrides)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolver_without_config_applies_injected_env() {
+        let mut applied = false;
+        let cfg = resolve_config_with(None, || {
+            applied = true;
+            let mut config = sisyphus_types::Config::default();
+            config.tool_allow_dangerous = vec!["test-injected".to_string()];
+            config
+        });
+        assert!(applied);
+        assert_eq!(cfg.tool_allow_dangerous, vec!["test-injected".to_string()]);
+    }
+
+    #[test]
+    fn resolver_with_missing_file_applies_injected_env() {
+        let mut applied = false;
+        let cfg = resolve_config_with(
+            Some(Path::new("/nonexistent/sisyphus-missing.toml")),
+            || {
+                applied = true;
+                sisyphus_types::Config::default()
+            },
+        );
+        assert!(applied);
+        assert!(cfg.tool_allow_dangerous.is_empty());
+    }
+
+    /// 合并为单例：串行完成「无 env 默认不变 → 设 env 后生效 → 恢复」，
+    /// 避免两测并行改同一进程变量。守卫在 panic 时也恢复原值。
+    #[test]
+    fn default_config_env_override_single_case() {
+        type Guard = sisyphus_types::env_guard::EnvVarGuard;
+        // SAFETY: 本用例独立且串行改变量；守卫恢复原值，其它测试不读写此名。
+        let unset = unsafe { Guard::unset("SISYPHUS_TOOL_ALLOW_DANGEROUS") };
+        let cfg = resolve_config(None);
+        assert!(
+            cfg.tool_allow_dangerous.is_empty(),
+            "unset 应保持默认空列表"
+        );
+        drop(unset);
+        // SAFETY: 同上。
+        let set = unsafe { Guard::set("SISYPHUS_TOOL_ALLOW_DANGEROUS", "bash,write") };
+        let cfg = resolve_config(None);
+        assert_eq!(
+            cfg.tool_allow_dangerous,
+            vec!["bash".to_string(), "write".to_string()]
+        );
+        // 回退路径同样生效（文件不存在）。
+        let cfg = resolve_config(Some(Path::new("/nonexistent/sisyphus-missing.toml")));
+        assert_eq!(
+            cfg.tool_allow_dangerous,
+            vec!["bash".to_string(), "write".to_string()]
+        );
+        drop(set);
+    }
 }

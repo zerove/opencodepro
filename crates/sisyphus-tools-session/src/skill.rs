@@ -17,6 +17,19 @@ use std::path::{Path, PathBuf};
 
 // ── 目录扫描 ──────────────────────────────────────────────────
 
+/// 单次技能加载的问题记录（诊断用，非错误类型）。
+///
+/// 目录不存在/非目录不产生记录（与「空集」口径一致）；目录存在但
+/// `read_dir` 失败、单条目录项出错、或 `.md` 文件读取/frontmatter
+/// 解析失败时收为一条记录。被同名高优先级技能覆盖的技能不算问题。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillLoadIssue {
+    /// 出问题的文件或目录路径。
+    pub path: PathBuf,
+    /// 诊断原因（由内部类型化解析错误格式化，不作为公共错误类型对外）。
+    pub reason: String,
+}
+
 /// 技能加载器，管理多级目录扫描与解析
 #[derive(Debug)]
 pub struct SkillLoader {
@@ -58,8 +71,26 @@ impl SkillLoader {
     }
 
     /// 加载所有目录中的所有技能，按来源优先级合并（高优先级覆盖低优先级同名技能）
+    ///
+    /// 既有静默行为保持不变：目录缺失/非目录/read_dir 失败、文件读取或
+    /// frontmatter 解析失败均静默跳过（坏 frontmatter 时按旧回退逻辑
+    /// 以文件名作技能名整文为正文）。需要诊断时用 [`Self::load_all_with_issues`]。
     pub fn load_all(&self) -> Vec<Skill> {
+        self.load_all_inner(false).0
+    }
+
+    /// 同 [`Self::load_all`] 合并，另收集加载问题。
+    ///
+    /// 严格模式差异：`.md` 文件读取失败、frontmatter 未闭合或 YAML
+    /// 解析失败收为 [`SkillLoadIssue`] 且不产出技能；`read_dir` 失败与
+    /// 目录项错误同样收为问题。目录不存在/非目录仍静默跳过。
+    pub fn load_all_with_issues(&self) -> (Vec<Skill>, Vec<SkillLoadIssue>) {
+        self.load_all_inner(true)
+    }
+
+    fn load_all_inner(&self, strict: bool) -> (Vec<Skill>, Vec<SkillLoadIssue>) {
         let mut map: HashMap<String, Skill> = HashMap::new();
+        let mut issues: Vec<SkillLoadIssue> = Vec::new();
 
         for dir in &self.dirs {
             if !dir.exists() || !dir.is_dir() {
@@ -69,13 +100,50 @@ impl SkillLoader {
 
             let entries = match fs::read_dir(dir) {
                 Ok(e) => e,
-                _ => continue,
+                Err(e) => {
+                    if strict {
+                        issues.push(SkillLoadIssue {
+                            path: dir.clone(),
+                            reason: format!("read_dir 失败: {e}"),
+                        });
+                    }
+                    continue;
+                },
             };
 
-            for entry in entries.flatten() {
-                let path = entry.path();
+            // 严格模式逐条收集目录项错误；非严格模式保持 flatten 静默跳过。
+            let mut paths: Vec<PathBuf> = Vec::new();
+            if strict {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => paths.push(entry.path()),
+                        Err(e) => issues.push(SkillLoadIssue {
+                            path: dir.clone(),
+                            reason: format!("读取目录项失败: {e}"),
+                        }),
+                    }
+                }
+            } else {
+                paths.extend(entries.flatten().map(|entry| entry.path()));
+            }
+
+            for path in paths {
                 if path.extension().is_some_and(|e| e == "md") {
-                    if let Some(skill) = parse_skill_file(&path, source) {
+                    let parsed = if strict {
+                        match parse_skill_file_strict(&path, source) {
+                            Ok(skill) => Some(skill),
+                            Err(e) => {
+                                issues.push(SkillLoadIssue {
+                                    path: path.clone(),
+                                    reason: e.to_string(),
+                                });
+                                None
+                            },
+                        }
+                    } else {
+                        parse_skill_file(&path, source)
+                    };
+                    if let Some(skill) = parsed {
                         let key = skill.name.clone();
                         let should_insert = match map.get(&key) {
                             Some(existing) => source.priority() > existing.source.priority(),
@@ -91,7 +159,8 @@ impl SkillLoader {
 
         let mut skills: Vec<Skill> = map.into_values().collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
-        skills
+        issues.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.reason.cmp(&b.reason)));
+        (skills, issues)
     }
 
     /// 查找匹配指定工具名称的技能
@@ -129,14 +198,43 @@ fn classify_source(dir: &Path) -> SkillSource {
 
 // ── 文件解析 ──────────────────────────────────────────────────
 
-/// 解析一个 .md 技能文件
+/// 内部类型化解析错误（非公开 API，仅格式化为 [`SkillLoadIssue::reason`]）。
+#[derive(Debug)]
+enum SkillParseError {
+    Read(std::io::Error),
+    FrontmatterUnclosed,
+    Yaml(serde_yaml::Error),
+}
+
+impl std::fmt::Display for SkillParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(e) => write!(f, "读取技能文件失败: {e}"),
+            Self::FrontmatterUnclosed => write!(f, "frontmatter 未闭合（缺少结束分隔线）"),
+            Self::Yaml(e) => write!(f, "frontmatter YAML 解析失败: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SkillParseError {}
+
+/// 解析一个 .md 技能文件（旧静默路径，签名不变）
 fn parse_skill_file(path: &Path, source: SkillSource) -> Option<Skill> {
     let content = fs::read_to_string(path).ok()?;
     let (meta, body) = parse_frontmatter(&content);
+    Some(build_skill(path, source, meta, body))
+}
 
+/// 严格解析：读取/未闭合/YAML 失败返回类型化错误，不产出技能。
+fn parse_skill_file_strict(path: &Path, source: SkillSource) -> Result<Skill, SkillParseError> {
+    let content = fs::read_to_string(path).map_err(SkillParseError::Read)?;
+    let (meta, body) = parse_frontmatter_strict(&content)?;
+    Ok(build_skill(path, source, meta, body))
+}
+
+fn build_skill(path: &Path, source: SkillSource, meta: types::SkillMeta, body: String) -> Skill {
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
-
-    Some(Skill {
+    Skill {
         name: meta.name.unwrap_or_else(|| stem.to_string()),
         description: meta.description.unwrap_or_default(),
         version: meta.version,
@@ -146,7 +244,7 @@ fn parse_skill_file(path: &Path, source: SkillSource) -> Option<Skill> {
         instructions: body,
         source,
         source_path: Some(path.to_path_buf()),
-    })
+    }
 }
 
 /// 从 markdown 中提取 YAML frontmatter（`---` 分隔）
@@ -168,6 +266,25 @@ fn parse_frontmatter(content: &str) -> (types::SkillMeta, String) {
             }
         },
         None => (types::SkillMeta::default(), content.to_string()),
+    }
+}
+
+/// 严格版 frontmatter：仅在无 frontmatter 时回退整文，未闭合/YAML 错报错。
+fn parse_frontmatter_strict(content: &str) -> Result<(types::SkillMeta, String), SkillParseError> {
+    let content = content.trim();
+    if !content.starts_with("---") {
+        return Ok((types::SkillMeta::default(), content.to_string()));
+    }
+    let end = content[3..].find("---").map(|pos| pos + 3);
+    match end {
+        Some(end_pos) => {
+            let yaml_str = &content[3..end_pos].trim();
+            let body = content[end_pos + 3..].trim().to_string();
+            let meta = serde_yaml::from_str::<types::SkillMeta>(yaml_str)
+                .map_err(SkillParseError::Yaml)?;
+            Ok((meta, body))
+        },
+        None => Err(SkillParseError::FrontmatterUnclosed),
     }
 }
 

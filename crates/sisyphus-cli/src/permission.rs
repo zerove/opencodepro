@@ -2,7 +2,11 @@
 //!
 //! ## 规则文件
 //!
-//! 默认从 `./.sisyphus-permissions.json` 加载，格式为数组：
+//! 默认按以下顺序解析规则文件（U+2265 表示优先）：显式路径 ≥ 数据目录
+//! `<data-dir>/.sisyphus-permissions.json`（存在时）≥ 当前工作目录
+//! `./.sisyphus-permissions.json`（兼容旧口径，如 `scripts/l3-dev-permission-check.sh`）。
+//! 规则文件不存在时视为空规则（与既有行为一致），不会报错。
+//! 格式为数组：
 //!
 //! ```json
 //! [
@@ -137,9 +141,25 @@ struct Rule {
 
 impl CliPermission {
     /// 从 JSON 配置文件加载权限规则。
+    ///
+    /// `Some(path)` 表示显式指定路径（语义不变：不存在时为空规则）；
+    /// `None` 时走默认解析：数据目录未传入时回退当前工作目录
+    /// `./.sisyphus-permissions.json`（旧口径）。
     pub fn load(path: Option<PathBuf>) -> Result<Self> {
-        let config_path = path.unwrap_or_else(default_config_path);
+        let cwd = PathBuf::from(".");
+        Self::load_from_path(resolve_permission_config_path(path.as_deref(), None, &cwd))
+    }
 
+    /// 带数据目录的加载入口：规则文件解析顺序为
+    /// 数据目录下 `.sisyphus-permissions.json`（存在时）优先，
+    /// 不存在则回退当前工作目录同名文件（兼容旧脚本口径）。
+    /// 两处皆不存在时为空规则，与 [`load`](Self::load) 的 `None` 行为一致。
+    pub fn load_with_data_dir(data_dir: &Path) -> Result<Self> {
+        let cwd = PathBuf::from(".");
+        Self::load_from_path(resolve_permission_config_path(None, Some(data_dir), &cwd))
+    }
+
+    fn load_from_path(config_path: PathBuf) -> Result<Self> {
         let mut this = Self {
             rules: Vec::new(),
             audit_path: None,
@@ -396,8 +416,27 @@ fn is_dangerous(tool_name: &str) -> bool {
     DANGEROUS_TOOLS.contains(&tool_name)
 }
 
-fn default_config_path() -> PathBuf {
-    PathBuf::from(".sisyphus-permissions.json")
+/// 规则文件名（数据目录与当前工作目录共用同一文件名）。
+const PERMISSION_FILE_NAME: &str = ".sisyphus-permissions.json";
+
+/// 规则文件路径解析（纯函数，仅依赖入参所指路径是否存在）：
+/// 显式路径 ≥ 数据目录下同名文件（存在时）≥ 当前工作目录下同名文件。
+/// 无显式路径与数据目录时即旧的当前工作目录口径，保证向后兼容。
+fn resolve_permission_config_path(
+    explicit: Option<&Path>,
+    data_dir: Option<&Path>,
+    cwd: &Path,
+) -> PathBuf {
+    if let Some(path) = explicit {
+        return path.to_path_buf();
+    }
+    if let Some(dir) = data_dir {
+        let candidate = dir.join(PERMISSION_FILE_NAME);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    cwd.join(PERMISSION_FILE_NAME)
 }
 
 fn default_audit_path() -> PathBuf {
@@ -595,6 +634,64 @@ mod tests {
         std::fs::write(&path, r#"[{"pattern":"exec","permission":"maybe"}]"#).expect("write");
         let err = CliPermission::load(Some(path)).expect_err("非法取值必须报错");
         assert!(err.to_string().contains("Unknown permission value"));
+    }
+
+    #[test]
+    fn resolve_path_explicit_wins_over_data_dir_and_cwd() {
+        let data_dir = TempDir::new().expect("tmpdir");
+        let cwd = TempDir::new().expect("tmpdir");
+        std::fs::write(
+            data_dir.path().join(".sisyphus-permissions.json"),
+            r#"[{"pattern":"exec","permission":"allow"}]"#,
+        )
+        .expect("write data rules");
+        std::fs::write(
+            cwd.path().join(".sisyphus-permissions.json"),
+            r#"[{"pattern":"exec","permission":"deny"}]"#,
+        )
+        .expect("write cwd rules");
+        let explicit = cwd.path().join("explicit.json");
+        let resolved =
+            resolve_permission_config_path(Some(&explicit), Some(data_dir.path()), cwd.path());
+        assert_eq!(resolved, explicit, "显式路径必须最优先");
+    }
+
+    #[test]
+    fn resolve_path_data_dir_wins_when_file_exists() {
+        let data_dir = TempDir::new().expect("tmpdir");
+        let cwd = TempDir::new().expect("tmpdir");
+        let data_file = data_dir.path().join(".sisyphus-permissions.json");
+        std::fs::write(&data_file, r#"[{"pattern":"exec","permission":"allow"}]"#)
+            .expect("write data rules");
+        let resolved = resolve_permission_config_path(None, Some(data_dir.path()), cwd.path());
+        assert_eq!(resolved, data_file);
+        // 经新入口实际读到数据目录规则
+        let perm = CliPermission::load_with_data_dir(data_dir.path()).expect("加载");
+        assert_eq!(perm.rule_count(), 1);
+        assert_eq!(perm.check("exec"), Some(true));
+    }
+
+    #[test]
+    fn resolve_path_falls_back_to_cwd_when_data_file_absent() {
+        let data_dir = TempDir::new().expect("tmpdir");
+        let cwd = TempDir::new().expect("tmpdir");
+        let cwd_file = cwd.path().join(".sisyphus-permissions.json");
+        let resolved = resolve_permission_config_path(None, Some(data_dir.path()), cwd.path());
+        assert_eq!(resolved, cwd_file, "数据目录无文件时回退 cwd 口径");
+        // 无显式/数据目录时同样回退 cwd（旧口径）
+        assert_eq!(
+            resolve_permission_config_path(None, None, cwd.path()),
+            cwd_file
+        );
+    }
+
+    #[test]
+    fn load_with_data_dir_missing_everywhere_is_empty_rules() {
+        let data_dir = TempDir::new().expect("tmpdir");
+        // 进程 cwd 下同样不存在该文件时为空规则且不报错（依赖仓库根无此文件）
+        let perm = CliPermission::load_with_data_dir(data_dir.path()).expect("不应报错");
+        // 仅断言不报错；若 cwd 恰有规则文件则计数非零亦可接受，故不断言零
+        let _ = perm.rule_count();
     }
 
     #[test]

@@ -121,7 +121,7 @@ pub fn run_with_options(
 
     // 审计路径与非 TUI 路径（main.rs）统一到 data_dir 下，
     // 避免默认推导路径与 --data-dir 不一致导致查不到审计。
-    let perms = CliPermission::load(None)
+    let perms = CliPermission::load_with_data_dir(&data_dir)
         .unwrap_or_default()
         .with_audit_path(data_dir.join("audit").join("permissions.jsonl"));
     let mut app = App::new(data_dir, bridge_address, http_address);

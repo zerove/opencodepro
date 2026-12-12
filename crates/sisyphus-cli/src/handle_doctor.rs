@@ -2,6 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
+use sisyphus_tools_session::skill::SkillLoadIssue;
 
 fn ok(msg: impl AsRef<str>) {
     println!("  [OK]   {}", msg.as_ref());
@@ -15,8 +16,9 @@ fn fail(msg: impl AsRef<str>) {
 
 /// 技能钩子只读盘点：与 team 单机路径相同的本地技能目录口径
 /// （用户目录 ~/.config/sisyphus/skills + 项目目录 ./.sisyphus/skills）。
-/// SkillLoader.load_all 对目录缺失/读取失败静默跳过（无错误返回），
-/// 故此处单独判目录存在性，如实区分“目录不存在”与“技能集为空”。
+/// 目录缺失/非目录不算问题（与加载器空集口径一致），故此处单独判目录
+/// 存在性以区分“目录不可读”；单技能文件损坏经 load_all_with_issues
+/// 收集为 issue 并入 WARN 文案（严格解析口径：坏 frontmatter 不计入技能数）。
 /// 只读：仅 stat/read_dir 与内存解析，不创建/修改任何文件。
 struct SkillHookSnapshot {
     /// 本次加载到的技能数。
@@ -27,6 +29,9 @@ struct SkillHookSnapshot {
     unreadable_dirs: Vec<std::path::PathBuf>,
     /// 参与本次盘点的技能目录（用户 + 项目）；home 不可知时用户目录为空。
     checked_dirs: Vec<std::path::PathBuf>,
+    /// 技能文件加载问题（严格解析：read_dir 失败/目录项错误/文件读取/
+    /// frontmatter 未闭合或 YAML 失败）。目录缺失/非目录不产生记录。
+    load_issues: Vec<SkillLoadIssue>,
 }
 
 fn user_skill_dir() -> Option<std::path::PathBuf> {
@@ -57,13 +62,15 @@ fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHoo
     } else if project_dir.exists() {
         unreadable_dirs.push(project_dir.to_path_buf());
     }
-    let skill_count = loader.load_all().len();
+    let (skills, load_issues) = loader.load_all_with_issues();
+    let skill_count = skills.len();
     let hook_count = sisyphus_cli::delegate::build_skill_hook_registry(&loader).len();
     SkillHookSnapshot {
         skill_count,
         hook_count,
         unreadable_dirs,
         checked_dirs,
+        load_issues,
     }
 }
 
@@ -78,6 +85,20 @@ fn skill_hook_line(snapshot: &SkillHookSnapshot) -> (bool, String) {
                 "技能钩子: 目录不可读（{}），已注册 {} 个可能不完整（来自本地技能）",
                 dirs.join(", "),
                 snapshot.hook_count
+            ),
+        );
+    }
+    if !snapshot.load_issues.is_empty() {
+        let paths: Vec<String> =
+            snapshot.load_issues.iter().map(|issue| issue.path.display().to_string()).collect();
+        return (
+            true,
+            format!(
+                "技能钩子: {} 个技能加载问题已跳过（{}），已注册 {} 个（共 {} 个技能；严格解析口径，坏 frontmatter 不计入技能数）",
+                snapshot.load_issues.len(),
+                paths.join(", "),
+                snapshot.hook_count,
+                snapshot.skill_count
             ),
         );
     }

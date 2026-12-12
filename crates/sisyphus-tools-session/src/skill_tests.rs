@@ -276,3 +276,77 @@ fn test_load_all_priority_override() {
         skills[0].instructions
     );
 }
+
+#[test]
+fn test_load_all_with_issues_good_skill_no_issue() {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::write(
+        dir.path().join("good.md"),
+        "---\nname: good\ndescription: ok\n---\nbody",
+    )
+    .unwrap();
+    let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+    let (skills, issues) = loader.load_all_with_issues();
+    assert_eq!(skills.len(), 1);
+    assert_eq!(skills[0].name, "good");
+    assert!(issues.is_empty(), "expected no issues, got {issues:?}");
+    // 旧路径行为一致
+    assert_eq!(loader.load_all().len(), 1);
+}
+
+#[test]
+fn test_load_all_with_issues_bad_frontmatter_isolated() {
+    let dir = tempfile::TempDir::new().unwrap();
+    fs::write(dir.path().join("good.md"), "---\nname: good\n---\nbody").unwrap();
+    let bad_path = dir.path().join("bad.md");
+    fs::write(&bad_path, "---\nname: [unclosed list\n---\nbody").unwrap();
+    let unclosed_path = dir.path().join("unclosed.md");
+    fs::write(&unclosed_path, "---\nname: nope\nno closing").unwrap();
+    let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+    let (skills, issues) = loader.load_all_with_issues();
+    assert_eq!(skills.len(), 1, "good skill must still load: {skills:?}");
+    assert_eq!(skills[0].name, "good");
+    assert_eq!(issues.len(), 2, "bad+unclosed should be issues: {issues:?}");
+    assert!(issues.iter().any(|i| i.path == bad_path && i.reason.contains("YAML")));
+    assert!(issues.iter().any(|i| i.path == unclosed_path && i.reason.contains("未闭合")));
+}
+
+#[test]
+fn test_load_all_with_issues_nonexistent_dir_no_issue() {
+    let base = tempfile::TempDir::new().unwrap();
+    let missing = base.path().join("no-such-skills");
+    let loader = SkillLoader::new().with_dir(missing);
+    let (skills, issues) = loader.load_all_with_issues();
+    assert!(skills.is_empty());
+    assert!(
+        issues.is_empty(),
+        "missing dir must not be an issue: {issues:?}"
+    );
+}
+
+#[test]
+fn test_load_all_with_issues_priority_override_no_issue() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let builtin_dir = dir.path().join("share").join("skills");
+    let project_dir = dir.path().join("project").join(".sisyphus").join("skills");
+    fs::create_dir_all(&builtin_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+    fs::write(
+        builtin_dir.join("test-skill.md"),
+        "---\nname: test-skill\n---\nlow priority instructions",
+    )
+    .unwrap();
+    fs::write(
+        project_dir.join("test-skill.md"),
+        "---\nname: test-skill\n---\nhigh priority instructions",
+    )
+    .unwrap();
+    let loader = SkillLoader::new().with_builtin_dir(builtin_dir).with_dir(project_dir);
+    let (skills, issues) = loader.load_all_with_issues();
+    assert_eq!(skills.len(), 1);
+    assert!(skills[0].instructions.contains("high priority"));
+    assert!(
+        issues.is_empty(),
+        "overridden skill is not an issue: {issues:?}"
+    );
+}
