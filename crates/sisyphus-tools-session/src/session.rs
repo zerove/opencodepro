@@ -89,19 +89,22 @@ pub fn session_compress(path: &Path, id: &str, strategy: &CompressStrategy) -> T
 }
 
 /// Saves a session checkpoint to the checkpoints directory.
+///
+/// 会话不存在时返回 Err（`session_get` 的 not-found 错误原样上抛），
+/// 绝不写出下标为 0 的假检查点——此前 `map_or(0, ...)` 会把
+/// 「会话不存在」静默伪装成「恢复点在第 0 条」误导续接方。
 pub fn session_save_checkpoint(
     path: &Path,
     session_id: &str,
     metadata: HashMap<String, String>,
 ) -> ToolResult<()> {
+    // 先取会话、后建目录：会话不存在是调用方错误，此时不留任何落盘副作用。
+    // 下标如实记录当前消息数：续接方可据此判断检查点之后是否有新消息。
+    let last_message_idx = session_get(path, session_id)?.messages.len();
     let db_dir =
         path.parent().ok_or_else(|| ToolError::TodoError("invalid session path".into()))?;
     let checkpoint_dir = db_dir.join("checkpoints");
     fs::create_dir_all(&checkpoint_dir).map_err(ToolError::Io)?;
-
-    // 下标如实记录当前消息数：续接方可据此判断检查点之后是否有新消息。
-    // 此前硬编码 0，恢复方无法区分「检查点后无新进展」与「下标从未维护」。
-    let last_message_idx = session_get(path, session_id).map_or(0, |s| s.messages.len());
     let checkpoint_path = checkpoint_dir.join(format!("{session_id}.json"));
     let checkpoint = SessionCheckpoint {
         session_id: session_id.to_string(),
@@ -135,6 +138,9 @@ pub fn session_load_checkpoint(path: &Path, session_id: &str) -> ToolResult<Sess
 }
 
 /// Clears a session checkpoint by ID.
+///
+/// 检查点文件不存在（含父路径不可达）视为成功；文件存在但删除失败
+/// （如路径被目录占用）真实返回 IO 错误，不得静默吞错。
 pub fn session_clear_checkpoint(path: &Path, session_id: &str) -> ToolResult<()> {
     let db_dir =
         path.parent().ok_or_else(|| ToolError::TodoError("invalid session path".into()))?;
@@ -480,13 +486,22 @@ pub struct SessionContinueResult {
 /// 完成，在此保存检查点（下标 = 当前消息数，元数据含触发角色），续接方
 /// 可据此定位到本轮末尾。用户/系统消息只让已有检查点失效（恢复已消费），
 /// 不触发全量写入，避免每条消息都写检查点。
+///
+/// 部分成功语义（调用方须据此区分）：
+/// - 开头的旧检查点清除失败：消息**尚未落盘**，函数直接返回 Err，
+///   无任何副作用（清除的「文件不存在」在 [`session_clear_checkpoint`]
+///   内视为成功，不在此吞错）。
+/// - 助手消息已落盘、检查点保存失败：仍返回 Err，但**消息已在会话中**
+///   （可用 `session_get` 读回），而恢复点未建立、旧检查点已在开头被
+///   清除。此时「Err」只代表恢复点缺失，不代表消息丢失。
 pub fn session_add_message(
     path: &Path,
     id: &str,
     role: &str,
     content: &str,
 ) -> ToolResult<Session> {
-    let _ = session_clear_checkpoint(path, id);
+    // 不再 `let _` 吞错：清除失败在落盘前向上报错，语义干净（见函数文档）。
+    session_clear_checkpoint(path, id)?;
     let mut store = SessionStore::load_or_empty(path);
     let session = store
         .sessions

@@ -1,6 +1,31 @@
+//! 工具轨权限判定（`PermissionChecker` / [`check_permission`]）。
+//!
+//! ## 与 CLI 轨的关系（同一规则不可两轨等价复用）
+//!
+//! 还存在 CLI 轨（`sisyphus-cli` 的 `permission.rs`，规则来自
+//! `.sisyphus-permissions.json`）：其匹配用 glob、首条胜出，无命中时危险
+//! 工具落可交互的 `Ask`、其余 `Allow`；本轨用子串包含匹配，`Ask` 无交互
+//! 通道按拒绝（`auto_approve` 除外），危险默认是显式 `Deny`。CLI 轨的
+//! `CliPermission::to_tool_rules()` 只转格式（pattern 原样、permission
+//! 枚举直映，两轨共用同一 `Permission` 类型），不保证判定等价。
+
 use sisyphus_tools_core::{Permission, PermissionRules, ToolError, ToolResult};
 
-/// Check permission.
+/// 按规则顺序检查工具权限：首条命中胜出，无命中默认 [`Permission::Allow`]。
+///
+/// # 匹配语义（子串，与 CLI 轨 glob 不同）
+///
+/// 命中条件是 `tool_name.contains(pattern)`，即 pattern 作为子串出现即命中：
+/// pattern `"bash"` 命中工具名 `"builtin:bash_exec"`，pattern `"exec"`
+/// 命中精确名 `"exec"`。它不是 glob，也不要求全串相等。
+///
+/// # 告警
+///
+/// pattern 含 glob 特殊字符（`*`、`?`、`[...]`）时两轨口径不同：CLI 轨按
+/// glob 解释，本轨按字面子串查找，结果可能不一致。同一批规则经
+/// `CliPermission::to_tool_rules()` 转入本轨后，仅当 pattern 不含特殊字符
+/// 且目标是精确工具名时，allow/deny 判定才与 CLI 轨一致；ask 的最终后果
+/// 与危险默认同样不同（见文件头）。
 pub fn check_permission(rules: &PermissionRules, tool_name: &str) -> Permission {
     for (pattern, permission) in rules {
         if tool_name.contains(pattern) {
@@ -222,6 +247,28 @@ mod tests {
             Permission::Allow,
         )]);
         assert!(checker.require("bash_exec").is_ok());
+    }
+
+    #[test]
+    fn test_check_permission_substring_match_semantics() {
+        // 锁定子串语义：pattern 是工具名的子串即命中，不要求精确名/glob。
+        let rules = vec![("bash".into(), Permission::Deny)];
+        assert_eq!(
+            check_permission(&rules, "builtin:bash_exec"),
+            Permission::Deny,
+            "pattern=bash 作为子串命中 builtin:bash_exec"
+        );
+        let rules = vec![("exec".into(), Permission::Ask)];
+        assert_eq!(
+            check_permission(&rules, "exec"),
+            Permission::Ask,
+            "pattern=exec 命中精确名 exec"
+        );
+        assert_eq!(
+            check_permission(&rules, "unrelated"),
+            Permission::Allow,
+            "不含子串时无命中默认 Allow"
+        );
     }
 
     #[test]

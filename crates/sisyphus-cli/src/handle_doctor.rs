@@ -17,8 +17,12 @@ fn fail(msg: impl AsRef<str>) {
 /// 技能钩子只读盘点：与 team 单机路径相同的本地技能目录口径
 /// （用户目录 ~/.config/sisyphus/skills + 项目目录 ./.sisyphus/skills）。
 /// 目录缺失/非目录不算问题（与加载器空集口径一致），故此处单独判目录
-/// 存在性以区分“目录不可读”；单技能文件损坏经 load_all_with_issues
-/// 收集为 issue 并入 WARN 文案（严格解析口径：坏 frontmatter 不计入技能数）。
+/// 存在性以区分“目录不可读”；目录存在且是目录但 `read_dir` 枚举失败时
+/// （如权限 000），记入 `unenumerable_dirs` 与前者保持语义区分——前者是
+/// “路径存在却不是目录”，后者是“是目录却无法列举内容”。单技能文件损坏经
+/// load_all_with_issues 收集为 issue 并入 WARN 文案（严格解析口径：坏
+/// frontmatter 不计入技能数），其 `read_dir` 失败记录与本探针结论同源同果，
+/// 故文案上由更具体的不可列举分支优先，load_issues 分支随后兜底其余问题。
 /// 只读：仅 stat/read_dir 与内存解析，不创建/修改任何文件。
 struct SkillHookSnapshot {
     /// 本次加载到的技能数。
@@ -27,11 +31,39 @@ struct SkillHookSnapshot {
     hook_count: usize,
     /// 存在但不可读或非目录的本地技能目录路径。
     unreadable_dirs: Vec<std::path::PathBuf>,
+    /// 存在且是目录但 `read_dir` 枚举失败的路径（新增字段，与
+    /// `unreadable_dirs` 分开以便诊断文案区分原因）。
+    unenumerable_dirs: Vec<std::path::PathBuf>,
     /// 参与本次盘点的技能目录（用户 + 项目）；home 不可知时用户目录为空。
     checked_dirs: Vec<std::path::PathBuf>,
     /// 技能文件加载问题（严格解析：read_dir 失败/目录项错误/文件读取/
     /// frontmatter 未闭合或 YAML 失败）。目录缺失/非目录不产生记录。
     load_issues: Vec<SkillLoadIssue>,
+}
+
+/// 纯函数：目录可列举性判定（注入 read_dir 结果，便于非 root 环境以外的
+/// 测试构造）。`enumerable` 为 `fs::read_dir` 是否成功；为 Ok 时必须给出
+/// 路径并判定为可列举（返回 None），为 Err 时返回该路径供记入不可列举集。
+fn unenumerable_dir_for(dir: &Path, enumerable: bool) -> Option<std::path::PathBuf> {
+    if enumerable {
+        None
+    } else {
+        Some(dir.to_path_buf())
+    }
+}
+
+/// 只读探针：对已确认存在且是目录的路径做一次性 `read_dir` 枚举判定并
+/// 立即丢弃迭代器。失败目录经纯函数 `unenumerable_dir_for` 记入返回的
+/// 不可列举集。不真实加载技能（不做第二次解析），只探列举可达性。
+fn probe_unenumerable_dirs(dirs: &[&Path]) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        let enumerable = std::fs::read_dir(dir).is_ok();
+        if let Some(p) = unenumerable_dir_for(dir, enumerable) {
+            out.push(p);
+        }
+    }
+    out
 }
 
 /// 纯函数：按「用户目录 + 项目目录」口径盘点技能钩子。
@@ -40,9 +72,11 @@ fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHoo
     let mut checked_dirs: Vec<std::path::PathBuf> = Vec::new();
     let mut unreadable_dirs: Vec<std::path::PathBuf> = Vec::new();
     let mut loader = sisyphus_cli::tools::SkillLoader::new();
+    let mut enumerable_candidates: Vec<&Path> = Vec::new();
     if let Some(dir) = user_dir {
         checked_dirs.push(dir.to_path_buf());
         if dir.is_dir() {
+            enumerable_candidates.push(dir);
             loader = loader.with_dir(dir.to_path_buf());
         } else if dir.exists() {
             unreadable_dirs.push(dir.to_path_buf());
@@ -50,10 +84,13 @@ fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHoo
     }
     checked_dirs.push(project_dir.to_path_buf());
     if project_dir.is_dir() {
+        enumerable_candidates.push(project_dir);
         loader = loader.with_dir(project_dir.to_path_buf());
     } else if project_dir.exists() {
         unreadable_dirs.push(project_dir.to_path_buf());
     }
+    // 只读探针：存在且是目录才探 `read_dir` 一次性枚举（立即丢弃迭代器）。
+    let unenumerable_dirs = probe_unenumerable_dirs(&enumerable_candidates);
     let (skills, load_issues) = loader.load_all_with_issues();
     let skill_count = skills.len();
     let hook_count = sisyphus_cli::delegate::build_skill_hook_registry(&loader).len();
@@ -61,12 +98,19 @@ fn snapshot_skill_hooks(user_dir: Option<&Path>, project_dir: &Path) -> SkillHoo
         skill_count,
         hook_count,
         unreadable_dirs,
+        unenumerable_dirs,
         checked_dirs,
         load_issues,
     }
 }
 
 /// 纯函数：技能钩子盘点结果 → 诊断文本（含 WARN 级别标记）。
+///
+/// 分支优先级：unreadable（路径非目录）> unenumerable（是目录但 read_dir
+/// 失败）> load_issues（其余加载问题）> 钩子计数正常/零/空集。理由：
+/// unreadable 最根本（根本没有目录可扫描），unenumerable 次之（目录在
+/// 但内容不可见，钩子可能不完整且其 read_dir 失败还会同时以 load_issue
+/// 出现，故须抢在其前给出更具体文案），load_issues 兜底其余文件级问题。
 fn skill_hook_line(snapshot: &SkillHookSnapshot) -> (bool, String) {
     if !snapshot.unreadable_dirs.is_empty() {
         let dirs: Vec<String> =
@@ -75,6 +119,18 @@ fn skill_hook_line(snapshot: &SkillHookSnapshot) -> (bool, String) {
             true,
             format!(
                 "技能钩子: 目录不可读（{}），已注册 {} 个可能不完整（来自本地技能）",
+                dirs.join(", "),
+                snapshot.hook_count
+            ),
+        );
+    }
+    if !snapshot.unenumerable_dirs.is_empty() {
+        let dirs: Vec<String> =
+            snapshot.unenumerable_dirs.iter().map(|p| p.display().to_string()).collect();
+        return (
+            true,
+            format!(
+                "技能钩子: 目录不可列举（read_dir 失败）（{}），已注册钩子可能不完整（已注册 {} 个，来自本地技能）",
                 dirs.join(", "),
                 snapshot.hook_count
             ),
@@ -304,12 +360,27 @@ pub async fn handle_doctor(
 
 #[cfg(test)]
 mod doctor_visibility_tests {
-    use super::{dangerous_allow_line, skill_hook_line, snapshot_skill_hooks};
-    use std::path::Path;
+    use super::{
+        dangerous_allow_line, probe_unenumerable_dirs, skill_hook_line, snapshot_skill_hooks,
+        unenumerable_dir_for, SkillHookSnapshot,
+    };
+    use sisyphus_tools_session::skill::SkillLoadIssue;
+    use std::path::{Path, PathBuf};
 
     fn write_skill(dir: &Path, file: &str, content: &str) {
         std::fs::create_dir_all(dir).expect("create skill dir");
         std::fs::write(dir.join(file), content).expect("write skill");
+    }
+
+    fn empty_snapshot() -> SkillHookSnapshot {
+        SkillHookSnapshot {
+            skill_count: 0,
+            hook_count: 0,
+            unreadable_dirs: Vec::new(),
+            unenumerable_dirs: Vec::new(),
+            checked_dirs: Vec::new(),
+            load_issues: Vec::new(),
+        }
     }
 
     const HOOK_SKILL: &str = "---\nname: hook-skill\ndescription: hook skill\ntriggers:\n  - tools: [\"file_read\"]\n    description: block-read\n    hook_phase: \"before\"\n    hook_effect: \"deny\"\n    hook_message: \"blocked\"\n---\nbody\n";
@@ -382,9 +453,114 @@ mod doctor_visibility_tests {
         std::fs::write(&not_a_dir, "x").expect("write file");
         let snapshot = snapshot_skill_hooks(Some(&not_a_dir), &base.path().join("missing"));
         assert_eq!(snapshot.unreadable_dirs, vec![not_a_dir]);
+        assert!(
+            snapshot.unenumerable_dirs.is_empty(),
+            "非目录不走不可列举探针"
+        );
         let (is_warn, line) = skill_hook_line(&snapshot);
         assert!(is_warn, "目录不可读必须 warn，不假装 0 个正常: {line}");
         assert!(line.contains("目录不可读"), "{line}");
+    }
+
+    #[test]
+    fn doctor_unenumerable_pure_judgement_distinguishes_failure() {
+        // 注入式纯函数判定：任何权限环境（含 root）下都可断言逻辑分支，
+        // 不依赖 chmod 是否对当前用户生效，杜绝假绿。
+        let dir = Path::new("/nonexistent-probe/skills");
+        assert_eq!(unenumerable_dir_for(dir, true), None);
+        assert_eq!(
+            unenumerable_dir_for(dir, false),
+            Some(dir.to_path_buf()),
+            "read_dir 失败注入时须记为不可列举目录"
+        );
+    }
+
+    #[test]
+    fn doctor_unenumerable_branch_warns_before_normal_and_load_issues() {
+        let mut snapshot = empty_snapshot();
+        snapshot.unenumerable_dirs = vec![PathBuf::from("/tmp/locked-skills")];
+        snapshot.load_issues = vec![SkillLoadIssue {
+            path: PathBuf::from("/tmp/locked-skills"),
+            reason: "read_dir 失败: Permission denied".to_string(),
+        }];
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(is_warn, "不可列举目录必须 warn: {line}");
+        assert!(line.contains("目录不可列举"), "{line}");
+        assert!(line.contains("read_dir 失败"), "{line}");
+        assert!(line.contains("已注册钩子可能不完整"), "{line}");
+        assert!(line.contains("/tmp/locked-skills"), "{line}");
+        assert!(
+            !line.contains("技能加载问题已跳过"),
+            "不可列举分支须抢在 load_issues 之前: {line}"
+        );
+    }
+
+    #[test]
+    fn doctor_unreadable_still_outranks_unenumerable() {
+        let mut snapshot = empty_snapshot();
+        snapshot.unreadable_dirs = vec![PathBuf::from("/tmp/not-a-dir")];
+        snapshot.unenumerable_dirs = vec![PathBuf::from("/tmp/locked-skills")];
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(is_warn);
+        assert!(
+            line.contains("目录不可读"),
+            "不可读（非目录）应最优先: {line}"
+        );
+        assert!(!line.contains("目录不可列举"), "{line}");
+    }
+
+    #[test]
+    fn doctor_probe_flags_regular_file_path_via_read_dir_failure() {
+        // 目录路径下预置普通文件等价手段：对普通文件做 read_dir 必然失败，
+        // 可在任意权限环境（含 root）触发探针失败分支；snapshot 层则由
+        // is_dir 先行分流（见 doctor_file_in_place_of_skill_dir_warns），
+        // 故此处只断言探针纯函数本身的等价错误结果。
+        let base = tempfile::tempdir().expect("tempdir");
+        let plain = base.path().join("plain-file");
+        std::fs::write(&plain, "x").expect("write file");
+        assert_eq!(
+            probe_unenumerable_dirs(&[&plain]),
+            vec![plain.clone()],
+            "对普通文件 read_dir 失败须记不可列举"
+        );
+        let real_dir = base.path().join("real-skills");
+        std::fs::create_dir_all(&real_dir).expect("mkdir");
+        assert!(
+            probe_unenumerable_dirs(&[&real_dir]).is_empty(),
+            "真实可列举目录探针须为空"
+        );
+    }
+
+    #[test]
+    fn doctor_chmod_zero_dir_recorded_unenumerable_when_not_root() {
+        // root 对 chmod 000 仍可读，故 root 下本用例不可达——如实跳过断言
+        // 而非假绿；非 root 环境才验证真实 snapshot 的 is_dir+read_dir 分流。
+        let is_root = std::fs::read_to_string("/proc/self/status")
+            .map(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("Uid:"))
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .and_then(|v| v.parse::<u32>().ok())
+                    == Some(0)
+            })
+            .unwrap_or(false);
+        if is_root {
+            eprintln!("以 root 运行：chmod 000 仍可列举，真实权限用例不可达，跳过（纯函数注入用例已覆盖判定逻辑）");
+            return;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().expect("tempdir");
+        let locked = base.path().join("locked-skills");
+        write_skill(&locked, "hook-skill.md", HOOK_SKILL);
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000))
+            .expect("chmod 000");
+        // 恢复须在断言后进行；用闭包保证 panic 路径 TestDir 清理也能拆目录。
+        let snapshot = snapshot_skill_hooks(None, &locked);
+        let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
+        assert_eq!(snapshot.unenumerable_dirs, vec![locked.clone()]);
+        let (is_warn, line) = skill_hook_line(&snapshot);
+        assert!(is_warn, "{line}");
+        assert!(line.contains("目录不可列举"), "{line}");
     }
 
     #[test]

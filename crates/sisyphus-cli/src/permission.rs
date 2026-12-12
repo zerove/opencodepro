@@ -19,6 +19,16 @@
 //! `pattern` 使用 glob 语法（`*`、`?`、`[...]`），按**声明顺序**匹配，首条命中生效。
 //! 语法非法的 pattern 退化为精确字符串比较，不会静默放行。
 //!
+//! ## 与工具轨的关系（同一规则文件不可两轨等价复用）
+//!
+//! 还存在工具轨 [`sisyphus_tools_system::permissions`]：其
+//! `check_permission` 用子串包含（`tool_name.contains(pattern)`）而非 glob
+//! 匹配、首条命中胜出、无命中默认 `Allow`；`Ask` 在该轨无交互通道、按拒绝
+//! 处理（`auto_approve` 时除外），危险工具默认是显式 `Deny` 而非本轨的
+//! 可交互 `Ask`。[`CliPermission::to_tool_rules`] 只做格式转换（pattern
+//! 原样、permission 枚举直映），两轨的匹配口径与 `Ask` 后果、危险默认
+//! 仍不同，含 glob 特殊字符的 pattern 在两轨可能判出不同结果。
+//!
 //! ## 默认判定
 //!
 //! - 未命中任何规则且工具属于 [`DANGEROUS_TOOLS`] → `ask`（需要人工确认）。
@@ -203,6 +213,17 @@ impl CliPermission {
     /// 规则数量（便于诊断输出）。
     pub fn rule_count(&self) -> usize {
         self.rules.len()
+    }
+
+    /// 把已解析规则按原顺序转成工具轨可用的 [`crate::tools::PermissionRules`]。
+    ///
+    /// pattern 原样保留、permission 枚举直映：两轨的 `Permission` 是同一
+    /// 类型（`sisyphus_tools_core::Permission`，经 `crate::tools` 再导出），
+    /// 故无需映射层。注意这只是格式转换，判定语义并不等价：工具轨
+    /// `check_permission` 用子串匹配而非 glob，`Ask` 后果与危险默认也不同
+    /// （见文件头「与工具轨的关系」）。
+    pub fn to_tool_rules(&self) -> crate::tools::PermissionRules {
+        self.rules.iter().map(|rule| (rule.pattern.clone(), rule.permission.clone())).collect()
     }
 
     /// 完整判定：规则 → 危险默认 → 默认允许。
@@ -692,6 +713,77 @@ mod tests {
         let perm = CliPermission::load_with_data_dir(data_dir.path()).expect("不应报错");
         // 仅断言不报错；若 cwd 恰有规则文件则计数非零亦可接受，故不断言零
         let _ = perm.rule_count();
+    }
+
+    #[test]
+    fn to_tool_rules_preserves_order_pattern_and_permission() {
+        let perm = rules(&[("exec", "allow"), ("file_*", "deny"), ("read", "ask")]);
+        assert_eq!(
+            perm.to_tool_rules(),
+            vec![
+                ("exec".to_string(), crate::tools::Permission::Allow),
+                ("file_*".to_string(), crate::tools::Permission::Deny),
+                ("read".to_string(), crate::tools::Permission::Ask),
+            ]
+        );
+    }
+
+    #[test]
+    fn to_tool_rules_allow_deny_agree_with_evaluate_on_exact_names() {
+        // 转换等价性（仅 allow/deny 与精确工具名）：同一批规则经
+        // to_tool_rules 后，工具轨子串匹配对精确名即精确匹配，判定一致。
+        let perm = rules(&[("exec", "deny"), ("file_read", "allow"), ("shell", "deny")]);
+        let tool_rules = perm.to_tool_rules();
+        for (tool, expected) in [
+            ("exec", crate::tools::Permission::Deny),
+            ("file_read", crate::tools::Permission::Allow),
+            ("shell", crate::tools::Permission::Deny),
+        ] {
+            let cli = perm.evaluate(tool).decision;
+            let cli_perm = match cli {
+                Decision::Allow => crate::tools::Permission::Allow,
+                Decision::Deny => crate::tools::Permission::Deny,
+                Decision::Ask => crate::tools::Permission::Ask,
+            };
+            assert_eq!(cli_perm, expected, "{tool} 的 CLI 轨判定");
+            assert_eq!(
+                crate::tools::check_permission(&tool_rules, tool),
+                expected,
+                "{tool} 的工具轨判定应与 CLI 轨一致"
+            );
+        }
+    }
+
+    #[test]
+    fn ask_and_dangerous_default_differ_between_tracks_expected() {
+        // 预期不同（现状锁定，不为变绿改语义）：
+        // 1) ask 规则：两轨 check 阶段同为 Ask，但 CLI 轨可交互询问
+        //    （require_tool_with），工具轨 require 无交互通道直接拒绝；
+        // 2) 危险默认：无命中时 CLI 轨 exec 为 Ask（可交互放行），工具轨
+        //    default_checked 把危险工具显式 Deny。
+        let perm = rules(&[("custom", "ask")]);
+        let tool_rules = perm.to_tool_rules();
+        assert_eq!(perm.evaluate("custom").decision, Decision::Ask);
+        assert_eq!(
+            crate::tools::check_permission(&tool_rules, "custom"),
+            crate::tools::Permission::Ask
+        );
+        let checker = crate::tools::PermissionChecker::new(tool_rules);
+        assert!(
+            checker.require("custom").is_err(),
+            "工具轨 Ask 无交互通道按拒（与 CLI 可交互询问预期不同）"
+        );
+        assert_eq!(
+            CliPermission::default().evaluate("exec").decision,
+            Decision::Ask
+        );
+        let checked = crate::tools::PermissionChecker::default_checked();
+        assert_eq!(
+            checked.check("exec"),
+            crate::tools::Permission::Deny,
+            "工具轨危险默认为显式 Deny（与 CLI Ask 预期不同）"
+        );
+        assert!(checked.require("exec").is_err());
     }
 
     #[test]
