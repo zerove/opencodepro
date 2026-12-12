@@ -57,6 +57,8 @@ async fn setup_bridge_with_kernel() -> (
     // 显式允许 dummy embedding 避免桥接启动失败。
     config.llm.embedding.allow_dummy_embeddings = true;
     config.llm.embedding.provider = "dummy".into();
+    // 工具轨默认拒绝危险工具；集成用例需真实 bash_exec，用例须显式放行。
+    config.tool_allow_dangerous = vec!["bash_exec".to_string()];
     let shared_config = Arc::new(RwLock::new(config));
 
     let bridge = MySisyphusBridge::new(shared_config, Some(Arc::new(DummyLlmClient)), None)

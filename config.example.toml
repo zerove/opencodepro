@@ -171,6 +171,11 @@ model = "gpt-4o"
 # 类型: string | 默认: ""（不启用认证）
 auth_token = ""
 
+# 工具轨显式放行的危险工具（默认拒绝 bash_exec 等）
+# 环境变量: SISYPHUS_TOOL_ALLOW_DANGEROUS（逗号分隔）
+# 类型: string[] | 默认: []（全部拒绝）
+# tool_allow_dangerous = ["bash_exec"]
+
 # ── JWT 认证（REST API token 认证）─────────────────────────────
 [jwt]
 # 签名密钥（生产环境必须设置；设置后 REST API 启用 JWT 认证）

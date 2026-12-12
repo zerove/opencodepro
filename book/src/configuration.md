@@ -171,6 +171,7 @@ sample_rate = 1.0
 | `SISYPHUS_REGISTRY_TIMEOUT_SECONDS` | `registry.timeout_seconds` | u64 | `30` |
 | `SISYPHUS_JCODE_SOCKET_PATH` | `jcode.socket_path` | string | `"/tmp/jcode-debug.sock"` |
 | `SISYPHUS_AUTH_TOKEN` | `auth_token` | string | `""` |
+| `SISYPHUS_TOOL_ALLOW_DANGEROUS` | `tool_allow_dangerous` | string[]（逗号分隔） | `[]`（工具轨默认拒绝危险工具） |
 | `SISYPHUS_JWT_SECRET` | `jwt.secret` | string | `""` |
 | `SISYPHUS_JWT_ACCESS_TTL_SECS` | `jwt.access_ttl_secs` | i64 | `900` |
 | `SISYPHUS_JWT_ISSUER` | `jwt.issuer` | string | `"sisyphus-bridge"` |

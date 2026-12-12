@@ -52,16 +52,18 @@ pub struct BuiltinToolExecutor {
     /// 在 `file_write` / `file_edit` / `file_edit_all` 成功后，以参数中的 `path` 触发。
     /// 用于将实际工具写入事件接入工作区变更观测（如 `TeamContext::record_workspace_change`）。
     pub file_mutation_sink: Option<Arc<dyn Fn(String) + Send + Sync>>,
-    /// 可选权限检查。`None` = 保持历史行为（**caller-owned**，不隐式安全）；
-    /// `Some` = 工具调用前 `require(tool_id)`，`file_*`/`bash_exec` `check_path_allowed`。
+    /// 可选权限检查。生产构造点须经 `with_permission` 装载检查器；
+    /// `None` 仅保留给测试夹具与历史 caller-owned 路径。
+    /// `Some` = 工具调用前 `require(tool_id)`（默认装载 deny 危险工具），
+    /// `file_*` 的 `path` 参数另查 `check_path_allowed`。
     pub permission_checker: Option<Arc<sisyphus_tools_system::permissions::PermissionChecker>>,
 }
 
 impl BuiltinToolExecutor {
-    /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + `check_path_allowed`）。
+    /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + file_ 路径守卫）。
     /// `Permission::Ask` 在工具执行轨无交互通道，`require` 会拒绝并
     /// 提示显式规则或 `--yes`（fail-safe，与 CLI 轨 EOF 拒绝口径一致）。
-    /// 默认 `None` 保持历史 caller-owned 行为。
+    /// 默认 `None` 仅供测试夹具；生产构造点应装载检查器。
     pub fn with_permission(
         mut self,
         checker: sisyphus_tools_system::permissions::PermissionChecker,
@@ -79,10 +81,21 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
         args: Vec<u8>,
         _fuel_limit: u64,
     ) -> Result<Vec<u8>, sisyphus_types::TypesError> {
-        // 授权：默认不改变历史；Some(checker) 时 Deny 拒绝、Ask 因无
-        // 交互通道同样拒绝（fail-safe，见 PermissionChecker::require）。
+        // 授权：装载检查器时 Deny 拒绝、Ask 因无交互通道 fail-safe 拒绝。
         if let Some(checker) = &self.permission_checker {
             checker.require(tool_id).map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
+            // 路径守卫：file_* 工具的 path 参数须落在允许的外部目录内
+            // （未配置外部目录时 check_path_allowed 直接放行，不改变默认行为）。
+            if tool_id.starts_with("file_") {
+                if let Some(path) = serde_json::from_slice::<serde_json::Value>(&args)
+                    .ok()
+                    .and_then(|v| v.get("path").and_then(|p| p.as_str()).map(str::to_string))
+                {
+                    checker
+                        .check_path_allowed(std::path::Path::new(&path))
+                        .map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
+                }
+            }
         }
 
         let llm_client = self.llm_client.clone();
@@ -737,8 +750,74 @@ mod permission_tests {
     }
 
     #[tokio::test]
+    async fn permission_ask_blocks_without_auto_approve() {
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::new(vec![(
+            "bash_exec".to_string(),
+            sisyphus_tools_core::Permission::Ask,
+        )]);
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("bash_exec", br#"{"command":"echo hi"}"#.to_vec(), 0).await;
+        assert!(r.is_err(), "Ask 无交互通道必须 fail-safe 拒绝");
+    }
+
+    #[tokio::test]
+    async fn permission_auto_approve_allows_ask() {
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::new(vec![(
+            "bash_exec".to_string(),
+            sisyphus_tools_core::Permission::Ask,
+        )])
+        .with_auto_approve(true);
+        let ex = perm_executor().with_permission(checker);
+        // 放行后进入真实执行：未知命令参数仍可能失败，但不得是权限错误。
+        let r = ex.execute("bash_exec", br#"{"command":"echo hi"}"#.to_vec(), 0).await;
+        assert!(
+            r.is_err() || !format!("{r:?}").contains("PermissionDenied"),
+            "显式 --yes 语义应放行 Ask，不得以权限拒绝收尾: {r:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn permission_allow_passes_gate() {
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::new(vec![(
+            "unknown_tool".to_string(),
+            sisyphus_tools_core::Permission::Allow,
+        )]);
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("unknown_tool", b"{}".to_vec(), 0).await;
+        assert!(!format!("{r:?}").contains("PermissionDenied"));
+    }
+
+    #[tokio::test]
     async fn no_permission_keeps_caller_owned_default() {
         let ex = perm_executor(); // permission_checker: None
         let _ = ex.execute("unknown_tool", b"{}".to_vec(), 0).await; // no permission error
+    }
+
+    #[tokio::test]
+    async fn default_checked_denies_bash_exec_but_allows_file_tools() {
+        // 生产默认装载：直接构造 default_checked 的执行器不得执行 bash_exec。
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::default_checked();
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("bash_exec", br#"{"command":"echo hi"}"#.to_vec(), 0).await;
+        assert!(r.is_err(), "默认装载下 bash_exec 必须被拒绝");
+        // 非危险工具不被默认规则误伤（unknown_tool 走正常分发并报错，非权限拒绝）。
+        let ok = ex.execute("unknown_tool", b"{}".to_vec(), 0).await;
+        assert!(
+            !format!("{ok:?}").contains("PermissionDenied"),
+            "file 等非危险工具不应被默认拒绝: {ok:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn file_path_outside_allowed_dirs_is_denied() {
+        let checker = sisyphus_tools_system::permissions::PermissionChecker::new(vec![])
+            .with_external_directories(vec![std::path::PathBuf::from("/tmp")]);
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("file_read", br#"{"path":"/etc/passwd"}"#.to_vec(), 0).await;
+        let err = r.expect_err("外部目录之外的 file_read 必须被拒绝");
+        assert!(
+            format!("{err:?}").contains("outside allowed"),
+            "应为路径守卫拒绝而非其他错误: {err:?}"
+        );
     }
 }

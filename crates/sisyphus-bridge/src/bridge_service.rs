@@ -447,7 +447,16 @@ impl MySisyphusBridge {
             },
             feedback_store: Arc::new(FeedbackStore::new(".omo/feedback")),
             file_mutation_sink: None,
-            permission_checker: None,
+            // 默认装载工具轨权限检查：危险工具 deny，配置显式放行可覆盖。
+            permission_checker: Some(Arc::new(
+                sisyphus_tools_system::permissions::PermissionChecker::with_default_dangerous_deny(
+                    config_snapshot
+                        .tool_allow_dangerous
+                        .iter()
+                        .map(|p| (p.clone(), sisyphus_tools_core::Permission::Allow))
+                        .collect(),
+                ),
+            )),
         });
 
         // Build router: WASM = default (backward compat), builtin = "builtin:" prefix

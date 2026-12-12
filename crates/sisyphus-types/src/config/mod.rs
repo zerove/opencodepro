@@ -69,6 +69,13 @@ pub struct Config {
     #[serde(default)]
     pub dev: DevConfig,
 
+    /// 工具轨显式放行的危险工具（默认拒绝）。
+    ///
+    /// 空列表（默认）时，`bash_exec` 等危险工具在工具执行轨被拒绝；
+    /// 列入此清单的工具名前缀会在默认拒绝规则之前匹配并放行。
+    #[serde(default)]
+    pub tool_allow_dangerous: Vec<String>,
+
     /// Bearer token for gRPC bridge authentication. Empty = no auth.
     #[serde(default)]
     pub auth_token: String,
@@ -139,6 +146,7 @@ impl Default for Config {
             cluster: ClusterConfig::default(),
             jwt: JwtConfig::default(),
             dev: DevConfig::default(),
+            tool_allow_dangerous: Vec::new(),
             auth_token: String::new(),
             bridge_address: default_bridge_address(),
             http_address: default_http_address(),
@@ -228,6 +236,10 @@ impl Config {
         // dev
         if let Some(v) = env_string("SISYPHUS_DEV_VERIFY_CMD") {
             self.dev.verify_cmd = v.trim().to_string();
+        }
+        if let Some(v) = env_string("SISYPHUS_TOOL_ALLOW_DANGEROUS") {
+            self.tool_allow_dangerous =
+                v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
         }
         if let Some(v) = env_usize("SISYPHUS_DEV_VERIFY_FIX_ATTEMPTS") {
             self.dev.verify_fix_attempts = v;
