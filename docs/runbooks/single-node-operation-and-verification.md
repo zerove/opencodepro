@@ -111,8 +111,15 @@ cargo run -p sisyphus-cli -- --bridge http://127.0.0.1:50051 status
 ### 1.4 CLI 诊断与快速上手（新增）
 
 ```bash
-# 本地 + bridge 诊断（可选 HTTP 检查）
+# 本地 + bridge 诊断（可选 HTTP 检查，默认做一次真实大模型连通性调用）
 sisyphus doctor --http http://127.0.0.1:8080
+
+# 只查配置、不发大模型请求；或加长探测超时
+sisyphus doctor --skip-llm
+sisyphus doctor --llm-timeout-secs 60
+
+# TUI 启动恢复最近会话（默认从主页开始）
+sisyphus -r
 
 # 快速上手指引
 sisyphus quickstart

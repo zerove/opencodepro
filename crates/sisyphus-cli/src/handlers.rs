@@ -269,7 +269,11 @@ pub async fn dispatch(
         Commands::LearningInsights { strategy } => {
             handle_remote::handle_learning_insights(bridge_addr, strategy).await?
         },
-        Commands::Doctor { http } => {
+        Commands::Doctor {
+            http,
+            skip_llm,
+            llm_timeout_secs,
+        } => {
             let data_dir = todo_db.parent().unwrap_or_else(|| Path::new("."));
             let cfg_path = cli.config.as_ref().map(|p| p.to_string_lossy().to_string());
             handle_doctor::handle_doctor(
@@ -277,6 +281,9 @@ pub async fn dispatch(
                 http.as_deref(),
                 data_dir,
                 cfg_path.as_deref(),
+                sisyphus_cfg,
+                *skip_llm,
+                *llm_timeout_secs,
             )
             .await?
         },

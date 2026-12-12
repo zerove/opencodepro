@@ -18,6 +18,9 @@ pub async fn handle_doctor(
     http_base: Option<&str>,
     data_dir: &Path,
     config_path: Option<&str>,
+    config: &sisyphus_types::Config,
+    skip_llm: bool,
+    llm_timeout_secs: Option<u64>,
 ) -> Result<()> {
     println!("Sisyphus doctor（单机诊断）\n");
 
@@ -124,6 +127,30 @@ pub async fn handle_doctor(
         }
     } else {
         println!("  跳过（未提供 --http）。示例: sisyphus doctor --http http://127.0.0.1:8080");
+    }
+
+    println!("\n== LLM 端点 ==");
+    println!(
+        "  默认端点: {} (模型: {})",
+        config.llm.endpoint, config.llm.model
+    );
+    println!("  已注册 provider: {} 个", config.llm.providers.len());
+    if skip_llm {
+        println!("  跳过连通性调用（--skip-llm）；未验证端点可达性与鉴权。");
+    } else {
+        let timeout = llm_timeout_secs.unwrap_or(15).max(1);
+        println!("  正在做一次真实连通性调用（超时 {timeout}s）...");
+        match crate::handlers::handle_provider::test(
+            config,
+            None,
+            "Say hello in one sentence",
+            Some(timeout),
+        )
+        .await
+        {
+            Ok(()) => ok("默认端点连通性调用成功"),
+            Err(e) => fail(format!("默认端点连通性调用失败: {e}")),
+        }
     }
 
     println!("\n== 建议 ==");

@@ -59,6 +59,8 @@ pub struct BuiltinToolExecutor {
 
 impl BuiltinToolExecutor {
     /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + `check_path_allowed`）。
+    /// `Permission::Ask` 在工具执行轨无交互通道，`require` 会拒绝并
+    /// 提示显式规则或 `--yes`（fail-safe，与 CLI 轨 EOF 拒绝口径一致）。
     /// 默认 `None` 保持历史 caller-owned 行为。
     pub fn with_permission(
         mut self,
@@ -77,8 +79,8 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
         args: Vec<u8>,
         _fuel_limit: u64,
     ) -> Result<Vec<u8>, sisyphus_types::TypesError> {
-        // 授权：默认不改变历史；Some(checker) 时 `Permission::Deny` 拒绝，
-        // `Permission::Ask` 维持现有 require 行为（非交互下不强制 prompt）。
+        // 授权：默认不改变历史；Some(checker) 时 Deny 拒绝、Ask 因无
+        // 交互通道同样拒绝（fail-safe，见 PermissionChecker::require）。
         if let Some(checker) = &self.permission_checker {
             checker.require(tool_id).map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
         }

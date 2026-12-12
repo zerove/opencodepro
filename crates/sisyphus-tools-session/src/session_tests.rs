@@ -292,6 +292,13 @@ fn test_session_checkpoints() {
     let cp = session_load_checkpoint(&path, &s.id).unwrap();
     assert_eq!(cp.session_id, s.id);
     assert_eq!(cp.metadata.get("state").unwrap(), "running");
+    // 空会话检查点下标为 0；有消息后必须如实跟进消息数（回归：此前硬编码 0）。
+    assert_eq!(cp.last_message_idx, 0);
+    session_add_message(&path, &s.id, "user", "one").unwrap();
+    session_add_message(&path, &s.id, "assistant", "two").unwrap();
+    session_save_checkpoint(&path, &s.id, HashMap::new()).unwrap();
+    let cp = session_load_checkpoint(&path, &s.id).unwrap();
+    assert_eq!(cp.last_message_idx, 2);
 
     session_clear_checkpoint(&path, &s.id).unwrap();
     assert!(session_load_checkpoint(&path, &s.id).is_err());

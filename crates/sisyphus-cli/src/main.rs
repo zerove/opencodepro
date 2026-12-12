@@ -22,6 +22,10 @@ struct Cli {
     #[arg(short = 'i', long = "interactive")]
     interactive: bool,
 
+    /// TUI 启动时恢复最近会话（默认从主页开始）
+    #[arg(short = 'r', long = "continue")]
+    continue_last: bool,
+
     /// 桥接地址（默认：`http://[::1]:50051`）
     #[arg(short = 'b', long = "bridge", env = "SISYPHUS_BRIDGE_ADDRESS")]
     bridge: Option<String>,
@@ -96,7 +100,12 @@ async fn main() -> Result<()> {
         let knowledge_manager = Arc::new(sisyphus_knowledge::AssetManager::new(default_path));
         knowledge_manager.spawn_auto_save_loop(std::time::Duration::from_secs(5));
 
-        sisyphus_cli::tui::run(data_dir, bridge_addr, sisyphus_cfg.http_address.clone())?;
+        sisyphus_cli::tui::run_with_options(
+            data_dir,
+            bridge_addr,
+            sisyphus_cfg.http_address.clone(),
+            cli.continue_last,
+        )?;
         return Ok(());
     }
 

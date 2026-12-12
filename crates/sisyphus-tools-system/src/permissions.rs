@@ -56,10 +56,19 @@ impl PermissionChecker {
     }
 
     /// Require.
+    ///
+    /// `Ask` 在此处无交互通道，按 fail-safe 拒绝并提示显式规则或
+    /// `--yes`，与 CLI 轨 `permission.rs` 的 EOF 拒绝策略对齐。
+    /// 此前 `Ask` 返回 `Ok`，同一工具在 CLI 入口被拦、在工具入口
+    /// 放行。交互式询问只发生在 CLI 轨（`require_tool_with`），
+    /// 工具执行轨不再假询问。
     pub fn require(&self, tool_name: &str) -> ToolResult<()> {
         match self.check(tool_name) {
             Permission::Allow => Ok(()),
-            Permission::Ask => Ok(()), // In a real system, this would trigger a prompt
+            Permission::Ask => Err(ToolError::PermissionDenied(format!(
+                "'{tool_name}' 需要确认（ask），但工具执行轨无交互通道；\
+                 请添加显式 allow 规则或使用 --yes"
+            ))),
             Permission::Deny => Err(ToolError::PermissionDenied(tool_name.to_string())),
         }
     }
@@ -134,10 +143,11 @@ mod tests {
     }
 
     #[test]
-    fn test_permission_checker_ask_returns_ok() {
+    fn test_permission_checker_ask_returns_err_without_interaction_channel() {
+        // Ask 无交互通道时 fail-safe 拒绝：与 CLI 轨 EOF 拒绝口径统一。
         let rules = vec![("exec".into(), Permission::Ask)];
         let checker = PermissionChecker::new(rules);
-        assert!(checker.require("exec").is_ok());
+        assert!(checker.require("exec").is_err());
     }
 
     #[test]
@@ -155,7 +165,7 @@ mod tests {
         ];
         let checker = PermissionChecker::new(rules);
         assert!(checker.require("write").is_err());
-        assert!(checker.require("exec").is_ok());
+        assert!(checker.require("exec").is_err());
         assert!(checker.require("read").is_ok());
         assert!(checker.require("delete").is_ok());
     }

@@ -171,11 +171,17 @@ pub enum Commands {
     Remote(RemoteCommands),
     ///启动桥接守护进程
     Daemon,
-    ///运行单机环境与连接诊断（本地 + bridge gRPC/HTTP 可选）
+    ///运行单机环境与连接诊断（本地 + bridge gRPC/HTTP 可选 + 大模型端点）
     Doctor {
         ///可选：bridge HTTP 基地址（如 http://127.0.0.1:8080），用于检查 /health 等端点
         #[arg(long = "http")]
         http: Option<String>,
+        ///跳过真实大模型连通性调用（只打印端点/模型配置，不发请求）
+        #[arg(long = "skip-llm")]
+        skip_llm: bool,
+        ///大模型连通性探测的超时秒数（默认 15，须为正数）
+        #[arg(long = "llm-timeout-secs")]
+        llm_timeout_secs: Option<u64>,
     },
     ///显示单机快速上手与常用流程指引
     Quickstart,

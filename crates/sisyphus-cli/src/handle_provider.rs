@@ -238,7 +238,7 @@ fn explain_failure(err: &str) -> Option<&'static str> {
     None
 }
 
-async fn test(
+pub(crate) async fn test(
     config: &Config,
     name: Option<&str>,
     prompt: &str,

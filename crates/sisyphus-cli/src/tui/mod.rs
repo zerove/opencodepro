@@ -44,6 +44,19 @@ pub(crate) fn rest_base_from(bridge_address: &str) -> String {
 
 /// Run.
 pub fn run(data_dir: PathBuf, bridge_address: String, http_address: String) -> Result<()> {
+    run_with_options(data_dir, bridge_address, http_address, false)
+}
+
+/// Run with startup options.
+///
+/// `continue_last` 为真时恢复最近会话（列表已按更新时间倒序），
+/// 否则保持从主页开始。嵌套调用方可用 `run` 走默认主页行为。
+pub fn run_with_options(
+    data_dir: PathBuf,
+    bridge_address: String,
+    http_address: String,
+    continue_last: bool,
+) -> Result<()> {
     // 确保数据目录存在（与 main.rs:1134 的 CLI 模式一致）
     std::fs::create_dir_all(&data_dir)?;
 
@@ -52,16 +65,28 @@ pub fn run(data_dir: PathBuf, bridge_address: String, http_address: String) -> R
 
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
 
-    let perms = CliPermission::load(None).unwrap_or_default();
+    // 审计路径与非 TUI 路径（main.rs）统一到 data_dir 下，
+    // 避免默认推导路径与 --data-dir 不一致导致查不到审计。
+    let perms = CliPermission::load(None)
+        .unwrap_or_default()
+        .with_audit_path(data_dir.join("audit").join("permissions.jsonl"));
     let mut app = App::new(data_dir, bridge_address, http_address);
 
     // 注册审批 broker（T2.2）：后台工具执行在 Ask 决策时向 TUI 请求放行。
     crate::approval::register();
 
-    // 加载会话列表（不自动创建或选择 — 从主页开始）
+    // 加载会话列表（默认从主页开始；--continue/-r 时恢复最近会话）
     let db = app.data_dir.join("sessions.json");
     app.sessions = crate::tools::session_list(&db).unwrap_or_default();
     app.session_dirty = false;
+    if continue_last {
+        if let Some(recent) = app.sessions.first() {
+            let id = recent.id.clone();
+            app.set_session_detail(crate::tools::session_get(&db, &id).ok());
+            app.session_detail_scroll = usize::MAX;
+            app.view = View::Session;
+        }
+    }
 
     app.load_boulder();
 

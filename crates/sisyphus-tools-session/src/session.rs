@@ -99,10 +99,13 @@ pub fn session_save_checkpoint(
     let checkpoint_dir = db_dir.join("checkpoints");
     fs::create_dir_all(&checkpoint_dir).map_err(ToolError::Io)?;
 
+    // 下标如实记录当前消息数：续接方可据此判断检查点之后是否有新消息。
+    // 此前硬编码 0，恢复方无法区分「检查点后无新进展」与「下标从未维护」。
+    let last_message_idx = session_get(path, session_id).map_or(0, |s| s.messages.len());
     let checkpoint_path = checkpoint_dir.join(format!("{session_id}.json"));
     let checkpoint = SessionCheckpoint {
         session_id: session_id.to_string(),
-        last_message_idx: 0, // Default to 0, can be updated by caller if needed
+        last_message_idx,
         timestamp: now_iso(),
         metadata,
     };
@@ -520,9 +523,11 @@ pub fn session_fork(path: &Path, id: &str, new_name: &str) -> ToolResult<Session
     Ok(result)
 }
 
-/// Continue a session — load the full message history as context for continuation.
-/// Returns the session unchanged; this is a semantic operation that signals
-/// "resuming from this session" to the caller.
+/// Continue a session — refresh `updated_at` so it sorts first in `session_list`.
+///
+/// 注意：这不是断点恢复。若存在检查点，仅告警并返回完整历史；
+/// 按检查点下标截断/标注未完成消息尚未实现，调用方不要据此假设
+/// 已跳过已完成消息。
 pub fn session_continue(path: &Path, id: &str) -> ToolResult<Session> {
     if session_load_checkpoint(path, id).is_ok() {
         tracing::warn!("Session {id} has an existing checkpoint. Recovery may be needed.");
