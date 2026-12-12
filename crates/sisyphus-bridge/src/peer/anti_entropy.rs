@@ -203,6 +203,13 @@ pub async fn serve_sync_request(
         }
     }
 
+    // 变异存活复盘（2026-12-12）：``>`` 改 ``<`` 后 ``more`` 恒为真（且 ``next_cursor``
+    // 停在同一点），集成测试的分页循环便用同一游标无限重发同一页，只能靠变异工具
+    // 的超时判定为 caught（放大超时到 1800s 仍超时）。这条路径与拨号器在真实
+    // ``page_size = 0`` 时的死循环同构（见 `fallback.rs` 的 paging 循环与下文护栏），
+    // 属真实缺陷而非假超时，列入等价慢（equiv-slow）：测试口径无统一上限时的固有
+    // 代价即为一次超时运行（约 38m）。可整改方向是给拨号分页加「无进展即停」护栏
+    // （响应游标与上次相同且 more 为真时中止），届时该变异体应转 FAILED 而非超时。
     let more = page_keys.len() > page_size;
     page_keys.truncate(page_size);
 
