@@ -131,11 +131,21 @@ impl LlmProvider for OpenAiCompatibleProvider {
         // RAII 风格的 request 结束追踪：成功/失败/early-return 都会触发。
         let mut _req_guard = RequestGuard::new(self.http.clone());
 
-        let mut builder = self
-            .http
-            .http()
-            .post(&self.config.endpoint)
-            .header("Authorization", format!("Bearer {api_key}"));
+        let mut builder = self.http.http().post(&self.config.endpoint);
+        // 密钥为空时跳过 Authorization 头：本地模型服务通常不校验，
+        // 发送空 Bearer 反而可能触发部分网关的拒绝。
+        if !api_key.is_empty() {
+            builder = builder.header("Authorization", format!("Bearer {api_key}"));
+        }
+        // 用户配置的额外请求头可覆盖默认（例如改用 x-api-key 认证、
+        // 区域或追踪头）。值为 `env:VAR` 时先展开；展开为空则跳过，
+        // 避免把未设置的密钥以空头或字面量发出去。
+        for (key, value) in &self.config.headers {
+            let value = self.config.resolve_header_value(value);
+            if !value.is_empty() {
+                builder = builder.header(key.as_str(), value.as_str());
+            }
+        }
         // OpenRouter 推荐的归因 headers（用于在 openrouter.ai/rankings 展示）。
         if let Some(referer) = openrouter_referer(&self.config) {
             builder = builder.header("HTTP-Referer", referer);
@@ -241,6 +251,7 @@ mod tests {
             enabled: true,
             max_tokens: None,
             temperature: None,
+            headers: std::collections::HashMap::new(),
         }
     }
 

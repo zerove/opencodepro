@@ -190,7 +190,7 @@ sample_rate = 1.0
 
 ## Provider 适配（OpenAI 兼容协议）
 
-`ProviderKind` 已从 3 个扩展到 7 个。OpenAI 兼容类（OpenAI/Groq/Mistral/Together）共享
+`ProviderKind` 已从 3 个扩展到 7 个，并新增 `custom`。OpenAI 兼容类（OpenAI/Groq/Mistral/Together/Custom）共享
 `OpenAiCompatibleProvider` 客户端，零代码差异——仅 endpoint 与 model 不同。
 
 | Kind | 默认 Endpoint | 默认 Model | 兼容性 |
@@ -203,6 +203,7 @@ sample_rate = 1.0
 | `mistral` | `https://api.mistral.ai/v1/chat/completions` | `mistral-large-latest` | OpenAI 兼容 |
 | `together` | `https://api.together.xyz/v1/chat/completions` | `meta-llama/Llama-3.3-70B-Instruct-Turbo` | OpenAI 兼容 |
 | `openrouter` | `https://openrouter.ai/api/v1/chat/completions` | `anthropic/claude-3.5-sonnet` | OpenAI 兼容 |
+| `custom` | （自备，无默认） | （自备） | OpenAI 兼容 |
 
 切换生产 provider 只需修改 `config.toml` 的 `[[llm.providers]]` 段。优先级（`priority` 字段）控制 fallback 链顺序——数值越小越优先。
 
@@ -229,6 +230,8 @@ sisyphus provider remove ollama-local
 
 - 写入前会备份原文件为 `<config>.bak`；`Config::save_to_file` 会**丢失注释**，备份是找回途径。
 - 含明文密钥（非 `env:` 引用）时配置文件权限收紧为 `0600`（备份同样收紧）。
+- 自定义端点用 `--kind custom`：`endpoint` 必须自备，公网明文 `http` 会被拒绝（本地/私有网段允许）；本地回环端点可省略 `--api-key`。
+- 额外请求头用 `--header KEY=VALUE`（可重复），落盘为 `[[llm.providers]]` 的 `headers` 表，可覆盖默认 `Authorization: Bearer …`（例如改用 `x-api-key`）。
 - `--dry-run` 只测不写；`--skip-test` 在 provider 暂时不可用时强制写入。
 - `provider test` 是**单次尝试**：运行时 fallback 链会对不可达端点做 3 次指数退避，
   诊断场景需要快速反馈，因此不走重试链。

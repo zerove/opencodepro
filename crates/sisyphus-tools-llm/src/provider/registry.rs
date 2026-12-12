@@ -202,14 +202,19 @@ pub fn build_provider_registry_with(
         }
 
         let provider: Result<Arc<dyn LlmProvider>, String> = match cfg.kind {
-            // OpenAI 兼容协议：OpenAI/Groq/Mistral/Together 共享 OpenAiCompatibleProvider
+            // OpenAI 兼容协议：OpenAI/Groq/Mistral/Together/OpenRouter/Custom 共用同一客户端
             ProviderKind::OpenAi
             | ProviderKind::Groq
             | ProviderKind::Mistral
             | ProviderKind::Together
-            | ProviderKind::OpenRouter => {
-                OpenAiCompatibleProvider::new(cfg.clone(), shared_client.clone())
-                    .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
+            | ProviderKind::OpenRouter
+            | ProviderKind::Custom => {
+                if let Err(e) = cfg.validate() {
+                    Err(format!("自定义提供方 '{}' 配置校验失败：{e}", cfg.name))
+                } else {
+                    OpenAiCompatibleProvider::new(cfg.clone(), shared_client.clone())
+                        .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
+                }
             },
             ProviderKind::Google => GoogleGeminiProvider::new(cfg.clone(), shared_client.clone())
                 .map(|p| Arc::new(p) as Arc<dyn LlmProvider>),
@@ -255,6 +260,7 @@ mod tests {
             enabled: true,
             max_tokens: Some(1024),
             temperature: Some(0.1),
+            headers: std::collections::HashMap::new(),
         }
     }
 
@@ -345,6 +351,7 @@ mod tests {
             enabled: true,
             max_tokens: None,
             temperature: None,
+            headers: std::collections::HashMap::new(),
         };
         let r = build_provider_registry(&[cfg]).unwrap();
         // 构造失败 → registry 中不包含
@@ -392,6 +399,45 @@ mod tests {
         let p: Arc<dyn LlmProvider> = r.get("downcast-target").unwrap();
         let any: &dyn std::any::Any = &*p;
         assert!(any.is::<OpenAiCompatibleProvider>());
+    }
+
+    #[test]
+    fn registry_registers_custom_local_without_key() {
+        let cfg = ProviderConfig {
+            name: "custom-local".to_string(),
+            kind: ProviderKind::Custom,
+            endpoint: "http://127.0.0.1:11434/v1/chat/completions".to_string(),
+            api_key: String::new(),
+            model: "qwen2.5-coder:3b".to_string(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: std::collections::HashMap::new(),
+        };
+        let r = build_provider_registry(&[cfg]).unwrap();
+        assert!(r.get("custom-local").is_some());
+    }
+
+    #[test]
+    fn registry_rejects_custom_public_http() {
+        let cfg = ProviderConfig {
+            name: "custom-public".to_string(),
+            kind: ProviderKind::Custom,
+            endpoint: "http://example.com/v1/chat/completions".to_string(),
+            api_key: "env:MY_KEY".to_string(),
+            model: "m".to_string(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: std::collections::HashMap::new(),
+        };
+        let r = build_provider_registry(&[cfg]).unwrap();
+        assert!(r.get("custom-public").is_none());
+        assert_eq!(r.list().len(), 0);
     }
 
     #[test]

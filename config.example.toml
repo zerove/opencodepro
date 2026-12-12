@@ -141,6 +141,31 @@ model = "gpt-4o"
 # priority = 5  # 数值越小优先级越高
 # enabled = true
 
+# 自定义 OpenAI 兼容端点（自建网关、聚合站、私有部署、本地模型服务等）。
+# kind = "custom"（别名 "compat"）与 openai 共用同一客户端，仅语义不同：
+# endpoint 必须自备；公网端点只允许 https，本地/私有网段允许 http；
+# 本地回环端点可省略 api_key（不发送 Authorization 头）。
+# headers 可覆盖默认认证方式（例如改用 x-api-key）。
+
+# [[llm.providers]]
+# name = "custom-gateway"
+# kind = "custom"
+# endpoint = "https://gateway.example.com/v1/chat/completions"
+# api_key = "env:CUSTOM_API_KEY"
+# model = "your-model-name"
+# headers = { "x-api-key" = "env:CUSTOM_API_KEY" }  # 值可为 env:VAR 引用，运行时展开
+# priority = 8
+# enabled = true
+
+# [[llm.providers]]
+# name = "ollama-local"
+# kind = "custom"
+# endpoint = "http://127.0.0.1:11434/v1/chat/completions"
+# api_key = ""
+# model = "qwen2.5-coder:3b"
+# priority = 30
+# enabled = true
+
 # 可选的 bearer token，用于保护 bridge HTTP 和 gRPC 接口
 # 环境变量: SISYPHUS_AUTH_TOKEN
 # 类型: string | 默认: ""（不启用认证）

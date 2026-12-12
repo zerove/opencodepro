@@ -29,6 +29,11 @@ pub enum ProviderKind {
     /// `HTTP-Referer` 与 `X-Title` headers。
     #[serde(rename = "openrouter")]
     OpenRouter,
+    /// 自定义 OpenAI 兼容端点（自建网关、聚合站、私有部署等）。
+    /// 与 `openai` 的区别只有语义：`openai` 表示官方端点，
+    /// `custom` 表示 endpoint 由用户自备，后端共用同一客户端。
+    #[serde(rename = "custom", alias = "compat")]
+    Custom,
 }
 
 /// Configuration for a single LLM provider instance.
@@ -59,6 +64,10 @@ pub struct ProviderConfig {
     /// Temperature for generation
     #[serde(default)]
     pub temperature: Option<f64>,
+    /// 额外请求头（键为 header 名，值为明文值或 `env:VAR` 引用）。
+    /// 典型用途：自定义网关的 `x-api-key`、区域路由头、追踪头。
+    #[serde(default)]
+    pub headers: std::collections::HashMap<String, String>,
 }
 
 fn default_provider_priority() -> u32 {
@@ -83,6 +92,7 @@ impl ProviderKind {
             ProviderKind::Mistral => "mistral",
             ProviderKind::Together => "together",
             ProviderKind::OpenRouter => "openrouter",
+            ProviderKind::Custom => "custom",
         }
     }
 
@@ -97,6 +107,7 @@ impl ProviderKind {
             ProviderKind::Mistral => Some("https://api.mistral.ai/v1/chat/completions"),
             ProviderKind::Together => Some("https://api.together.xyz/v1/chat/completions"),
             ProviderKind::OpenRouter => Some("https://openrouter.ai/api/v1/chat/completions"),
+            ProviderKind::Custom => None, // 用户自备端点，无通用默认
         }
     }
 
@@ -111,7 +122,16 @@ impl ProviderKind {
             ProviderKind::Mistral => "mistral-large-latest",
             ProviderKind::Together => "meta-llama/Llama-3.3-70B-Instruct-Turbo",
             ProviderKind::OpenRouter => "anthropic/claude-3.5-sonnet",
+            ProviderKind::Custom => "",
         }
+    }
+
+    /// 是否可真正发送大模型请求。
+    ///
+    /// 与「能否构造」不同：Cohere 尚未实现请求路径，注册表构造会
+    /// 明确报错，故返回 `false`；配置面据此拒绝把它当可用端点展示。
+    pub fn is_implemented(&self) -> bool {
+        !matches!(self, ProviderKind::Cohere)
     }
 
     /// 是否可直接复用 `OpenAiCompatibleProvider`（无需新建 provider 文件）。
@@ -123,6 +143,7 @@ impl ProviderKind {
                 | ProviderKind::Mistral
                 | ProviderKind::Together
                 | ProviderKind::OpenRouter
+                | ProviderKind::Custom
         )
     }
 }
@@ -139,6 +160,7 @@ impl std::str::FromStr for ProviderKind {
             "mistral" => Ok(ProviderKind::Mistral),
             "together" | "together-ai" => Ok(ProviderKind::Together),
             "openrouter" | "open-router" => Ok(ProviderKind::OpenRouter),
+            "custom" | "compat" => Ok(ProviderKind::Custom),
             _ => Err(format!("unknown provider: {s}")),
         }
     }
@@ -159,6 +181,140 @@ impl ProviderConfig {
             self.api_key.clone()
         }
     }
+
+    /// `env:` 引用后的变量名是否合法（大写字母、数字、下划线）。
+    ///非法名视为配置错误而非静默空密钥。
+    pub fn api_key_env_var(&self) -> Option<&str> {
+        self.api_key.strip_prefix("env:")
+    }
+
+    /// 是否需要密钥：自定义端点指向本地回环时可免密钥
+    /// （本地模型服务通常不校验），其余情况需要。
+    pub fn requires_api_key(&self) -> bool {
+        if !self.api_key.trim().is_empty() {
+            return true;
+        }
+        !endpoint_is_local(&self.endpoint)
+    }
+
+    /// 解析某个请求头值：若以 `env:` 开头则从环境变量读取（复用主密钥的引用语义），
+    /// 否则原样返回。这样密钥类头不必明文落盘。
+    pub fn resolve_header_value(&self, value: &str) -> String {
+        if let Some(env_var) = value.strip_prefix("env:") {
+            std::env::var(env_var).unwrap_or_default()
+        } else {
+            value.to_string()
+        }
+    }
+
+    /// 校验端点与密钥引用，返回可执行的错误说明。
+    ///
+    /// 规则（借鉴 Jcode 的基址规范化）：
+    /// - endpoint 必须是 http/https 且带主机名；
+    /// - 公网主机禁用明文 http（密钥会裸奔），本地/私有网段允许；
+    /// - `env:` 引用的变量名必须合法。
+    pub fn validate(&self) -> Result<(), String> {
+        validate_endpoint(&self.endpoint)?;
+        if let Some(var) = self.api_key_env_var() {
+            if !is_safe_env_key_name(var) {
+                return Err(format!(
+                    "api_key 引用的环境变量名非法：'{var}'（仅允许大写字母、数字与下划线）"
+                ));
+            }
+        }
+        for (key, value) in &self.headers {
+            if key.trim().is_empty() {
+                return Err("headers 的键不能为空".to_string());
+            }
+            if let Some(var) = value.strip_prefix("env:") {
+                if !is_safe_env_key_name(var) {
+                    return Err(format!(
+                        "请求头 '{key}' 引用的环境变量名非法：'{var}'（仅允许大写字母、数字与下划线）"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// 环境变量名是否安全：非空且仅大写字母、数字、下划线。
+pub fn is_safe_env_key_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// endpoint 是否指向本地回环或私有网段主机。
+pub fn endpoint_is_local(endpoint: &str) -> bool {
+    endpoint_host(endpoint).is_some_and(|h| is_local_host(&h))
+}
+
+fn endpoint_host(endpoint: &str) -> Option<String> {
+    let rest = endpoint.split("://").nth(1)?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let hostport = authority.rsplit('@').next()?;
+    let host = if let Some(v6) = hostport.strip_prefix('[') {
+        v6.split(']').next()?
+    } else {
+        hostport.split(':').next()?
+    };
+    let host = host.trim();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+fn is_local_host(host: &str) -> bool {
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                let raw = u32::from(v4);
+                let is_carrier_grade_nat = (raw & 0xffc0_0000) == 0x6440_0000;
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || is_carrier_grade_nat
+            },
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unique_local()
+                    || v6.is_unicast_link_local()
+                    || v6.is_unspecified()
+            },
+        };
+    }
+    false
+}
+
+/// 规范化并校验端点：仅允许 http/https；公网主机禁用明文 http。
+pub fn validate_endpoint(endpoint: &str) -> Result<(), String> {
+    let trimmed = endpoint.trim();
+    if trimmed.is_empty() {
+        return Err("endpoint 为空".to_string());
+    }
+    let (scheme, _rest) =
+        trimmed.split_once("://").ok_or_else(|| format!("endpoint 缺少 scheme：'{endpoint}'"))?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!(
+            "endpoint scheme 不支持：'{scheme}'（仅 http/https）"
+        ));
+    }
+    let host =
+        endpoint_host(trimmed).ok_or_else(|| format!("endpoint 缺少主机名：'{endpoint}'"))?;
+    if scheme == "http" && !is_local_host(&host) {
+        return Err(format!(
+            "公网端点禁用明文 http（密钥会以明文发送）：'{endpoint}'；请改用 https，或本地服务"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -175,6 +331,8 @@ mod tests {
             ProviderKind::Cohere,
             ProviderKind::Mistral,
             ProviderKind::Together,
+            ProviderKind::OpenRouter,
+            ProviderKind::Custom,
         ] {
             let s = k.as_str();
             let parsed: ProviderKind = s.parse().expect("parse");
@@ -208,6 +366,14 @@ mod tests {
             "open-router".parse::<ProviderKind>().unwrap(),
             ProviderKind::OpenRouter
         );
+        assert_eq!(
+            "custom".parse::<ProviderKind>().unwrap(),
+            ProviderKind::Custom
+        );
+        assert_eq!(
+            "compat".parse::<ProviderKind>().unwrap(),
+            ProviderKind::Custom
+        );
         assert!("unknown-provider".parse::<ProviderKind>().is_err());
     }
 
@@ -217,6 +383,8 @@ mod tests {
         assert!(ProviderKind::Groq.is_openai_compatible());
         assert!(ProviderKind::Mistral.is_openai_compatible());
         assert!(ProviderKind::Together.is_openai_compatible());
+        assert!(ProviderKind::OpenRouter.is_openai_compatible());
+        assert!(ProviderKind::Custom.is_openai_compatible());
         assert!(!ProviderKind::Google.is_openai_compatible());
         assert!(!ProviderKind::Anthropic.is_openai_compatible());
         assert!(!ProviderKind::Cohere.is_openai_compatible());
@@ -232,6 +400,14 @@ mod tests {
         assert!(ProviderKind::Google.default_endpoint().is_none());
         assert!(ProviderKind::Anthropic.default_endpoint().is_none());
         assert!(ProviderKind::Cohere.default_endpoint().is_none());
+        assert!(ProviderKind::Custom.default_endpoint().is_none());
+    }
+
+    #[test]
+    fn custom_kind_implemented_and_no_default_model() {
+        assert!(ProviderKind::Custom.is_implemented());
+        assert!(ProviderKind::Custom.default_model().is_empty());
+        assert!(!ProviderKind::Cohere.is_implemented());
     }
 
     #[test]
@@ -250,6 +426,100 @@ mod tests {
     }
 
     #[test]
+    fn validate_rejects_public_http_and_accepts_local() {
+        let mut cfg = ProviderConfig {
+            name: "t".into(),
+            kind: ProviderKind::Custom,
+            endpoint: "http://example.com/v1/chat/completions".into(),
+            api_key: "env:MY_KEY".into(),
+            model: "m".into(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: std::collections::HashMap::new(),
+        };
+        assert!(cfg.validate().is_err());
+        cfg.endpoint = "http://127.0.0.1:11434/v1/chat/completions".into();
+        assert!(cfg.validate().is_ok());
+        cfg.endpoint = "https://example.com/v1/chat/completions".into();
+        assert!(cfg.validate().is_ok());
+        cfg.api_key = "env:bad-key".into();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn requires_api_key_local_custom_without_key() {
+        let cfg = ProviderConfig {
+            name: "local".into(),
+            kind: ProviderKind::Custom,
+            endpoint: "http://localhost:8000/v1/chat/completions".into(),
+            api_key: String::new(),
+            model: "m".into(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: std::collections::HashMap::new(),
+        };
+        assert!(!cfg.requires_api_key());
+        assert!(endpoint_is_local(&cfg.endpoint));
+        assert!(!endpoint_is_local("https://api.example.com/v1"));
+        assert!(validate_endpoint("ftp://example.com/v1").is_err());
+    }
+
+    #[test]
+    fn resolve_header_value_env_and_literal() {
+        // SAFETY: 测试专用变量名，守卫保证恢复。
+        let _guard =
+            unsafe { crate::env_guard::EnvVarGuard::set("SISYPHUS_TEST_HEADER_KEY", "hdr-secret") };
+        let cfg = ProviderConfig {
+            name: "t".into(),
+            kind: ProviderKind::Custom,
+            endpoint: "https://example.com/v1".into(),
+            api_key: String::new(),
+            model: "m".into(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: std::collections::HashMap::new(),
+        };
+        assert_eq!(
+            cfg.resolve_header_value("env:SISYPHUS_TEST_HEADER_KEY"),
+            "hdr-secret"
+        );
+        assert_eq!(cfg.resolve_header_value("plain"), "plain");
+        assert_eq!(
+            cfg.resolve_header_value("env:SISYPHUS_TEST_UNSET_VAR_XYZ"),
+            ""
+        );
+    }
+
+    #[test]
+    fn validate_rejects_bad_header_env_ref() {
+        let mut cfg = ProviderConfig {
+            name: "t".into(),
+            kind: ProviderKind::Custom,
+            endpoint: "https://example.com/v1".into(),
+            api_key: String::new(),
+            model: "m".into(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: [("x-api-key".to_string(), "env:bad-key".to_string())].into_iter().collect(),
+        };
+        assert!(cfg.validate().is_err());
+        cfg.headers.insert("x-api-key".to_string(), "env:GOOD_KEY1".to_string());
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
     fn resolve_api_key_direct() {
         let cfg = ProviderConfig {
             name: "test".into(),
@@ -262,6 +532,7 @@ mod tests {
             enabled: true,
             max_tokens: None,
             temperature: None,
+            headers: std::collections::HashMap::new(),
         };
         assert_eq!(cfg.resolve_api_key(), "sk-12345");
     }
@@ -284,6 +555,7 @@ mod tests {
             enabled: true,
             max_tokens: None,
             temperature: None,
+            headers: std::collections::HashMap::new(),
         };
         assert_eq!(cfg.resolve_api_key(), "from-env-12345");
     }

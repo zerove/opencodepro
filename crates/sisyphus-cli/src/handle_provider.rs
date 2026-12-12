@@ -36,6 +36,7 @@ pub(crate) async fn handle_provider(
             model,
             endpoint,
             api_key,
+            headers,
             yes,
             dry_run,
             skip_test,
@@ -50,6 +51,7 @@ pub(crate) async fn handle_provider(
                     model: model.clone(),
                     endpoint: endpoint.clone(),
                     api_key: api_key.clone(),
+                    headers: headers.clone(),
                     assume_yes: *yes,
                     dry_run: *dry_run,
                     skip_test: *skip_test,
@@ -315,6 +317,8 @@ struct LoginInput {
     model: Option<String>,
     endpoint: Option<String>,
     api_key: Option<String>,
+    /// 解析为 `KEY=VALUE` 形式的额外请求头，可重复。
+    headers: Vec<String>,
     assume_yes: bool,
     dry_run: bool,
     skip_test: bool,
@@ -337,9 +341,10 @@ fn prompt_line(label: &str, default: Option<&str>) -> Result<String> {
     })
 }
 
-fn supported_kinds() -> [ProviderKind; 8] {
+fn supported_kinds() -> [ProviderKind; 9] {
     [
         ProviderKind::OpenAi,
+        ProviderKind::Custom,
         ProviderKind::Anthropic,
         ProviderKind::Google,
         ProviderKind::Groq,
@@ -348,6 +353,22 @@ fn supported_kinds() -> [ProviderKind; 8] {
         ProviderKind::OpenRouter,
         ProviderKind::Cohere,
     ]
+}
+
+/// 把 `--header KEY=VALUE` 列表解析成配置头表；格式错误响亮报错。
+fn parse_cli_headers(raw: &[String]) -> Result<std::collections::HashMap<String, String>> {
+    let mut out = std::collections::HashMap::new();
+    for item in raw {
+        let (key, value) = item
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("--header 格式应为 KEY=VALUE：'{item}'"))?;
+        let key = key.trim();
+        if key.is_empty() {
+            anyhow::bail!("--header 的 KEY 不能为空：'{item}'");
+        }
+        out.insert(key.to_string(), value.to_string());
+    }
+    Ok(out)
 }
 
 /// 交互式引导：选择 → 输入 → 连通性测试 → 写配置。
@@ -359,7 +380,7 @@ async fn login(_config: &Config, config_path: Option<&Path>, mut input: LoginInp
     let kind = match input.kind.take() {
         Some(raw) => raw.parse::<ProviderKind>().map_err(|e| {
             anyhow::anyhow!(
-                "{e}（可选：openai/anthropic/google/groq/mistral/together/openrouter/cohere）"
+                "{e}（可选：openai/custom/anthropic/google/groq/mistral/together/openrouter/cohere）"
             )
         })?,
         None if interactive => {
@@ -420,17 +441,22 @@ async fn login(_config: &Config, config_path: Option<&Path>, mut input: LoginInp
         );
     }
 
-    // 3) API key（支持 `env:VAR` 引用，避免明文落盘）
+    // 3) API key（支持 `env:VAR` 引用，避免明文落盘）。
+    //    自定义类型且端点为本地回环时允许无密钥（本地模型服务）。
     let api_key = match input.api_key.take() {
         Some(k) if !k.trim().is_empty() => k,
         _ if interactive => {
             println!("API key（推荐输入 env:VAR 引用环境变量，避免明文写入配置）");
             prompt_line("API key", Some("env:PROVIDER_API_KEY"))?
         },
+        _ if kind == ProviderKind::Custom && sisyphus_types::endpoint_is_local(&endpoint) => {
+            String::new()
+        },
         _ => {
             anyhow::bail!("缺少 --api-key（非交互模式）。可传 `--api-key env:MY_KEY` 引用环境变量")
         },
     };
+    let cli_headers = parse_cli_headers(&input.headers)?;
 
     let provider = ProviderConfig {
         name: name.clone(),
@@ -443,7 +469,16 @@ async fn login(_config: &Config, config_path: Option<&Path>, mut input: LoginInp
         enabled: true,
         max_tokens: None,
         temperature: None,
+        headers: cli_headers,
     };
+    // 落盘前硬校验：非法端点或密钥引用直接拒绝（不做连通测试也能拦）。
+    provider.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
+    if !kind.is_implemented() {
+        anyhow::bail!(
+            "类型 '{}' 尚未实现请求路径，不能登记为可用端点",
+            kind.as_str()
+        );
+    }
 
     // 4) 连通性测试（写配置**之前**做，避免把不可用的 provider 落盘）
     if input.skip_test {
@@ -628,7 +663,30 @@ mod tests {
             enabled: true,
             max_tokens: None,
             temperature: None,
+            headers: std::collections::HashMap::new(),
         }
+    }
+
+    #[test]
+    fn test_parse_cli_headers_multiple_and_equals_in_value() {
+        let parsed =
+            parse_cli_headers(&["x-api-key=sk-test".to_string(), "X-Trace=a=b=c".to_string()])
+                .unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed.get("x-api-key").unwrap(), "sk-test");
+        assert_eq!(parsed.get("X-Trace").unwrap(), "a=b=c");
+    }
+
+    #[test]
+    fn test_parse_cli_headers_rejects_missing_separator() {
+        let err = parse_cli_headers(&["x-api-key".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("KEY=VALUE"));
+    }
+
+    #[test]
+    fn test_parse_cli_headers_rejects_empty_key() {
+        let err = parse_cli_headers(&["=value".to_string()]).unwrap_err();
+        assert!(err.to_string().contains("KEY 不能为空"));
     }
 
     #[test]

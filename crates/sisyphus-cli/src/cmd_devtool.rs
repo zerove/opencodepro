@@ -54,7 +54,7 @@ pub enum ProviderCommands {
         ///提供商标识（例如 ollama-local）
         #[arg(long)]
         name: Option<String>,
-        ///类型：openai/anthropic/google/groq/mistral/together/openrouter/cohere
+        ///类型：openai/custom/anthropic/google/groq/mistral/together/openrouter/cohere
         #[arg(long)]
         kind: Option<String>,
         ///模型名
@@ -66,6 +66,9 @@ pub enum ProviderCommands {
         ///API key；`env:VAR` 形式引用环境变量（推荐）
         #[arg(long)]
         api_key: Option<String>,
+        ///额外请求头，格式 `KEY=VALUE`，可重复（例如 `--header x-api-key=...`）
+        #[arg(long = "header")]
+        headers: Vec<String>,
         ///非交互模式：缺参数直接报错，不弹提问
         #[arg(long)]
         yes: bool,

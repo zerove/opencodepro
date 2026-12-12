@@ -21,6 +21,9 @@ fn provider_kind_as_str_all() {
     assert_eq!(ProviderKind::Mistral.as_str(), "mistral");
     assert_eq!(ProviderKind::Together.as_str(), "together");
     assert_eq!(ProviderKind::OpenRouter.as_str(), "openrouter");
+    assert_eq!(ProviderKind::Custom.as_str(), "custom");
+    assert_eq!(ProviderKind::Custom, "custom".parse().unwrap());
+    assert_eq!(ProviderKind::Custom, "compat".parse().unwrap());
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +115,27 @@ fn provider_kind_is_openai_compatible_openrouter() {
     assert!(ProviderKind::OpenRouter.is_openai_compatible());
 }
 
+#[test]
+fn provider_kind_custom_is_openai_compatible_and_no_default_endpoint() {
+    assert!(ProviderKind::Custom.is_openai_compatible());
+    assert!(ProviderKind::Custom.default_endpoint().is_none());
+    assert!(ProviderKind::Custom.is_implemented());
+}
+
+#[test]
+fn provider_config_validate_custom_endpoint_rules() {
+    let mut c = make_config("env:MY_KEY");
+    c.kind = ProviderKind::Custom;
+    c.endpoint = "http://example.com/v1/chat/completions".into();
+    assert!(c.validate().is_err());
+    c.endpoint = "http://127.0.0.1:11434/v1/chat/completions".into();
+    assert!(c.validate().is_ok());
+    c.endpoint = "https://gateway.example.com/v1/chat/completions".into();
+    assert!(c.validate().is_ok());
+    c.api_key = "env:bad-key".into();
+    assert!(c.validate().is_err());
+}
+
 // ---------------------------------------------------------------------------
 // ProviderKind serde round-trip
 // ---------------------------------------------------------------------------
@@ -150,6 +174,7 @@ fn make_config(api_key: &str) -> ProviderConfig {
         enabled: true,
         max_tokens: None,
         temperature: None,
+        headers: std::collections::HashMap::new(),
     }
 }
 
@@ -199,6 +224,7 @@ fn provider_config_field_assignment() {
         enabled: true,
         max_tokens: Some(8192),
         temperature: Some(0.7),
+        headers: std::collections::HashMap::new(),
     };
     assert_eq!(c.name, "google-gemini-2");
     assert_eq!(c.kind, ProviderKind::Google);

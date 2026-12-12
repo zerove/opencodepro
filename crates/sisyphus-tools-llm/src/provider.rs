@@ -118,6 +118,7 @@ mod tests {
             enabled: true,
             max_tokens: Some(1024),
             temperature: Some(0.1),
+            headers: std::collections::HashMap::new(),
         }
     }
 
@@ -239,6 +240,7 @@ mod tests {
             enabled: true,
             max_tokens: Some(4096),
             temperature: Some(0.3),
+            headers: std::collections::HashMap::new(),
         };
         let provider = GoogleGeminiProvider::new(cfg, test_http()).unwrap();
         assert_eq!(provider.name(), "test-gemini");
@@ -259,6 +261,7 @@ mod tests {
             enabled: true,
             max_tokens: Some(8192),
             temperature: Some(0.2),
+            headers: std::collections::HashMap::new(),
         };
         let provider = AnthropicProvider::new(cfg, test_http()).unwrap();
         assert_eq!(provider.name(), "test-claude");
