@@ -21,7 +21,6 @@ crates/sisyphus-tools-llm/src/provider.rs::test_anthropic_provider_new
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_limited
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient
 crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
-crates/sisyphus-tools-session/src/collaboration.rs::save
 evals/golden_sop/recall_benchmark.rs::jaccard_ranking
 evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
 webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body

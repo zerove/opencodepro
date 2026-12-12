@@ -14,6 +14,28 @@ use std::path::Path;
 
 use crate::session::types::{now_iso, Message, Session};
 
+fn save_json_file<T: Serialize>(
+    path: &Path,
+    subdir: Option<&str>,
+    file_name: &str,
+    value: &T,
+    label: &str,
+) -> ToolResult<()> {
+    let parent = path.parent().ok_or_else(|| ToolError::TodoError("invalid path".into()))?;
+    let target_dir = match subdir {
+        Some(dir_name) => {
+            let dir = parent.join(dir_name);
+            fs::create_dir_all(&dir).map_err(ToolError::Io)?;
+            dir
+        },
+        None => parent.to_path_buf(),
+    };
+    let target_path = target_dir.join(file_name);
+    let content = serde_json::to_string_pretty(value)
+        .map_err(|e| ToolError::TodoError(format!("serialize {label}: {e}")))?;
+    crate::atomic_write::write_atomic(&target_path, content.as_bytes()).map_err(ToolError::Io)
+}
+
 // ─── Version History ───────────────────────────────────────────────────
 
 /// A versioned snapshot of a session at a point in time.
@@ -82,16 +104,13 @@ impl VersionHistory {
 
     /// Save version history to disk.
     pub fn save(&self, path: &Path) -> ToolResult<()> {
-        let versions_dir = path
-            .parent()
-            .ok_or_else(|| ToolError::TodoError("invalid path".into()))?
-            .join("versions");
-        fs::create_dir_all(&versions_dir).map_err(ToolError::Io)?;
-
-        let history_path = versions_dir.join(format!("{}.json", self.session_id));
-        let content = serde_json::to_string_pretty(self)
-            .map_err(|e| ToolError::TodoError(format!("serialize version history: {e}")))?;
-        crate::atomic_write::write_atomic(&history_path, content.as_bytes()).map_err(ToolError::Io)
+        save_json_file(
+            path,
+            Some("versions"),
+            &format!("{}.json", self.session_id),
+            self,
+            "version history",
+        )
     }
 
     /// Push a new version (removes any versions after current index).
@@ -383,13 +402,7 @@ impl SharedSessionRegistry {
 
     /// Save the registry to disk.
     pub fn save(&self, path: &Path) -> ToolResult<()> {
-        let registry_path = path
-            .parent()
-            .ok_or_else(|| ToolError::TodoError("invalid path".into()))?
-            .join("shared_sessions.json");
-        let content = serde_json::to_string_pretty(self)
-            .map_err(|e| ToolError::TodoError(format!("serialize shared registry: {e}")))?;
-        crate::atomic_write::write_atomic(&registry_path, content.as_bytes()).map_err(ToolError::Io)
+        save_json_file(path, None, "shared_sessions.json", self, "shared registry")
     }
 
     /// Share a session and return a share token.
@@ -535,16 +548,13 @@ impl SessionBranches {
 
     /// Save branches to disk.
     pub fn save(&self, path: &Path) -> ToolResult<()> {
-        let branches_dir = path
-            .parent()
-            .ok_or_else(|| ToolError::TodoError("invalid path".into()))?
-            .join("branches");
-        fs::create_dir_all(&branches_dir).map_err(ToolError::Io)?;
-
-        let branches_path = branches_dir.join(format!("{}.json", self.session_id));
-        let content = serde_json::to_string_pretty(self)
-            .map_err(|e| ToolError::TodoError(format!("serialize branches: {e}")))?;
-        crate::atomic_write::write_atomic(&branches_path, content.as_bytes()).map_err(ToolError::Io)
+        save_json_file(
+            path,
+            Some("branches"),
+            &format!("{}.json", self.session_id),
+            self,
+            "branches",
+        )
     }
 
     /// Create a new branch from the current branch's tip.
@@ -737,16 +747,13 @@ impl CollaborationLog {
 
     /// Save to disk.
     pub fn save(&self, path: &Path) -> ToolResult<()> {
-        let collab_dir = path
-            .parent()
-            .ok_or_else(|| ToolError::TodoError("invalid path".into()))?
-            .join("collab");
-        fs::create_dir_all(&collab_dir).map_err(ToolError::Io)?;
-
-        let log_path = collab_dir.join(format!("{}.json", self.session_id));
-        let content = serde_json::to_string_pretty(self)
-            .map_err(|e| ToolError::TodoError(format!("serialize collab log: {e}")))?;
-        crate::atomic_write::write_atomic(&log_path, content.as_bytes()).map_err(ToolError::Io)
+        save_json_file(
+            path,
+            Some("collab"),
+            &format!("{}.json", self.session_id),
+            self,
+            "collab log",
+        )
     }
 
     /// Push an event.
