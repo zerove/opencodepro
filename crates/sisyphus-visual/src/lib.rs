@@ -50,7 +50,7 @@ pub struct VisualAnalysisResult {
 /// Detected Element.
 pub struct DetectedElement {
     pub label: String,
-    pub bounding_box: [f32; 4], // [x, y, w, h]
+    pub bounding_box: [f32; 4], // [x1, y1, x2, y2]（左上角→右下角，相对坐标 0..1 归一化）
     pub confidence: f32,
 }
 
@@ -136,6 +136,19 @@ impl VisualPerceptionProvider for HttpVlmProvider {
         }
         let base64_image = base64_encode(image_data);
 
+        // 结构化输出约定（已实现，替换原 FIXME(#visual-structured-output)）：
+        // 要求模型仅返回如下 JSON（不要 markdown 代码围栏或额外文本）：
+        // {"description": string,
+        //  "elements": [{"label": string, "bounding_box": [x1,y1,x2,y2], "confidence": number}],
+        //  "confidence": number}
+        // 坐标 bounding_box 为相对坐标 0..1：x1,y1 为左上角，x2,y2 为右下角，
+        // 均以图像宽高归一化，不使用像素坐标。
+        let structured_prompt = format!(
+            "{prompt}\n\n请仅以 JSON 返回（不要 markdown 代码围栏），schema 为：\
+\"{{\\\"description\\\": string, \\\"elements\\\": [{{\\\"label\\\": string, \\\"bounding_box\\\": [x1,y1,x2,y2], \\\"confidence\\\": number}}], \\\"confidence\\\": number}}\"\
+。bounding_box 为相对坐标 0..1（左上 x1,y1 到右下 x2,y2，按图像宽高归一化）。"
+        );
+
         let request_body = serde_json::json!({
             "model": self.config.model,
             "messages": [{
@@ -143,7 +156,7 @@ impl VisualPerceptionProvider for HttpVlmProvider {
                 "content": [
                     {
                         "type": "text",
-                        "text": prompt
+                        "text": structured_prompt
                     },
                     {
                         "type": "image_url",
@@ -184,15 +197,9 @@ impl VisualPerceptionProvider for HttpVlmProvider {
             .as_str()
             .unwrap_or("No content in response");
 
-        Ok(VisualAnalysisResult {
-            description: content.to_string(),
-            // FIXME(#visual-structured-output): 从 OCR 文本解析出结构化元素。
-            // 视觉模型当前只回自由文本 `description`，未约定结构化 schema，
-            // 故此处恒返回空列表。实现该 issue 时需同时定义输出 schema 并在此解析，
-            // 属于接口变更，需同步 `VisualAnalysisResult` 的消费方（webui / bridge）。
-            detected_elements: vec![],
-            confidence: 0.9,
-        })
+        // 已实现结构化解析：见 `parse_visual_content`（整体 JSON 优先，
+        // 其次提取首个 {...} 对象，两级失败则回退原文 description + 空元素 + 0.9）。
+        Ok(parse_visual_content(content))
     }
 
     async fn get_embedding(&self, image_data: &[u8]) -> Result<Vec<f32>, VisualError> {
@@ -244,6 +251,132 @@ impl VisualPerceptionProvider for HttpVlmProvider {
         }
 
         Ok(vector)
+    }
+}
+
+// ── Structured output parsing ───────────────────────────────────────────
+
+/// 提取文本中首个 `{...}` 对象（字符串感知的括号匹配）。
+/// 从首个 `{` 起扫描，跳过字符串内字符，深度回到 0 时返回该片段；无完整对象返回 `None`。
+fn extract_first_json_object(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, ch) in text[start..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&text[start..start + i + ch.len_utf8()]);
+                }
+            },
+            _ => {},
+        }
+    }
+    None
+}
+
+/// 将已解析出的 JSON 值转为结果；非对象则返回 `None`（由调用方回退）。
+/// 防御规则：元素须 `label` 非空、`bounding_box` 为 4 个有限数字，不合规元素跳过；
+/// 元素 `confidence` 缺失或非有限数时兜底 0.9。整体 `confidence` 缺失时取留存元素平均置信，
+/// 无留存元素则兜底 0.9；`description` 缺失或非字符串时回退原文（仅提取成功路径可达此分支）。
+fn visual_result_from_json(value: &serde_json::Value, raw: &str) -> Option<VisualAnalysisResult> {
+    let obj = value.as_object()?;
+    let mut elements: Vec<DetectedElement> = Vec::new();
+    if let Some(arr) = obj.get("elements").and_then(|v| v.as_array()) {
+        for el in arr {
+            let Some(el_obj) = el.as_object() else {
+                continue;
+            };
+            let label = el_obj.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            if label.trim().is_empty() {
+                continue;
+            }
+            let Some(bbox) = el_obj.get("bounding_box").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            if bbox.len() != 4 {
+                continue;
+            }
+            let mut coords = [0.0f32; 4];
+            let mut ok = true;
+            for (slot, v) in coords.iter_mut().zip(bbox.iter()) {
+                match v.as_f64() {
+                    Some(n) if n.is_finite() => *slot = n as f32,
+                    _ => {
+                        ok = false;
+                        break;
+                    },
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let confidence = match el_obj.get("confidence").and_then(|v| v.as_f64()) {
+                Some(n) if n.is_finite() => n as f32,
+                _ => 0.9,
+            };
+            elements.push(DetectedElement {
+                label: label.to_string(),
+                bounding_box: coords,
+                confidence,
+            });
+        }
+    }
+    let confidence = match obj.get("confidence").and_then(|v| v.as_f64()) {
+        Some(n) if n.is_finite() => n as f32,
+        _ if !elements.is_empty() => {
+            elements.iter().map(|e| e.confidence).sum::<f32>() / elements.len() as f32
+        },
+        _ => 0.9,
+    };
+    let description = obj
+        .get("description")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| raw.to_string());
+    Some(VisualAnalysisResult {
+        description,
+        detected_elements: elements,
+        confidence,
+    })
+}
+
+/// 纯函数：解析视觉模型响应 `content`。
+/// 解析层级：①整体 JSON 解析；②提取首个 `{...}` 对象再解析；
+/// 两级都失败（或非对象）回退现状：description=原文、elements 空、confidence 0.9，不报错。
+fn parse_visual_content(content: &str) -> VisualAnalysisResult {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(content) {
+        if let Some(result) = visual_result_from_json(&value, content) {
+            return result;
+        }
+    }
+    if let Some(snippet) = extract_first_json_object(content) {
+        if snippet != content {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(snippet) {
+                if let Some(result) = visual_result_from_json(&value, content) {
+                    return result;
+                }
+            }
+        }
+    }
+    VisualAnalysisResult {
+        description: content.to_string(),
+        detected_elements: vec![],
+        confidence: 0.9,
     }
 }
 
@@ -510,6 +643,57 @@ mod tests {
         assert_eq!(embedding.len(), 512);
         let analysis = provider.analyze_image(&[0u8; 64], "describe").await.unwrap();
         assert!(analysis.description.contains("Simulated"));
+    }
+
+    #[test]
+    fn parse_visual_pure_json_with_elements() {
+        let content = r#"{"description":"桌面截图","elements":[{"label":"登录按钮","bounding_box":[0.1,0.2,0.3,0.4],"confidence":0.8}],"confidence":0.95}"#;
+        let r = parse_visual_content(content);
+        assert_eq!(r.description, "桌面截图");
+        assert_eq!(r.confidence, 0.95);
+        assert_eq!(r.detected_elements.len(), 1);
+        assert_eq!(r.detected_elements[0].label, "登录按钮");
+        assert_eq!(r.detected_elements[0].bounding_box, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(r.detected_elements[0].confidence, 0.8);
+    }
+
+    #[test]
+    fn parse_visual_embedded_json_in_text() {
+        let content = "好的，结果是：{\"description\":\"含 } 花括号\",\"elements\":[{\"label\":\"图标\",\"bounding_box\":[0,0,1,1],\"confidence\":0.7}],\"confidence\":0.6} 以上就是全部。";
+        let r = parse_visual_content(content);
+        assert_eq!(r.description, "含 } 花括号");
+        assert_eq!(r.confidence, 0.6);
+        assert_eq!(r.detected_elements.len(), 1);
+        assert_eq!(r.detected_elements[0].label, "图标");
+    }
+
+    #[test]
+    fn parse_visual_no_json_falls_back_to_raw_text() {
+        let r = parse_visual_content("一张风景照，没有结构化输出");
+        assert_eq!(r.description, "一张风景照，没有结构化输出");
+        assert!(r.detected_elements.is_empty());
+        assert_eq!(r.confidence, 0.9);
+    }
+
+    #[test]
+    fn parse_visual_skips_malformed_elements() {
+        let content = r#"{"description":"混合","elements":[{"label":"","bounding_box":[0,0,1,1],"confidence":0.9},{"label":"短框","bounding_box":[0,0,1],"confidence":0.9},{"label":"字符串坐标","bounding_box":[0,0,"x",1],"confidence":0.9},{"label":"好元素","bounding_box":[0.5,0.5,0.6,0.6]}],"confidence":0.85}"#;
+        let r = parse_visual_content(content);
+        assert_eq!(r.description, "混合");
+        assert_eq!(r.detected_elements.len(), 1);
+        assert_eq!(r.detected_elements[0].label, "好元素");
+        assert_eq!(r.detected_elements[0].confidence, 0.9);
+    }
+
+    #[test]
+    fn parse_visual_missing_confidence_falls_back() {
+        let content = r#"{"description":"无整体置信","elements":[{"label":"a","bounding_box":[0,0,0.5,0.5],"confidence":0.4},{"label":"b","bounding_box":[0.5,0.5,1,1],"confidence":0.8}]}"#;
+        let r = parse_visual_content(content);
+        assert_eq!(r.detected_elements.len(), 2);
+        assert!((r.confidence - 0.6).abs() < 1e-6);
+        let empty = parse_visual_content(r#"{"description":"空元素无置信"}"#);
+        assert_eq!(empty.confidence, 0.9);
+        assert!(empty.detected_elements.is_empty());
     }
 
     #[test]

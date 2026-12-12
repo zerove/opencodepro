@@ -96,34 +96,32 @@ impl TodoStore {
         }
     }
 
+    fn load_strict(path: &Path) -> ToolResult<Self> {
+        match fs::read_to_string(path) {
+            Ok(content) => serde_json::from_str(&content).map_err(|e| {
+                ToolError::TodoError(format!(
+                    "todo store corrupted, refusing to overwrite: {}: {e}",
+                    path.display()
+                ))
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::empty()),
+            Err(e) => Err(ToolError::Io(e)),
+        }
+    }
+
     fn load_or_empty(path: &Path) -> Self {
-        if path.exists() {
-            // 读失败或解析失败不再**静默**退化为空结构：那样会把「文件损坏 /
-            // 读到半截内容」伪装成「数据被清空」，排查时毫无线索。
-            // 这里保留空结构兜底（调用方签名不返回 Result），但留下明确日志。
-            match fs::read_to_string(path) {
-                Ok(content) => match serde_json::from_str(&content) {
-                    Ok(store) => store,
-                    Err(e) => {
-                        tracing::warn!(
-                            path = %path.display(),
-                            error = %e,
-                            "todo store parse failed; falling back to empty store"
-                        );
-                        Self::empty()
-                    },
-                },
-                Err(e) => {
-                    tracing::warn!(
-                        path = %path.display(),
-                        error = %e,
-                        "todo store read failed; falling back to empty store"
-                    );
-                    Self::empty()
-                },
-            }
-        } else {
-            Self::empty()
+        // 只读路径兜底：保留空结构回退（签名不返回 Result），但留下明确日志，
+        // 不静默伪装成「数据被清空」。写路径必须走 load_strict 拒绝覆盖。
+        match Self::load_strict(path) {
+            Ok(store) => store,
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "todo store load failed; falling back to empty store"
+                );
+                Self::empty()
+            },
         }
     }
 
@@ -140,7 +138,7 @@ impl TodoStore {
 
 /// Todo add.
 pub fn todo_add(path: &Path, content: &str, priority: TodoPriority) -> ToolResult<TodoItem> {
-    let mut store = TodoStore::load_or_empty(path);
+    let mut store = TodoStore::load_strict(path)?;
     let id = format!("todo-{:x}", NEXT_ID.fetch_add(1, Ordering::SeqCst));
     let now = now_iso();
     let item = TodoItem {
@@ -175,7 +173,7 @@ pub fn todo_update(
     status: Option<TodoStatus>,
     priority: Option<TodoPriority>,
 ) -> ToolResult<TodoItem> {
-    let mut store = TodoStore::load_or_empty(path);
+    let mut store = TodoStore::load_strict(path)?;
     let item = store
         .items
         .get_mut(id)
@@ -198,7 +196,7 @@ pub fn todo_update(
 
 /// Todo delete.
 pub fn todo_delete(path: &Path, id: &str) -> ToolResult<()> {
-    let mut store = TodoStore::load_or_empty(path);
+    let mut store = TodoStore::load_strict(path)?;
     if store.items.remove(id).is_none() {
         return Err(ToolError::TodoError(format!("todo not found: {id}")));
     }
@@ -368,6 +366,73 @@ mod tests {
         assert_eq!(back.id, "test-1");
         assert_eq!(back.content, "payload");
         assert!(matches!(back.status, TodoStatus::InProgress));
+    }
+
+    #[test]
+    fn test_load_strict_missing_file_returns_empty() {
+        let (_d, path) = fresh_db();
+        assert!(!path.exists());
+        let store = TodoStore::load_strict(&path).unwrap();
+        assert!(store.items.is_empty());
+        assert_eq!(store.next_seq, 1);
+        // load_or_empty 对缺失同样回空（只读路径兼容）
+        assert!(TodoStore::load_or_empty(&path).items.is_empty());
+    }
+
+    #[test]
+    fn test_load_strict_corrupted_returns_err_and_fallback_empty() {
+        let (_d, path) = fresh_db();
+        fs::write(&path, "not json {{{").unwrap();
+        let err = TodoStore::load_strict(&path).unwrap_err();
+        match &err {
+            ToolError::TodoError(msg) => {
+                assert!(msg.contains("refusing to overwrite"), "unexpected: {msg}");
+                assert!(
+                    msg.contains(&path.display().to_string()),
+                    "path missing: {msg}"
+                );
+            },
+            other => panic!("expected TodoError, got {other:?}"),
+        }
+        // 只读兜底不 panic、回空
+        assert!(TodoStore::load_or_empty(&path).items.is_empty());
+        assert!(todo_list(&path, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_load_strict_roundtrip_preserves_items() {
+        let (_d, path) = fresh_db();
+        let item = todo_add(&path, "persist me", TodoPriority::Medium).unwrap();
+        let store = TodoStore::load_strict(&path).unwrap();
+        assert_eq!(store.items.len(), 1);
+        assert_eq!(store.items[&item.id].content, "persist me");
+        let again = TodoStore::load_strict(&path).unwrap();
+        assert_eq!(again.items.len(), 1);
+    }
+
+    #[test]
+    fn test_write_path_rejects_corrupted_store_without_overwriting() {
+        let (_d, path) = fresh_db();
+        let corrupted = "corrupted-not-json";
+        fs::write(&path, corrupted).unwrap();
+        // todo_add 是写路径（三条同口径，此处抽样一条断言不覆盖）
+        match todo_add(&path, "must not overwrite", TodoPriority::Low) {
+            Err(ToolError::TodoError(msg)) => {
+                assert!(msg.contains("refusing to overwrite"), "unexpected: {msg}")
+            },
+            other => panic!("expected TodoError refusal, got {other:?}"),
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrupted);
+        // todo_update / todo_delete 同走 load_strict，亦拒绝且不覆盖
+        assert!(matches!(
+            todo_update(&path, "any", None, None, None).unwrap_err(),
+            ToolError::TodoError(_)
+        ));
+        assert!(matches!(
+            todo_delete(&path, "any").unwrap_err(),
+            ToolError::TodoError(_)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), corrupted);
     }
 
     #[test]

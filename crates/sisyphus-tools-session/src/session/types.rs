@@ -91,12 +91,14 @@ impl SessionStore {
     }
 
     pub(super) fn save(&self, path: &Path) -> ToolResult<()> {
+        // 保留显式建父目录：与改前语义完全一致；`write_atomic` 内部亦会建目录，重复建无害。
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(ToolError::Io)?;
         }
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| ToolError::TodoError(format!("serialize failed: {e}")))?;
-        fs::write(path, content).map_err(ToolError::Io)
+        // 原子写（同目录临时文件 + rename）：进程崩溃/并发读不会读到半截 JSON。
+        crate::atomic_write::write_atomic(path, content.as_bytes()).map_err(ToolError::Io)
     }
 }
 
@@ -185,5 +187,52 @@ mod tests {
         assert_eq!(loaded.sessions.get("ses_1").expect("ses_1").name, "alpha");
         let strict = SessionStore::load_strict(&path).expect("strict ok");
         assert_eq!(strict.sessions.len(), 1);
+    }
+
+    #[test]
+    fn save_atomic_roundtrips_via_load_strict_without_tmp_residue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // 用二级子目录路径，顺带覆盖 save 建父目录语义。
+        let path = dir.path().join("nested").join("sessions.json");
+        let mut store = SessionStore::empty();
+        store.next_seq = 7;
+        store.sessions.insert(
+            "ses_atomic".to_string(),
+            Session {
+                id: "ses_atomic".to_string(),
+                name: "atomic-alpha".to_string(),
+                created_at: "t0".to_string(),
+                updated_at: "t1".to_string(),
+                message_count: 1,
+                messages: vec![Message {
+                    role: "user".to_string(),
+                    content: "hello atomic".to_string(),
+                    created_at: "t0".to_string(),
+                    estimated_tokens: 3,
+                    is_compressed: false,
+                }],
+                metadata: HashMap::from([("k".to_string(), "v".to_string())]),
+                parent_session_id: None,
+                child_session_ids: vec!["ses_child".to_string()],
+            },
+        );
+        store.save(&path).expect("save atomic");
+        // 往返：load_strict 读回且数据不丢（含消息与元数据）。
+        let loaded = SessionStore::load_strict(&path).expect("load_strict roundtrip");
+        assert_eq!(loaded.next_seq, 7);
+        let session = loaded.sessions.get("ses_atomic").expect("ses_atomic");
+        assert_eq!(session.name, "atomic-alpha");
+        assert_eq!(session.messages.len(), 1);
+        assert_eq!(session.messages[0].content, "hello atomic");
+        assert_eq!(session.metadata.get("k").map(String::as_str), Some("v"));
+        assert_eq!(session.child_session_ids, vec!["ses_child".to_string()]);
+        // 原子写临时文件已 rename 走，目录不应残留 `.tmp-` 文件（参照 atomic_write.rs 测试写法）。
+        let parent = path.parent().expect("parent");
+        let leftovers: Vec<_> = fs::read_dir(parent)
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件: {leftovers:?}");
     }
 }
