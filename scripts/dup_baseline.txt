@@ -1,8 +1,6 @@
 # 重复实现基线（AST 指纹分组，scripts/dup_scan 经 sisyphus-audit dup-scan 维护）。
 # 只减不增：收敛一处重复后运行 `make audit-dup-scan-update` 重生成本文件；
 # 新增条目等于承认漂移，必须在提交说明里给出收敛计划。
-crates/sisyphus-bridge/src/http/handlers.rs::approve_proposal_handler
-crates/sisyphus-bridge/src/http/handlers.rs::reject_proposal_handler
 crates/sisyphus-cli/src/tui/theme.rs::dark
 crates/sisyphus-cli/src/tui/theme.rs::light
 crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist

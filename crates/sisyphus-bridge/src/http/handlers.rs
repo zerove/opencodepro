@@ -1462,53 +1462,65 @@ pub(super) async fn approve_proposal_handler(
     State(state): State<RestApiState>,
     Json(req): Json<ProposalActionRequest>,
 ) -> impl IntoResponse {
-    match state
-        .bridge
-        .kernel()
-        .roadmap_manager
-        .proposal_manager()
-        .approve_proposal(&req.project_id, &req.proposal_id, &req.reviewer)
-        .await
-    {
-        Ok(_) => {
-            // Log audit entry
-            tracing::info!(
-                project_id = %req.project_id,
-                proposal_id = %req.proposal_id,
-                reviewer = %req.reviewer,
-                action = "approve",
-                "Proposal approved"
-            );
-            StatusCode::OK.into_response()
+    proposal_action(
+        state,
+        req,
+        "approve",
+        "Proposal approved",
+        |manager, project_id, proposal_id, reviewer| {
+            Box::pin(manager.approve_proposal(project_id, proposal_id, reviewer))
         },
-        Err(e) => (
-            crate::http::handlers_platform::status_for_typed(Some(&e), &e.to_string()),
-            Json(e.to_string()),
-        )
-            .into_response(),
-    }
+    )
+    .await
 }
 
 pub(super) async fn reject_proposal_handler(
     State(state): State<RestApiState>,
     Json(req): Json<ProposalActionRequest>,
 ) -> impl IntoResponse {
-    match state
-        .bridge
-        .kernel()
-        .roadmap_manager
-        .proposal_manager()
-        .reject_proposal(&req.project_id, &req.proposal_id, &req.reviewer)
-        .await
-    {
+    proposal_action(
+        state,
+        req,
+        "reject",
+        "Proposal rejected",
+        |manager, project_id, proposal_id, reviewer| {
+            Box::pin(manager.reject_proposal(project_id, proposal_id, reviewer))
+        },
+    )
+    .await
+}
+
+async fn proposal_action<F>(
+    state: RestApiState,
+    req: ProposalActionRequest,
+    action: &'static str,
+    message: &'static str,
+    operation: F,
+) -> impl IntoResponse
+where
+    F: for<'a> FnOnce(
+        &'a sisyphus_roadmap::proposal_manager::ProposalManager,
+        &'a str,
+        &'a str,
+        &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<(), sisyphus_roadmap::RoadmapError>>
+                + Send
+                + 'a,
+        >,
+    >,
+{
+    let manager = state.bridge.kernel().roadmap_manager.proposal_manager();
+    match operation(manager, &req.project_id, &req.proposal_id, &req.reviewer).await {
         Ok(_) => {
             // Log audit entry
             tracing::info!(
                 project_id = %req.project_id,
                 proposal_id = %req.proposal_id,
                 reviewer = %req.reviewer,
-                action = "reject",
-                "Proposal rejected"
+                action = action,
+                "{message}"
             );
             StatusCode::OK.into_response()
         },

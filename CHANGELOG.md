@@ -79,6 +79,7 @@
 - **经验写入收敛**（2026-12-12）：`sisyphus-mem` 的 `record_experience` 与 `insert_experience_full` 改为共用私有 `insert_experience_with_context`，原两处错误上下文文案逐字保留；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **动态参数映射收敛**（2026-12-12）：`sisyphus-tools-llm` 的 `get_params_for` 与 `get_params_for_category` 改为共用私有 `params_with_override`，仅查表来源不同、回退语义不变；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **CLI 构建与技能抓取收敛**（2026-12-12）：`run_build`/`run_check` 共用 `report_build_outcome`（提示语与失败计数格式逐字保留）；`spawn_fetch_available_skills`/`spawn_fetch_installed_skills` 共用 `spawn_fetch_skills`（路径段与成功变体参数化，错误文案不变）；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
+- **桥接审批处理收敛**（2026-12-12）：`approve_proposal_handler`/`reject_proposal_handler` 共用 `proposal_action`（目标方法、日志动作与消息参数化，错误状态映射不变）；桥接 crate 单独检查通过；重复基线继续收缩（计数以 `make audit-dup-scan` 实跑输出为准）。
 - **视觉结构化输出登记为待办**（2026-12-12）：TODO 阶段 2 新增未勾选条目 `#visual-structured-output`：`HttpVlmProvider::analyze_image` 未定义输出模式（schema）、`detected_elements` 恒为空；端到端验证需真实视觉模型服务，暂不实施。
 
 ### Fixed
