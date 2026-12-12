@@ -52,14 +52,41 @@ impl SessionStore {
         }
     }
 
+    /// 宽松加载（只读路径用）：文件不存在安静返回空库；读失败/解析失败
+    /// 发 `tracing::warn!`（含 path 与 error）后兜底返回空库，与
+    /// `TodoStore::load_or_empty` 同口径。
+    ///
+    /// 损坏回空是**兜底而非正常语义**：只适用于 `session_list`/`session_get`
+    /// 等只读呈现，避免静默退化把「文件损坏」伪装成「数据被清空」。
+    /// 写路径（load 后紧跟 save）禁用本函数，改走 [`Self::load_strict`]：
+    /// 否则损坏文件会被空库加新数据覆盖、历史无迹可循（决策 B）。
     pub(super) fn load_or_empty(path: &Path) -> Self {
-        if path.exists() {
-            fs::read_to_string(path)
-                .ok()
-                .and_then(|content| serde_json::from_str(&content).ok())
-                .unwrap_or_else(Self::empty)
-        } else {
-            Self::empty()
+        match Self::load_strict(path) {
+            Ok(store) => store,
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "session store load failed; falling back to empty store (read-only fallback; write paths use load_strict)"
+                );
+                Self::empty()
+            },
+        }
+    }
+
+    /// 严格加载（写路径用）：文件不存在（如首次创建）返回空库；读失败
+    /// 返回 `ToolError::Io`、解析失败返回 `ToolError::TodoError`（含 path
+    /// 与原因），拒绝在损坏基础上继续 save 覆盖原文件。
+    pub(super) fn load_strict(path: &Path) -> ToolResult<Self> {
+        match fs::read_to_string(path) {
+            Ok(content) => serde_json::from_str(&content).map_err(|e| {
+                ToolError::TodoError(format!(
+                    "session store corrupted, refusing to overwrite: {}: {e}",
+                    path.display()
+                ))
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::empty()),
+            Err(e) => Err(ToolError::Io(e)),
         }
     }
 
@@ -104,4 +131,59 @@ pub(super) fn estimate_tokens(text: &str) -> u64 {
 
 pub(super) fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_or_empty_missing_file_returns_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sessions.json");
+        let store = SessionStore::load_or_empty(&path);
+        assert!(store.sessions.is_empty());
+        assert_eq!(store.next_seq, 1);
+        // 严格加载对不存在文件同样回空（首次创建语义）。
+        let strict = SessionStore::load_strict(&path).expect("strict missing");
+        assert!(strict.sessions.is_empty());
+    }
+
+    #[test]
+    fn load_or_empty_corrupt_returns_empty_and_strict_errs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sessions.json");
+        fs::write(&path, "{not json").expect("write corrupt");
+        let store = SessionStore::load_or_empty(&path);
+        assert!(store.sessions.is_empty());
+        assert!(SessionStore::load_strict(&path).is_err());
+    }
+
+    #[test]
+    fn store_roundtrip_preserves_data() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("sessions.json");
+        let mut store = SessionStore::empty();
+        store.next_seq = 2;
+        store.sessions.insert(
+            "ses_1".to_string(),
+            Session {
+                id: "ses_1".to_string(),
+                name: "alpha".to_string(),
+                created_at: "t0".to_string(),
+                updated_at: "t1".to_string(),
+                message_count: 0,
+                messages: Vec::new(),
+                metadata: HashMap::new(),
+                parent_session_id: None,
+                child_session_ids: Vec::new(),
+            },
+        );
+        store.save(&path).expect("save");
+        let loaded = SessionStore::load_or_empty(&path);
+        assert_eq!(loaded.next_seq, 2);
+        assert_eq!(loaded.sessions.get("ses_1").expect("ses_1").name, "alpha");
+        let strict = SessionStore::load_strict(&path).expect("strict ok");
+        assert_eq!(strict.sessions.len(), 1);
+    }
 }

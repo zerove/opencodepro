@@ -17,9 +17,9 @@ mod theme;
 pub(crate) mod topology;
 mod widgets;
 
-use crate::permission::CliPermission;
 pub(crate) use app::{App, DevFocus, LogEntry, Mode, ToastKind, View};
 pub use background::dev_checkpoint_dir;
+pub use background::load_permissions_with_warning;
 pub(crate) use event::handle_event;
 pub(crate) use render::ui;
 
@@ -121,10 +121,13 @@ pub fn run_with_options(
 
     // 审计路径与非 TUI 路径（main.rs）统一到 data_dir 下，
     // 避免默认推导路径与 --data-dir 不一致导致查不到审计。
-    let perms = CliPermission::load_with_data_dir(&data_dir)
-        .unwrap_or_default()
-        .with_audit_path(data_dir.join("audit").join("permissions.jsonl"));
+    let (perms, perms_warning) = load_permissions_with_warning(&data_dir);
     let mut app = App::new(data_dir, bridge_address, http_address);
+    // 权限规则加载失败（损坏/不可读）时回退已在辅助函数内完成；告警经既有日志
+    // 通道呈现（--continue 失败同此先例），不触发 toast 避免遮挡启动画面。
+    if let Some(warning) = perms_warning {
+        app.add_log(LogEntry::Warn(warning));
+    }
 
     // 注册审批 broker（T2.2）：后台工具执行在 Ask 决策时向 TUI 请求放行。
     crate::approval::register();
@@ -178,7 +181,7 @@ pub fn run_with_options(
 fn run_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
-    perms: &CliPermission,
+    perms: &crate::permission::CliPermission,
     tick_rate: Duration,
 ) -> Result<()> {
     loop {

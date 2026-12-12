@@ -31,7 +31,8 @@ pub fn session_estimate_token_count(path: &Path, id: &str) -> ToolResult<u64> {
 /// Compressed messages are marked with `is_compressed = true` and original content
 /// is stored in `metadata` as `compressed_<idx>`.
 pub fn session_compress(path: &Path, id: &str, strategy: &CompressStrategy) -> ToolResult<Session> {
-    let mut store = SessionStore::load_or_empty(path);
+    // 写路径：严格加载，损坏文件拒绝覆盖（决策 B，见 types::SessionStore::load_strict）。
+    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)
@@ -141,15 +142,22 @@ pub fn session_load_checkpoint(path: &Path, session_id: &str) -> ToolResult<Sess
 ///
 /// 检查点文件不存在（含父路径不可达）视为成功；文件存在但删除失败
 /// （如路径被目录占用）真实返回 IO 错误，不得静默吞错。
+///
+/// 判定以 `remove_file` 结果的 `NotFound` 为准，不做 `exists` 预检：
+/// 预检与删除之间的 TOCTOU 窗口会把并发删除误报为清除失败。
+/// 父路径非目录（`NotADirectory`）同样属于「检查点必然不存在」，与
+/// 既有「父路径不可达视为成功」承诺一致，一并放行。
 pub fn session_clear_checkpoint(path: &Path, session_id: &str) -> ToolResult<()> {
     let db_dir =
         path.parent().ok_or_else(|| ToolError::TodoError("invalid session path".into()))?;
     let checkpoint_path = db_dir.join("checkpoints").join(format!("{session_id}.json"));
 
-    if checkpoint_path.exists() {
-        fs::remove_file(checkpoint_path).map_err(ToolError::Io)?;
+    match fs::remove_file(&checkpoint_path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => Ok(()),
+        Err(e) => Err(ToolError::Io(e)),
     }
-    Ok(())
 }
 
 /// Exports a session as a standalone JSON file.
@@ -413,7 +421,7 @@ pub fn session_import(path: &Path, input: &Path) -> ToolResult<Session> {
     let session: Session = serde_json::from_str(&content)
         .map_err(|e| ToolError::TodoError(format!("deserialize failed: {e}")))?;
 
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     store.sessions.insert(session.id.clone(), session.clone());
     store.save(path)?;
     Ok(session)
@@ -421,7 +429,7 @@ pub fn session_import(path: &Path, input: &Path) -> ToolResult<Session> {
 
 /// Create a new session with the given name.
 pub fn session_create(path: &Path, name: &str) -> ToolResult<Session> {
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     let id = format!("ses_{:x}", store.next_seq);
     store.next_seq += 1;
     let now = now_iso();
@@ -463,7 +471,7 @@ pub fn session_get(path: &Path, id: &str) -> ToolResult<Session> {
 
 /// Delete a session by ID.
 pub fn session_delete(path: &Path, id: &str) -> ToolResult<()> {
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     if store.sessions.remove(id).is_none() {
         return Err(ToolError::TodoError(format!("session not found: {id}")));
     }
@@ -502,7 +510,8 @@ pub fn session_add_message(
 ) -> ToolResult<Session> {
     // 不再 `let _` 吞错：清除失败在落盘前向上报错，语义干净（见函数文档）。
     session_clear_checkpoint(path, id)?;
-    let mut store = SessionStore::load_or_empty(path);
+    // 严格加载须在清除检查点后、落盘前：损坏时尚未写会话，仅旧检查点已清（见函数文档部分成功语义）。
+    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)
@@ -533,7 +542,7 @@ pub fn session_add_message(
 /// Fork a session — create a new session as a copy of an existing one.
 /// All messages from the original are preserved in the new session.
 pub fn session_fork(path: &Path, id: &str, new_name: &str) -> ToolResult<Session> {
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     let original = store
         .sessions
         .get(id)
@@ -579,7 +588,7 @@ pub fn session_continue_with_checkpoint(
     id: &str,
 ) -> ToolResult<SessionContinueResult> {
     let checkpoint = session_load_checkpoint(path, id).ok();
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)
@@ -595,7 +604,7 @@ pub fn session_continue_with_checkpoint(
 
 /// Undo the last message in a session — removes it and decrements message count.
 pub fn session_undo(path: &Path, id: &str) -> ToolResult<Session> {
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)
@@ -617,7 +626,7 @@ pub fn session_undo(path: &Path, id: &str) -> ToolResult<Session> {
 
 /// Update a session's name.
 pub fn session_rename(path: &Path, id: &str, name: &str) -> ToolResult<Session> {
-    let mut store = SessionStore::load_or_empty(path);
+    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)

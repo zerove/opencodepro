@@ -414,11 +414,51 @@ pub fn dev_checkpoint_dir(goal: &str) -> std::path::PathBuf {
     std::env::temp_dir().join("sisyphus_dev_agent").join(format!("{slug}-{digest:016x}"))
 }
 
+/// 统一权限加载（纯函数，可测）：加载规则、挂同目录审计路径；
+/// 加载失败（规则文件 JSON 损坏 / 未知 permission 取值 / 读失败）时回退为空规则
+/// （与此前 `unwrap_or_default()` 静默回退语义一致），但返回含路径与原始错误的
+/// 告警文案。无文件时 `load_with_data_dir` 本就返回 Ok 空规则，不产生告警。
+///
+/// 三处生产点共用本函数（`main.rs` 非 TUI 路径、`tui/mod.rs` TUI 主路径、
+/// 开发代理后台 `dev_permissions`），仅呈现通道不同。告警文案同时给出数据目录与
+/// 当前工作目录两个候选规则文件路径（`{err:#}` 的 anyhow 上下文链不携带具体文件
+/// 名，即便其包含路径也与两处候选一并给出，不丢信息）。
+pub fn load_permissions_with_warning(
+    data_dir: &std::path::Path,
+) -> (crate::permission::CliPermission, Option<String>) {
+    let data_file = data_dir.join(".sisyphus-permissions.json");
+    let cwd_file = std::path::PathBuf::from(".").join(".sisyphus-permissions.json");
+    match crate::permission::CliPermission::load_with_data_dir(data_dir) {
+        Ok(perms) => (
+            perms.with_audit_path(data_dir.join("audit").join("permissions.jsonl")),
+            None,
+        ),
+        Err(err) => (
+            crate::permission::CliPermission::default()
+                .with_audit_path(data_dir.join("audit").join("permissions.jsonl")),
+            Some(format!(
+                "权限规则加载失败，已回退为空规则（deny 等规则不生效）：{err:#}；候选规则文件：{}、{}",
+                data_file.display(),
+                cwd_file.display()
+            )),
+        ),
+    }
+}
+
 /// 开发代理权限构造（与主路径同口径）：优先数据目录规则文件并挂同目录审计路径。
+///
+/// 本函数在后台线程构造（`spawn_dev_agent`），其 `ask_tx` 通道仅有弹窗提醒
+/// （`DevAsk`）与结果回传（`DevResult`）两类消息，无日志通道（`BgOp::BridgeCmd`
+/// 属于其他 `spawn_*` 独立 oneshot，不经 `DevRunHandle`）。向两类既有消息硬塞告警
+/// 会污染弹窗触发或报告内容，故后台线程降级为 `eprintln!(warning:)`：同为
+/// bin 进程的 stderr，消息仍可见，只是 TUI 绘制期可能被 ratatui 覆盖（stderr 与
+/// stdout 共用同一终端时）。
 fn dev_permissions(data_dir: &std::path::Path) -> crate::permission::CliPermission {
-    crate::permission::CliPermission::load_with_data_dir(data_dir)
-        .unwrap_or_default()
-        .with_audit_path(data_dir.join("audit").join("permissions.jsonl"))
+    let (perms, warning) = load_permissions_with_warning(data_dir);
+    if let Some(warning) = warning {
+        eprintln!("warning: {warning}");
+    }
+    perms
 }
 
 /// 启动运行开发代理并返回格式化报告的后台任务。
@@ -1203,6 +1243,76 @@ mod dev_approver_tests {
             dir.join("audit").join("permissions.jsonl"),
             "无规则文件时审计路径仍应挂到数据目录下"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_permissions_with_warning_corrupt_json_falls_back_with_warning() {
+        let dir = temp_dir("perms-warn-corrupt");
+        let rules_file = dir.join(".sisyphus-permissions.json");
+        std::fs::write(&rules_file, "{ this is not valid json [").expect("写入坏 JSON");
+        let (perms, warning) = load_permissions_with_warning(&dir);
+        assert_eq!(
+            perms.rule_count(),
+            0,
+            "坏 JSON 时应回退为空规则（回退语义不变）"
+        );
+        assert_eq!(
+            perms.audit_path(),
+            dir.join("audit").join("permissions.jsonl"),
+            "回退时审计路径仍应挂到数据目录下"
+        );
+        let warning = warning.expect("坏 JSON 应产生告警");
+        assert!(
+            warning.contains(&rules_file.display().to_string()),
+            "告警文案应含规则文件路径，实际：{warning}"
+        );
+        assert!(
+            warning.contains("Failed to parse permission config"),
+            "告警文案应含原始错误关键字（anyhow 上下文），实际：{warning}"
+        );
+        assert!(
+            warning.contains("已回退"),
+            "告警文案应说明回退语义，实际：{warning}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_permissions_with_warning_valid_rules_no_warning() {
+        let dir = temp_dir("perms-warn-valid");
+        std::fs::write(
+            dir.join(".sisyphus-permissions.json"),
+            r#"[{"pattern":"builtin:bash_exec","permission":"deny"}]"#,
+        )
+        .expect("写入合法规则文件");
+        let (perms, warning) = load_permissions_with_warning(&dir);
+        assert!(warning.is_none(), "合法规则不应产生告警，实际：{warning:?}");
+        assert_eq!(perms.rule_count(), 1, "应读到一条规则");
+        assert_eq!(
+            perms.check("builtin:bash_exec"),
+            Some(false),
+            "deny 规则应生效（拒绝该工具）"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_permissions_with_warning_missing_file_no_warning() {
+        // 前提：两处候选（数据目录与当前工作目录）皆不存在时 load_with_data_dir
+        // 返回 Ok 空规则，不得误报。若当前工作目录恰存在同名文件，本用例前提失效。
+        let cwd_file = std::path::PathBuf::from(".").join(".sisyphus-permissions.json");
+        if cwd_file.exists() {
+            eprintln!("跳过：当前工作目录存在 .sisyphus-permissions.json，前提不成立");
+            return;
+        }
+        let dir = temp_dir("perms-warn-missing");
+        let (perms, warning) = load_permissions_with_warning(&dir);
+        assert!(
+            warning.is_none(),
+            "无规则文件时不应产生告警，实际：{warning:?}"
+        );
+        assert_eq!(perms.rule_count(), 0, "无规则文件时应为空规则");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

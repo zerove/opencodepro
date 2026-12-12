@@ -99,9 +99,13 @@ async fn main() -> Result<()> {
     // 确保数据目录存在
     std::fs::create_dir_all(&data_dir)?;
 
-    let cli_perms = sisyphus_cli::permission::CliPermission::load_with_data_dir(&data_dir)
-        .unwrap_or_default()
-        .with_audit_path(data_dir.join("audit").join("permissions.jsonl"));
+    // 权限规则加载失败时回退为空规则（语义不变），但须告警：用户以为 deny 规则
+    // 生效实际已失效，静默回退会具欺骗性。bin 入口用 eprintln!（permission.rs
+    // 审计写入失败同此先例）。
+    let (cli_perms, perms_warning) = sisyphus_cli::tui::load_permissions_with_warning(&data_dir);
+    if let Some(warning) = perms_warning {
+        eprintln!("warning: {warning}");
+    }
 
     let todo_db = data_dir.join("todos.json");
     let session_db = data_dir.join("sessions.json");

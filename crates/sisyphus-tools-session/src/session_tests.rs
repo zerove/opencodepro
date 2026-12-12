@@ -383,6 +383,40 @@ fn test_save_checkpoint_missing_session_errors_and_writes_nothing() {
     assert!(session_load_checkpoint(&path, "ghost").is_err());
 }
 
+// 无预检删除（第七批）：不存在的检查点清除必须 Ok（delete 结果 NotFound 放行）；
+// 已存在的文件清除后 load 为 Err。竞态本身不可单测注入，窗口由构造消除。
+#[test]
+fn test_clear_checkpoint_missing_ok_and_existing_removed() {
+    use std::collections::HashMap;
+    let (_d, path) = fresh_db();
+    let s = session_create(&path, "cp-clear-missing").unwrap();
+
+    // 从未保存过检查点：清除 Ok，不得误报清除失败。
+    session_clear_checkpoint(&path, &s.id).unwrap();
+    session_clear_checkpoint(&path, &s.id).unwrap();
+    assert!(session_load_checkpoint(&path, &s.id).is_err());
+
+    // 保存后清除：文件真被删，load 为 Err；重复清除仍 Ok。
+    session_save_checkpoint(&path, &s.id, HashMap::new()).unwrap();
+    assert!(session_load_checkpoint(&path, &s.id).is_ok());
+    session_clear_checkpoint(&path, &s.id).unwrap();
+    assert!(session_load_checkpoint(&path, &s.id).is_err());
+    session_clear_checkpoint(&path, &s.id).unwrap();
+}
+
+// 目录占用检查点路径：非 NotFound 错误真实上抛（与第六批 add_message 短路语义同源）。
+#[test]
+fn test_clear_checkpoint_directory_occupied_errors() {
+    let (d, path) = fresh_db();
+    let s = session_create(&path, "cp-clear-isdir").unwrap();
+
+    let checkpoint_dir = d.path().join("checkpoints");
+    std::fs::create_dir_all(checkpoint_dir.join(format!("{}.json", s.id))).unwrap();
+
+    let result = session_clear_checkpoint(&path, &s.id);
+    assert!(result.is_err(), "路径被目录占用时清除必须真实报错");
+}
+
 #[test]
 fn test_session_export_import() {
     let (d1, path1) = fresh_db();
