@@ -13,8 +13,19 @@ pub mod security;
 
 #[cfg(test)]
 mod unit_tests {
+    use super::*;
+
     #[test]
-    fn test_llm_tools_placeholder() {
-        // Placeholder test for the crate
+    fn test_meta_learner_starts_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let storage = dir.path().join("meta").to_string_lossy().into_owned();
+        let learner = MetaLearner::new(&storage);
+        assert!(learner.all_samples().is_empty());
+        assert!(learner.list_strategies().is_empty());
+        let stats = learner.strategy_stats("never-used");
+        assert_eq!(stats.total_uses, 0);
+        assert_eq!(stats.successes, 0);
+        assert_eq!(stats.failures, 0);
+        assert_eq!(stats.success_rate, 0.0);
     }
 }

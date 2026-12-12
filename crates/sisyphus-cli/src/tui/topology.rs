@@ -7,6 +7,9 @@ use ratatui::{
 };
 
 /// 拓扑节点结构
+// 死代码标记理由：本文件为可视化面板的完整数据模型，字段按面板渲染与
+//   后续接线预留（置信度、令牌用量、耗时等由上层填充）；保留以便面板
+//   接线时直接使用，新增字段时同样登记理由。
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub struct TopologyNode {
@@ -21,6 +24,7 @@ pub struct TopologyNode {
     pub duration_ms: u64,   // 新新增：执行耗时 (ms)
 }
 
+// 死代码标记理由：与 TopologyNode 同步保留的状态枚举，面板接线时使用。
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 pub enum NodeStatus {

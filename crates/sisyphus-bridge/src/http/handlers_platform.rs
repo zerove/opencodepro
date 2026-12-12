@@ -14,6 +14,10 @@ use sisyphus_types::StateStore;
 use std::collections::HashMap;
 use tracing::instrument;
 
+fn error_response(status: StatusCode, message: impl Into<String>) -> axum::response::Response {
+    (status, Json(serde_json::json!({"error": message.into()}))).into_response()
+}
+
 // ── /api/state ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -43,13 +47,7 @@ pub(super) async fn get_state_handler(
 
     let keys = match store.list_keys_with_prefix(Some(&project_id), "").await {
         Ok(k) => k,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({"error": e.to_string()})),
-            )
-                .into_response()
-        },
+        Err(e) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
 
     let mut entries = Vec::with_capacity(keys.len());
@@ -72,16 +70,8 @@ pub(super) async fn get_state_key_handler(
 
     match store.get_state_json(&project_id, &key).await {
         Ok(Some(value)) => (StatusCode::OK, Json(StateEntry { key, value })).into_response(),
-        Ok(None) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error": "not found"})),
-        )
-            .into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": e.to_string()})),
-        )
-            .into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "not found"),
+        Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -96,11 +86,7 @@ pub(super) async fn put_state_key_handler(
 
     match store.set_state_json(&project_id, &key, body.value).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": e.to_string()})),
-        )
-            .into_response(),
+        Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
@@ -130,29 +116,18 @@ pub(super) async fn vector_search_handler(
     Json(body): Json<VectorSearchBody>,
 ) -> impl IntoResponse {
     if body.query.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error": "query must not be empty"})),
-        )
-            .into_response();
+        return error_response(StatusCode::BAD_REQUEST, "query must not be empty");
     }
 
     let embedding = match state.bridge.embedding_client.embed(&body.query).await {
         Ok(v) if !v.is_empty() => v,
         Ok(_) => {
-            return (
+            return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({"error": "embedding provider returned an empty vector"})),
+                "embedding provider returned an empty vector",
             )
-                .into_response()
         },
-        Err(e) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(serde_json::json!({"error": e.to_string()})),
-            )
-                .into_response()
-        },
+        Err(e) => return error_response(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     };
 
     let top_k = body.top_k.clamp(1, 100);
@@ -168,11 +143,7 @@ pub(super) async fn vector_search_handler(
                 .collect();
             (StatusCode::OK, Json(out)).into_response()
         },
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error": e.to_string()})),
-        )
-            .into_response(),
+        Err(e) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 

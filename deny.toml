@@ -136,6 +136,33 @@ skip = [
     # h2: 0.3.x (reqwest 0.11 legacy) vs 0.4.x (modern)
     { name = "h2", version = "0.3" },
     { name = "h2", version = "0.4" },
+    # reqwest: 0.11 经 jsonschema→eval-runner、0.12 主线、0.13 经 opentelemetry→bridge；
+    # 跟踪 eval-runner 升级到 0.12 后可移除 0.11 登记
+    { name = "reqwest", version = "0.11" },
+    { name = "reqwest", version = "0.12" },
+    { name = "reqwest", version = "0.13" },
+    # unicode-width: 0.1 经 ratatui、0.2 经 wasmtime 工具链
+    { name = "unicode-width", version = "0.1" },
+    { name = "unicode-width", version = "0.2" },
+    # bit-set/bit-vec: 新旧两代经不同图与解析依赖引入（0.5/0.6 与 0.8）
+    { name = "bit-set", version = "0.5" },
+    { name = "bit-set", version = "0.8" },
+    { name = "bit-vec", version = "0.6" },
+    { name = "bit-vec", version = "0.8" },
+    # nom: 7.x 与 8.x 经不同解析依赖引入
+    { name = "nom", version = "7" },
+    { name = "nom", version = "8" },
+    # prost-types: 0.13 与 0.14 经不同 tonic/prost 代际引入
+    { name = "prost-types", version = "0.13" },
+    { name = "prost-types", version = "0.14" },
+    # quick-error: 1.x 与 2.x 经不同旧依赖引入
+    { name = "quick-error", version = "1" },
+    { name = "quick-error", version = "2" },
+    # rand / rand_xoshiro: 0.9 与 0.10（主线已升 0.10）经不同依赖代际引入
+    { name = "rand", version = "0.9" },
+    { name = "rand", version = "0.10" },
+    { name = "rand_xoshiro", version = "0.6" },
+    { name = "rand_xoshiro", version = "0.7" },
 ]
 skip-tree = [
     # wasmtime and its many deps

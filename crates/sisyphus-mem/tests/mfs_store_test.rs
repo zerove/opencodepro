@@ -216,3 +216,34 @@ async fn experience_keys_after_is_keyset_ordered_and_bounded() {
         "limit=0 不应返回任何键"
     );
 }
+
+/// 规模探针：状态端点以空前缀列全项目键，n 个键下每键再逐个读取的耗时。
+/// 只打印不设阈值；默认忽略，仅手动运行（`-- --ignored --nocapture`）观察拐点。
+#[tokio::test]
+#[ignore = "耗时基准，按需手动运行；绝对值随机器而变，不适合 CI 断言"]
+async fn probe_state_listing_scales_with_project_keys() {
+    let store = MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+        .await
+        .expect("Failed to create store");
+    let mut written = 0usize;
+    for target in [10usize, 100, 1000, 5000] {
+        for i in written..target {
+            store
+                .set_state_json(PROJECT_ID, &format!("probe.{i}"), json!("v"))
+                .await
+                .expect("写入探针状态必须成功");
+        }
+        written = target;
+        store.flush().await.expect("落盘必须成功");
+        let started = std::time::Instant::now();
+        let keys = store.list_keys_with_prefix(Some(PROJECT_ID), "").await.expect("列键必须成功");
+        let mut entries = 0usize;
+        for key in &keys {
+            if store.get_state_json(PROJECT_ID, key).await.expect("读值必须成功").is_some() {
+                entries += 1;
+            }
+        }
+        println!("state_listing n={target} elapsed={:?}", started.elapsed());
+        assert_eq!(entries, target);
+    }
+}

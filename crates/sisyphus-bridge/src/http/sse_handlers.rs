@@ -907,7 +907,8 @@ fn inject_broadcast_dimensions(
 // 字段豁免说明：`event_type` / `payload` 已被 broadcast_event_handler 使用；
 //   `project_id` / `sop_id` / `session_id` 经 inject_broadcast_dimensions
 //   写入事件 payload，参与 `?project_id=` / `?sop_id=` / `?session_id=`
-//   三维服务端过滤。
+//   三维服务端过滤。serde 按字段名反序列化，编译器静态看不见字段读取，
+//   故保留 `#[allow(dead_code)]` 并在此登记理由（与项目规范一致）。
 #[allow(dead_code)]
 pub struct BroadcastEventRequest {
     /// 事件类型。**已生效**

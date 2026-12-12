@@ -121,3 +121,49 @@ impl SkillStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod scale_probe_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn make_bundle(id: String) -> SkillBundle {
+        SkillBundle::new(
+            SkillMetadata {
+                id,
+                name: "probe".to_string(),
+                version: "0.1.0".to_string(),
+                author: "probe".to_string(),
+                description: "规模探针".to_string(),
+                tags: vec!["probe".to_string()],
+                created_at: 0,
+            },
+            sisyphus_types::graph::SOPGraphConfig {
+                nodes: vec![],
+                edges: vec![],
+            },
+        )
+    }
+
+    /// 规模探针：n 个技能包下 `list` 全量解析完整包的耗时，只打印不设阈值。
+    /// 默认忽略，仅手动运行（`-- --ignored --nocapture`）观察拐点。
+    #[tokio::test]
+    #[ignore = "耗时基准，按需手动运行；绝对值随机器而变，不适合 CI 断言"]
+    async fn probe_list_scales_with_installed_count() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.expect("内存池必须连接成功");
+        let store = SkillStore::new(pool).await.expect("技能存储必须初始化");
+        for n in [1usize, 10, 50, 200, 1000] {
+            let before = store.list().await.expect("列表必须成功").len();
+            for i in before..n {
+                store
+                    .install(make_bundle(format!("probe-{i}")))
+                    .await
+                    .expect("安装探针技能必须成功");
+            }
+            let started = Instant::now();
+            let listed = store.list().await.expect("列表必须成功");
+            assert_eq!(listed.len(), n);
+            println!("skill_list n={n} elapsed={:?}", started.elapsed());
+        }
+    }
+}

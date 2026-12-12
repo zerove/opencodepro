@@ -426,4 +426,43 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// 规模探针：已有 n 条时再追加一条的耗时（整文件重写代价），只打印不设阈值。
+    /// 默认忽略，仅手动运行（`-- --ignored --nocapture`）观察拐点。
+    #[tokio::test]
+    #[ignore = "耗时基准，按需手动运行；绝对值随机器而变，不适合 CI 断言"]
+    async fn probe_append_scales_with_existing_count() {
+        let dir = unique_temp_dir();
+        let store = FeedbackStore::new(&dir);
+        let mut appended = 0usize;
+        for target in [1usize, 10, 50, 200, 1000] {
+            for i in appended..target {
+                store
+                    .save_feedback(sample_feedback(
+                        "probe",
+                        &format!("req-{i}"),
+                        "out",
+                        "corr",
+                        vec![],
+                    ))
+                    .await
+                    .expect("追加探针反馈必须成功");
+            }
+            appended = target;
+            let started = std::time::Instant::now();
+            store
+                .save_feedback(sample_feedback("probe", "req-probe", "out", "corr", vec![]))
+                .await
+                .expect("追加探针反馈必须成功");
+            println!(
+                "feedback_append_existing={target} elapsed={:?}",
+                started.elapsed()
+            );
+            appended += 1;
+            let expected = appended;
+            let loaded = store.load_all_for_agent("probe").await.expect("加载必须成功");
+            assert_eq!(loaded.len(), expected);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
