@@ -1,6 +1,9 @@
 # 重复实现基线（AST 指纹分组，scripts/dup_scan 经 sisyphus-audit dup-scan 维护）。
 # 只减不增：收敛一处重复后运行 `make audit-dup-scan-update` 重生成本文件；
 # 新增条目等于承认漂移，必须在提交说明里给出收敛计划。
+# 正当重复保留说明：`tui::theme::Theme::dark/light` 是两套完整色彩表，
+# 十六个字段全部不同，合并为参数表只会把重复藏进数据里、降低直读性，
+# 因此按正当重复长期保留，不做结构收敛。
 crates/sisyphus-cli/src/tui/theme.rs::dark
 crates/sisyphus-cli/src/tui/theme.rs::light
 crates/sisyphus-core/src/tests.rs::test_execute_goal_blocks_when_critical_flaws_persist

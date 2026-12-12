@@ -257,18 +257,37 @@ fn load_baseline(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-fn baseline_lines(groups: &[DupGroup]) -> String {
+fn baseline_header(existing: &str) -> String {
+    let mut header = String::new();
+    for line in existing.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !trimmed.starts_with('#') {
+            break;
+        }
+        header.push_str(line.trim_end());
+        header.push('\n');
+    }
+    if header.is_empty() {
+        header.push_str(
+            "# 重复实现基线（AST 指纹分组，scripts/dup_scan 经 sisyphus-audit dup-scan 维护）。\n\
+             # 只减不增：收敛一处重复后运行 `make audit-dup-scan-update` 重生成本文件；\n\
+             # 新增条目等于承认漂移，必须在提交说明里给出收敛计划。\n",
+        );
+    }
+    header
+}
+
+fn baseline_lines(groups: &[DupGroup], existing: &str) -> String {
     let mut ids: Vec<String> =
         groups.iter().flat_map(|g| g.members.iter().map(|m| m.id.clone())).collect();
     ids.sort();
     // 同文件同名多 impl（如 collaboration 四个 struct 各一份 save）会产出重复 id 行，
     // 基线是集合语义，落盘去重避免 ratchet 计数漂移。
     ids.dedup();
-    let mut out = String::from(
-        "# 重复实现基线（AST 指纹分组，scripts/dup_scan 经 sisyphus-audit dup-scan 维护）。\n\
-         # 只减不增：收敛一处重复后运行 `make audit-dup-scan-update` 重生成本文件；\n\
-         # 新增条目等于承认漂移，必须在提交说明里给出收敛计划。\n",
-    );
+    let mut out = baseline_header(existing);
     for id in ids {
         out.push_str(&id);
         out.push('\n');
@@ -354,7 +373,8 @@ pub fn audit_dup_scan(do_self_check: bool, json: bool, update_baseline: bool) ->
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        std::fs::write(&path, baseline_lines(&groups))?;
+        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        std::fs::write(&path, baseline_lines(&groups, &existing))?;
         let members: usize = groups.iter().map(|g| g.members.len()).sum();
         println!(
             "✅ 基线已更新：{} 组重复、{} 个成员登记在 {}",
@@ -476,5 +496,25 @@ mod tests {
         normalize(&a, &mut na);
         normalize(&b, &mut nb);
         assert_eq!(na, nb);
+    }
+
+    #[test]
+    fn baseline_header_preserves_existing_comments() {
+        let existing = "# 自定义说明一\n# 自定义说明二\nmember.rs::f\n";
+        assert_eq!(
+            baseline_header(existing),
+            "# 自定义说明一\n# 自定义说明二\n"
+        );
+        let fallback = baseline_header("");
+        assert!(fallback.contains("只减不增"), "空基线应补默认头部说明");
+        let member_first = baseline_header("member.rs::f\n# 后置注释\n");
+        assert!(
+            member_first.contains("只减不增"),
+            "首行为成员时应补默认头部说明"
+        );
+        assert!(
+            !member_first.contains("后置注释"),
+            "成员行之后的注释不应被提升为头部"
+        );
     }
 }
