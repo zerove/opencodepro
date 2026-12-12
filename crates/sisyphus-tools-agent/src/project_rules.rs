@@ -38,12 +38,25 @@ pub fn load_project_rules(root: &Path) -> ProjectRules {
             match std::fs::read_to_string(candidate) {
                 Ok(content) => {
                     let agents = parse_agents_md(&content);
+                    if agents.is_empty() && !content.trim().is_empty() {
+                        tracing::warn!(
+                            path = %candidate.display(),
+                            "project rules file parsed to zero agents despite non-empty content (no `## agent:` entries matched)"
+                        );
+                    }
                     return ProjectRules {
                         source: Some(candidate.to_string_lossy().to_string()),
                         agents,
                     };
                 },
-                Err(_) => continue,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %candidate.display(),
+                        error = %e,
+                        "failed to read project rules file; trying next candidate"
+                    );
+                    continue;
+                },
             }
         }
     }
@@ -320,6 +333,29 @@ Local development helper.
         assert_eq!(rules.agents.len(), 1);
         assert_eq!(rules.agents[0].agent_id, "local-dev");
         assert_eq!(rules.agents[0].tool_prefixes, vec!["bash/", "file/"]);
+    }
+
+    #[test]
+    fn test_load_project_rules_unreadable_candidate_returns_empty() {
+        // Directory in place of AGENTS.md makes read_to_string fail
+        // (EISDIR); loader must warn, fall through candidates, and
+        // return the empty rules without panicking.
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(dir.path().join("AGENTS.md")).unwrap();
+        let rules = load_project_rules(dir.path());
+        assert!(rules.source.is_none());
+        assert!(rules.agents.is_empty());
+    }
+
+    #[test]
+    fn test_load_project_rules_nonempty_without_agents_keeps_source() {
+        // Non-empty content with no `## agent:` entries: source is
+        // still recorded, agents stay empty (warn path, no panic).
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("AGENTS.md"), "# Plain doc\nNo agents.\n").unwrap();
+        let rules = load_project_rules(dir.path());
+        assert!(rules.source.is_some());
+        assert!(rules.agents.is_empty());
     }
 
     #[test]

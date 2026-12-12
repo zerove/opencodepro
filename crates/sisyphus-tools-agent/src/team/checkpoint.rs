@@ -187,19 +187,62 @@ impl TeamCheckpoint {
         }
     }
 
-    /// 保存到 JSON 文件。
+    /// 保存到 JSON 文件（原子写：同目录临时文件写完后 rename 覆盖，避免崩溃半截）。
+    ///
+    /// 父目录创建语义与原直写一致：不创建父目录，父目录不存在时返回 io 错误。
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        std::fs::write(path, bytes)
+        let path = path.as_ref();
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("failed to serialize checkpoint for {}: {e}", path.display()),
+            )
+        })?;
+        write_bytes_atomically(path, &bytes)
     }
 
     /// 从 JSON 文件加载。
     pub fn load_from_file(path: impl AsRef<Path>) -> std::io::Result<Self> {
-        let bytes = std::fs::read(path)?;
-        serde_json::from_slice(&bytes)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("failed to read checkpoint {}: {e}", path.display()),
+            )
+        })?;
+        serde_json::from_slice(&bytes).map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("failed to parse checkpoint {}: {e}", path.display()),
+            )
+        })
     }
+}
+
+/// 同目录临时文件（进程 id + 纳秒时间戳）写满后 rename 覆盖目标。
+/// 失败清理临时文件；Windows 上目标被占用导致 rename 失败时降级直写保功能。
+/// 不创建父目录（与改前 `fs::write` 语义一致）。
+fn write_bytes_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut tmp_name = path.file_name().map(|name| name.to_os_string()).unwrap_or_default();
+    tmp_name.push(format!(".tmp-{}-{stamp}", std::process::id()));
+    let tmp_path = path.with_file_name(tmp_name);
+
+    if let Err(err) = std::fs::write(&tmp_path, bytes) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        if cfg!(windows) {
+            return std::fs::write(path, bytes);
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 fn now_ms() -> u128 {
@@ -333,5 +376,69 @@ mod tests {
         let filtered = resume.without_workspace_impact_failures();
         let ids: Vec<_> = filtered.completed_results.iter().map(|r| r.task_id.as_str()).collect();
         assert_eq!(ids, vec!["t1", "t3"]);
+    }
+
+    fn sample_checkpoint(goal_id: &str) -> TeamCheckpoint {
+        let ctx = TeamContext::new();
+        TeamCheckpoint::from_state(
+            goal_id,
+            sample_plan(),
+            vec![TaskResult {
+                task_id: "t1".into(),
+                agent_id: "metis".into(),
+                success: true,
+                output: Some(json!({"ok": true})),
+                error: None,
+                duration_ms: 10,
+            }],
+            ConflictStats::default(),
+            &ctx,
+            0,
+        )
+    }
+
+    #[test]
+    fn checkpoint_save_load_round_trip_overwrite_no_temp_residue() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("ckpt.json");
+
+        let ckpt = sample_checkpoint("g1");
+        ckpt.save_to_file(&path).expect("save");
+        let loaded = TeamCheckpoint::load_from_file(&path).expect("load");
+        assert_eq!(
+            serde_json::to_value(&loaded).expect("loaded json"),
+            serde_json::to_value(&ckpt).expect("ckpt json")
+        );
+
+        // 重复保存覆盖旧值。
+        let ckpt2 = sample_checkpoint("g2");
+        ckpt2.save_to_file(&path).expect("overwrite save");
+        let loaded2 = TeamCheckpoint::load_from_file(&path).expect("load after overwrite");
+        assert_eq!(loaded2.goal_id, "g2");
+        assert_eq!(
+            serde_json::to_value(&loaded2).expect("loaded2 json"),
+            serde_json::to_value(&ckpt2).expect("ckpt2 json")
+        );
+
+        // 无临时残留：目录内仅目标文件，文件名不含 .tmp-。
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["ckpt.json".to_string()], "{entries:?}");
+    }
+
+    #[test]
+    fn checkpoint_load_parse_error_includes_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("broken.json");
+        std::fs::write(&path, b"{not json").expect("write broken");
+        let err = TeamCheckpoint::load_from_file(&path).expect_err("parse should fail");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            err.to_string().contains(&path.display().to_string()),
+            "错误信息应含路径 {path:?}: {err}"
+        );
     }
 }

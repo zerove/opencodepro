@@ -1,7 +1,13 @@
 use serde::{Deserialize, Serialize};
 use sisyphus_tools_core::ToolResult;
 use sisyphus_tools_llm::metis::LlmClient;
+#[cfg(not(windows))]
+use std::io::Write as _;
+#[cfg(not(windows))]
+use std::path::Path;
 use std::sync::Arc;
+#[cfg(not(windows))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A generated test with metadata.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,8 +262,46 @@ Function to test:
 
         content.push_str("}\n");
 
-        std::fs::write(output_file, content).map_err(sisyphus_tools_core::ToolError::Io)?;
+        Self::atomic_write(output_file, &content)
+    }
 
+    /// 原子写：同目录临时文件写完后 rename 覆盖目标，失败清理临时文件。
+    /// 父目录缺失时与直写一样由创建临时文件报错，不自动建目录。
+    /// Windows 上 rename 不覆盖已存在目标，故降级直写。
+    fn atomic_write(output_file: &str, content: &str) -> ToolResult<()> {
+        #[cfg(windows)]
+        {
+            std::fs::write(output_file, content).map_err(sisyphus_tools_core::ToolError::Io)?;
+        }
+        #[cfg(not(windows))]
+        {
+            let output = Path::new(output_file);
+            let file_name = output
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "generated_tests".to_string());
+            let nanos =
+                SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let tmp_name = format!("{file_name}.tmp-{}-{nanos}", std::process::id());
+            let tmp_path = match output.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+                _ => Path::new(&tmp_name).to_path_buf(),
+            };
+
+            let write_result = (|| -> std::io::Result<()> {
+                let mut file =
+                    std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
+                file.write_all(content.as_bytes())?;
+                file.sync_all()?;
+                drop(file);
+                std::fs::rename(&tmp_path, output)
+            })();
+
+            if let Err(e) = write_result {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(sisyphus_tools_core::ToolError::Io(e));
+            }
+        }
         Ok(())
     }
 
@@ -414,6 +458,47 @@ fn hidden() {}
         let content = std::fs::read_to_string(&out_path).unwrap();
         assert!(content.contains("test_example"));
         assert!(content.contains("generated_tests"));
+    }
+
+    #[test]
+    fn test_write_tests_atomic_no_residue_and_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let out_path = dir.path().join("generated_test.rs");
+        let out_str = out_path.to_str().unwrap();
+
+        let first = vec![GeneratedTest {
+            fn_name: "first".into(),
+            test_code: "    #[test]\n    fn test_first_marker() { assert!(true); }\n".into(),
+            coverage_estimate: 0.5,
+        }];
+        TestGenerator::write_tests(&first, out_str).unwrap();
+        let content = std::fs::read_to_string(&out_path).unwrap();
+        assert!(content.contains("test_first_marker"));
+        assert!(content.contains("generated_tests"));
+
+        // 无临时残留：目录内仅目标文件。
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["generated_test.rs".to_string()]);
+        assert!(!entries.iter().any(|n| n.contains(".tmp-")));
+
+        // 重复写覆盖：新内容替换旧内容，且仍无残留。
+        let second = vec![GeneratedTest {
+            fn_name: "second".into(),
+            test_code: "    #[test]\n    fn test_second_marker() { assert!(true); }\n".into(),
+            coverage_estimate: 0.6,
+        }];
+        TestGenerator::write_tests(&second, out_str).unwrap();
+        let content2 = std::fs::read_to_string(&out_path).unwrap();
+        assert!(content2.contains("test_second_marker"));
+        assert!(!content2.contains("test_first_marker"));
+        let entries2: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries2, vec!["generated_test.rs".to_string()]);
     }
 
     #[tokio::test]
