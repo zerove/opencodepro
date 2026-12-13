@@ -447,7 +447,17 @@ impl TeamOrchestrator {
                     .collect();
 
                 let orchestrator = WorkOrchestrator::new(wave.len());
-                let reports = orchestrator.run_all(units).await.unwrap_or_default();
+                let reports = match orchestrator.run_all(units).await {
+                    Ok(reports) => reports,
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %error,
+                            wave_len = wave.len(),
+                            "WorkOrchestrator::run_all failed; falling back to empty reports (whole wave loses results)"
+                        );
+                        Vec::new()
+                    },
+                };
 
                 for (i, report) in reports.iter().enumerate() {
                     let task = wave[i];

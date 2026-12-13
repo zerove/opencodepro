@@ -401,10 +401,21 @@ pub fn audit_dup_scan(do_self_check: bool, json: bool, update_baseline: bool) ->
 
     if update_baseline {
         let path = root.join(BASELINE_REL);
+        // edition 2021 不支持 let 链折叠，嵌套条件为有意写法。
+        #[allow(clippy::collapsible_if)]
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                eprintln!("建立基线目录失败 {}: {e}", parent.display());
+            }
         }
-        let existing = std::fs::read_to_string(&path).unwrap_or_default();
+        let existing = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                eprintln!("读取失败 {}: {e}", path.display());
+                String::new()
+            },
+        };
         write_atomic(&path, baseline_lines(&groups, &existing).as_bytes())?;
         let members: usize = groups.iter().map(|g| g.members.len()).sum();
         println!(

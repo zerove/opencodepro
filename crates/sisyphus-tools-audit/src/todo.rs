@@ -136,7 +136,17 @@ fn truncate(s: &str, max: usize) -> String {
 pub fn parse_todo(path: &Path) -> AnyResult<Vec<TodoItem>> {
     let mut items = Vec::new();
     let mut heading = String::new();
-    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!(
+                "警告：读取 TODO 文件失败 {}: {e}，本次按空条目处理",
+                path.display()
+            );
+            String::new()
+        },
+    };
     for (idx, line) in content.lines().enumerate() {
         let lineno = idx + 1;
         if let Some(h) = HEADING_RE_COMPILED.captures(line) {
@@ -190,7 +200,18 @@ pub fn load_baseline(path: &Path) -> AnyResult<BTreeSet<String>> {
     if !path.exists() {
         return Ok(entries);
     }
-    for line in std::fs::read_to_string(path).unwrap_or_default().lines() {
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!(
+                "警告：读取基线文件失败 {}: {e}，本次按空集处理",
+                path.display()
+            );
+            String::new()
+        },
+    };
+    for line in content.lines() {
         let s = line.trim();
         if s.is_empty() || s.starts_with('#') {
             continue;
@@ -392,7 +413,16 @@ pub fn resolve_test(
     let owning: Vec<&PathBuf> = candidates
         .iter()
         .filter(|p| {
-            let tests = parse_rust_tests(p).ok().unwrap_or_default();
+            let tests = match parse_rust_tests(p) {
+                Ok(tests) => tests,
+                Err(e) => {
+                    eprintln!(
+                        "警告：解析候选测试文件失败 {}: {e}，本次按无测试处理",
+                        p.display()
+                    );
+                    Default::default()
+                },
+            };
             tests.contains_key(name)
         })
         .copied()
@@ -433,7 +463,16 @@ pub fn resolve_test(
     }
 
     let owner = owning[0];
-    let tests = parse_rust_tests(owner).ok().unwrap_or_default();
+    let tests = match parse_rust_tests(owner) {
+        Ok(tests) => tests,
+        Err(e) => {
+            eprintln!(
+                "警告：解析候选测试文件失败 {}: {e}，本次按无测试处理",
+                owner.display()
+            );
+            Default::default()
+        },
+    };
     let meta = tests.get(name)?;
 
     if !meta.is_test {
@@ -1101,5 +1140,53 @@ mod tests {
         let missing_dest = root.join("不存在目录").join("todo_baseline.txt");
         assert!(write_text_atomically(&missing_dest, "不应落盘\n").is_err());
         assert_no_tmp_residue(root);
+    }
+
+    #[test]
+    fn parse_todo_missing_and_unreadable_return_empty_without_panic() {
+        let tmp = tempfile::tempdir().expect("创建临时目录失败");
+        let root = tmp.path();
+        // 缺失文件：静默回空（既有语义）。
+        let missing = root.join("不存在-TODO.md");
+        let items = parse_todo(&missing).expect("缺失 TODO 应回空不报错");
+        assert!(items.is_empty());
+        // 目录冒充 TODO 文件：非 NotFound 错误，回空不 panic（stderr 发声不入断言）。
+        let dir_as_todo = root.join("假TODO.md");
+        std::fs::create_dir_all(&dir_as_todo).expect("创建冒充目录失败");
+        let items = parse_todo(&dir_as_todo).expect("不可读 TODO 应回空不报错");
+        assert!(items.is_empty());
+    }
+
+    #[test]
+    fn parse_todo_valid_content_parses_items() {
+        let tmp = tempfile::tempdir().expect("创建临时目录失败");
+        let todo = tmp.path().join("TODO.md");
+        std::fs::write(&todo, "## 章节\n- [x] 已完成事项\n- [ ] 未完成事项\n")
+            .expect("写入 TODO 失败");
+        let items = parse_todo(&todo).expect("合法 TODO 解析失败");
+        assert_eq!(items.len(), 2);
+        assert!(items[0].checked);
+        assert_eq!(items[0].text, "已完成事项");
+        assert_eq!(items[0].heading, "章节");
+        assert!(!items[1].checked);
+    }
+
+    #[test]
+    fn load_baseline_missing_existing_and_unreadable() {
+        let tmp = tempfile::tempdir().expect("创建临时目录失败");
+        let root = tmp.path();
+        // 缺失：空集。
+        let missing = root.join("不存在-baseline.txt");
+        assert!(load_baseline(&missing).expect("缺失基线应回空集").is_empty());
+        // 存在：正常读（忽略空行与注释）。
+        let baseline = root.join("todo_baseline.txt");
+        std::fs::write(&baseline, "# 注释\n条目一\n\n条目二\n").expect("写入基线失败");
+        let entries = load_baseline(&baseline).expect("正常基线读取失败");
+        assert_eq!(entries.len(), 2);
+        assert!(entries.contains("条目一") && entries.contains("条目二"));
+        // 目录冒充：非 NotFound，回空集不 panic。
+        let dir_as_baseline = root.join("假-baseline.txt");
+        std::fs::create_dir_all(&dir_as_baseline).expect("创建冒充目录失败");
+        assert!(load_baseline(&dir_as_baseline).expect("不可读基线应回空集").is_empty());
     }
 }

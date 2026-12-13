@@ -62,7 +62,15 @@ fn manifests(root: &Path) -> Vec<PathBuf> {
 }
 
 pub fn changelog_latest_version(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("CHANGELOG.md")).ok()?;
+    let path = root.join("CHANGELOG.md");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!("读取失败 {}: {e}", path.display());
+            return None;
+        },
+    };
     CHANGELOG_RE.captures(&text).map(|c| c[1].to_string())
 }
 
@@ -201,44 +209,86 @@ pub fn audit_tree(root: &Path) -> (Option<String>, Vec<VersionProblem>) {
     for manifest in &manifest_list {
         let rel =
             manifest.strip_prefix(root).unwrap_or(manifest).to_string_lossy().replace('\\', "/");
-        let text = std::fs::read_to_string(manifest).unwrap_or_default();
+        let text = match std::fs::read_to_string(manifest) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                eprintln!("读取失败 {rel}: {e}");
+                problems.push(VersionProblem {
+                    path: rel.clone(),
+                    line: 0,
+                    problem: format!("读取失败：{e}"),
+                });
+                continue;
+            },
+        };
         problems.extend(check_manifest_text(&text, &baseline, &rel));
     }
 
-    let agents = std::fs::read_to_string(root.join("AGENTS.md")).unwrap_or_default();
-    match AGENTS_RE.captures(&agents) {
-        None => problems.push(VersionProblem {
-            path: "AGENTS.md".to_string(),
-            line: 0,
-            problem: "未找到「全部 N 个 crate 当前都是 X.Y.Z」声明".to_string(),
-        }),
-        Some(cap) => {
-            let count: usize = cap[1].parse().unwrap_or(0);
-            let declared = &cap[2];
-            let ln = line_at(&agents, cap.get(0).map(|m| m.start()).unwrap_or(0));
-            if declared != baseline {
-                problems.push(VersionProblem {
-                    path: "AGENTS.md".to_string(),
-                    line: ln,
-                    problem: format!("声明 crate 版本 {declared}，基准 {baseline}"),
-                });
-            }
-            if count != manifest_list.len() {
-                problems.push(VersionProblem {
-                    path: "AGENTS.md".to_string(),
-                    line: ln,
-                    problem: format!(
-                        "声明 crate 数 {}，实际 manifest 数 {}",
-                        count,
-                        manifest_list.len()
-                    ),
-                });
-            }
+    let agents_path = root.join("AGENTS.md");
+    let mut agents_unreadable = false;
+    let agents = match std::fs::read_to_string(&agents_path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!("读取失败 {}: {e}", agents_path.display());
+            problems.push(VersionProblem {
+                path: "AGENTS.md".to_string(),
+                line: 0,
+                problem: format!("读取失败：{e}"),
+            });
+            agents_unreadable = true;
+            String::new()
         },
+    };
+    if !agents_unreadable {
+        match AGENTS_RE.captures(&agents) {
+            None => problems.push(VersionProblem {
+                path: "AGENTS.md".to_string(),
+                line: 0,
+                problem: "未找到「全部 N 个 crate 当前都是 X.Y.Z」声明".to_string(),
+            }),
+            Some(cap) => {
+                let count: usize = cap[1].parse().unwrap_or(0);
+                let declared = &cap[2];
+                let ln = line_at(&agents, cap.get(0).map(|m| m.start()).unwrap_or(0));
+                if declared != baseline {
+                    problems.push(VersionProblem {
+                        path: "AGENTS.md".to_string(),
+                        line: ln,
+                        problem: format!("声明 crate 版本 {declared}，基准 {baseline}"),
+                    });
+                }
+                if count != manifest_list.len() {
+                    problems.push(VersionProblem {
+                        path: "AGENTS.md".to_string(),
+                        line: ln,
+                        problem: format!(
+                            "声明 crate 数 {}，实际 manifest 数 {}",
+                            count,
+                            manifest_list.len()
+                        ),
+                    });
+                }
+            },
+        }
     }
 
     for (rel_path, kind) in DOC_DECLARATIONS {
-        let text = std::fs::read_to_string(root.join(rel_path)).unwrap_or_default();
+        let doc_path = root.join(rel_path);
+        let text = match std::fs::read_to_string(&doc_path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                eprintln!("读取失败 {}: {e}", doc_path.display());
+                problems.push(VersionProblem {
+                    path: rel_path.to_string(),
+                    line: 0,
+                    problem: format!("读取失败：{e}"),
+                });
+                continue;
+            },
+        };
         let pattern = if kind == "active" {
             &*ACTIVE_DEV_RE
         } else {
@@ -356,4 +406,40 @@ fn self_check_internal() -> Vec<String> {
 
 pub fn self_check() -> AnyResult<Vec<String>> {
     Ok(self_check_internal())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changelog_missing_returns_none() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert_eq!(changelog_latest_version(tmp.path()), None);
+    }
+
+    #[test]
+    fn changelog_directory_returns_none_without_panic() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir(tmp.path().join("CHANGELOG.md")).expect("create changelog dir");
+        assert_eq!(changelog_latest_version(tmp.path()), None);
+    }
+
+    #[test]
+    fn audit_tree_unreadable_manifest_reports_read_failure() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path();
+        std::fs::write(root.join("CHANGELOG.md"), "## [v1.2.3]\n").expect("write changelog");
+        let crate_dir = root.join("crates").join("bad");
+        std::fs::create_dir_all(&crate_dir).expect("create crate dir");
+        // manifests() 要求 is_file，故用无效 UTF-8 触发 read_to_string 失败。
+        std::fs::write(crate_dir.join("Cargo.toml"), [0xff_u8, 0xfe]).expect("write bad manifest");
+        let (_baseline, problems) = audit_tree(root);
+        assert!(
+            problems.iter().any(|p| p.path == "crates/bad/Cargo.toml"
+                && p.line == 0
+                && p.problem.contains("读取失败")),
+            "应产出读取失败问题，实际 problems={problems:?}"
+        );
+    }
 }

@@ -324,7 +324,13 @@ fn temp_log_path() -> PathBuf {
 }
 
 fn tail_of(path: &Path, max_lines: usize) -> String {
-    let raw = fs::read(path).unwrap_or_default();
+    let raw = match fs::read(path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), error = %error, "failed to read log tail; returning empty");
+            return String::new();
+        },
+    };
     let text = String::from_utf8_lossy(&raw);
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(max_lines);
@@ -673,5 +679,20 @@ mod tests {
         assert!(outcome.detail.contains("synthetic-wait-error"));
         assert_eq!(outcome.command.as_deref(), Some("echo hi"));
         assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn tail_of_missing_log_returns_empty_without_panic() {
+        let dir = TempDir::new().expect("tmpdir");
+        let missing = dir.path().join("nonexistent-verify.log");
+        assert_eq!(tail_of(&missing, 20), "");
+    }
+
+    #[test]
+    fn tail_of_existing_log_returns_tail_lines() {
+        let dir = TempDir::new().expect("tmpdir");
+        let log = dir.path().join("verify.log");
+        fs::write(&log, "line1\nline2\nline3\n").expect("write");
+        assert_eq!(tail_of(&log, 2), "line2\nline3");
     }
 }
