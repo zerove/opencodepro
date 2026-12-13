@@ -31,7 +31,9 @@ pub fn session_estimate_token_count(path: &Path, id: &str) -> ToolResult<u64> {
 /// Compressed messages are marked with `is_compressed = true` and original content
 /// is stored in `metadata` as `compressed_<idx>`.
 pub fn session_compress(path: &Path, id: &str, strategy: &CompressStrategy) -> ToolResult<Session> {
-    // 写路径：严格加载，损坏文件拒绝覆盖（决策 B，见 types::SessionStore::load_strict）。
+    // 写路径：持存储锁串行化 load-modify-save 窗口（原子写只防半截文件，
+    // 跨进程并发改同一文件仍会后写覆盖先写丢更新）；严格加载，损坏文件拒绝覆盖（决策 B，见 types::SessionStore::load_strict）。
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
@@ -446,6 +448,7 @@ pub fn session_import(path: &Path, input: &Path) -> ToolResult<Session> {
     let session: Session = serde_json::from_str(&content)
         .map_err(|e| ToolError::TodoError(format!("deserialize failed: {e}")))?;
 
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     store.sessions.insert(session.id.clone(), session.clone());
     store.save(path)?;
@@ -454,6 +457,7 @@ pub fn session_import(path: &Path, input: &Path) -> ToolResult<Session> {
 
 /// Create a new session with the given name.
 pub fn session_create(path: &Path, name: &str) -> ToolResult<Session> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let id = format!("ses_{:x}", store.next_seq);
     store.next_seq += 1;
@@ -496,6 +500,7 @@ pub fn session_get(path: &Path, id: &str) -> ToolResult<Session> {
 
 /// Delete a session by ID.
 pub fn session_delete(path: &Path, id: &str) -> ToolResult<()> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     if store.sessions.remove(id).is_none() {
         return Err(ToolError::TodoError(format!("session not found: {id}")));
@@ -538,6 +543,7 @@ pub fn session_add_message(
     // 先严格加载并确认目标会话存在，再清除旧检查点：会话库损坏时
     // 在清除前即报错，旧检查点不被误删；随后复用已加载 store 追加，
     // 不再重新加载。清除失败仍在落盘前向上报错（见函数文档部分成功语义）。
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     if !store.sessions.contains_key(id) {
         return Err(ToolError::TodoError(format!("session not found: {id}")));
@@ -574,6 +580,7 @@ pub fn session_add_message(
 /// Fork a session — create a new session as a copy of an existing one.
 /// All messages from the original are preserved in the new session.
 pub fn session_fork(path: &Path, id: &str, new_name: &str) -> ToolResult<Session> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let original = store
         .sessions
@@ -641,6 +648,7 @@ pub fn session_continue_with_checkpoint(
             None
         },
     };
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
@@ -657,6 +665,7 @@ pub fn session_continue_with_checkpoint(
 
 /// Undo the last message in a session — removes it and decrements message count.
 pub fn session_undo(path: &Path, id: &str) -> ToolResult<Session> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
@@ -679,6 +688,7 @@ pub fn session_undo(path: &Path, id: &str) -> ToolResult<Session> {
 
 /// Update a session's name.
 pub fn session_rename(path: &Path, id: &str, name: &str) -> ToolResult<Session> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
@@ -795,3 +805,53 @@ mod checkpoint_continue_warn_tests {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod storage_lock_concurrency_tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+    use tempfile::TempDir;
+
+    /// 并发丢更新回归：两线程经公开写入口 `session_add_message` 对同一
+    /// 会话各追加 25 条消息。若 load-modify-save 窗口未被锁串行化，
+    /// 后写者会覆盖先写者，最终消息数必小于 50。
+    #[test]
+    fn test_concurrent_add_message_no_lost_updates() {
+        let dir = TempDir::new().expect("create temp dir");
+        let path = dir.path().join("sessions.json");
+        let session = session_create(&path, "concurrent").expect("create");
+        const PER_THREAD: usize = 25;
+        let barrier = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        for tid in 0..2 {
+            let path = path.clone();
+            let id = session.id.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                for i in 0..PER_THREAD {
+                    session_add_message(&path, &id, "user", &format!("t{tid}-m{i}"))
+                        .expect("add message");
+                }
+            }));
+        }
+        barrier.wait();
+        for h in handles {
+            h.join().expect("thread panicked");
+        }
+        let final_session = session_get(&path, &session.id).expect("get");
+        assert_eq!(
+            final_session.messages.len(),
+            PER_THREAD * 2,
+            "并发追加不得丢更新，实际 {} 条",
+            final_session.messages.len()
+        );
+        assert_eq!(final_session.message_count as usize, PER_THREAD * 2);
+        // 锁文件不应残留。
+        let lock_path = crate::atomic_write::StorageLock::lock_path_for(&path);
+        assert!(
+            !lock_path.exists(),
+            "全部写入口返回后不应残留锁文件: {lock_path:?}"
+        );
+    }
+}

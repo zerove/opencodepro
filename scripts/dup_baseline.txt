@@ -10,6 +10,10 @@
 # tools-session，故跨 crate 共享须先把原子写下沉为独立小 crate 或
 # 并入 types 并由 tools-session 改依赖 types——属结构变更，列入后续
 # 收敛计划；在此之前两份实现保持逐行同口径，任一处改动须同步另一处。
+crates/sisyphus-bridge/src/strategic_executor/costs.rs::predict
+crates/sisyphus-bridge/src/strategic_executor/costs.rs::project_costs
+crates/sisyphus-bridge/src/strategic_executor/planning.rs::reflect
+crates/sisyphus-bridge/src/strategic_executor/planning.rs::replan
 crates/sisyphus-cli/src/post_edit.rs::failure_outcome_pins_spawn_failure
 crates/sisyphus-cli/src/post_edit.rs::failure_outcome_pins_try_clone_failure
 crates/sisyphus-cli/src/post_edit.rs::failure_outcome_pins_try_wait_failure
