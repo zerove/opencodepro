@@ -240,27 +240,54 @@ impl LanguageBackend for NodeBackend {
 // ── Helpers ───────────────────────────────────────────
 
 fn which(cmd: &str) -> Option<String> {
-    let output = std::process::Command::new("which").arg(cmd).output().ok()?;
+    // 启动失败（多半 `which` 本身不可用）要发声：静默回 None 会让调用方
+    // 以为命令不存在。非零退出是「未找到」的正常结果，保持静默。
+    let output = match std::process::Command::new("which").arg(cmd).output() {
+        Ok(output) => output,
+        Err(e) => {
+            tracing::warn!(cmd = %cmd, error = %e, "which: 启动 `which` 失败，视为未找到");
+            return None;
+        },
+    };
     if output.status.success() {
-        String::from_utf8(output.stdout).ok().map(|s| s.trim().to_string())
+        match String::from_utf8(output.stdout) {
+            Ok(s) => Some(s.trim().to_string()),
+            Err(e) => {
+                tracing::warn!(cmd = %cmd, error = %e, "which: 输出非合法 UTF-8，视为未找到");
+                None
+            },
+        }
     } else {
         None
     }
 }
 
 fn has_vue_dep(cwd: Option<&Path>) -> bool {
-    let pkg = cwd.map(|d| d.join("package.json")).and_then(|p| {
-        let content = std::fs::read_to_string(p).ok()?;
-        let json: serde_json::Value = serde_json::from_str(&content).ok()?;
-        Some(json)
-    });
-    if let Some(json) = pkg {
-        let deps = json.get("dependencies").and_then(|d| d.as_object());
-        let dev_deps = json.get("devDependencies").and_then(|d| d.as_object());
-        deps.and_then(|d| d.get("vue")).is_some() || dev_deps.and_then(|d| d.get("vue")).is_some()
-    } else {
-        false
-    }
+    let Some(dir) = cwd else { return false };
+    let pkg_path = dir.join("package.json");
+    // 不存在是常态（非前端目录），静默 false；存在但读失败 / JSON 坏了
+    // 则发声，免得框架探测无声走错分支。
+    let content = match std::fs::read_to_string(&pkg_path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return false,
+        Err(e) => {
+            tracing::warn!(path = %pkg_path.display(), error = %e, "has_vue_dep: 读取 package.json 失败");
+            return false;
+        },
+    };
+    let json: serde_json::Value = match serde_json::from_str(&content) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!(path = %pkg_path.display(), error = %e, "has_vue_dep: package.json 非合法 JSON");
+            return false;
+        },
+    };
+    json.get("dependencies").and_then(|d| d.as_object()).and_then(|d| d.get("vue")).is_some()
+        || json
+            .get("devDependencies")
+            .and_then(|d| d.as_object())
+            .and_then(|d| d.get("vue"))
+            .is_some()
 }
 
 // ── Parsers ───────────────────────────────────────────
@@ -373,34 +400,48 @@ fn parse_eslint_json(json_str: &str) -> (Vec<Diag>, Vec<Diag>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
-    if let Ok(results) = serde_json::from_str::<Vec<serde_json::Value>>(json_str) {
-        for result in results {
-            let file = result["filePath"].as_str().map(std::string::ToString::to_string);
-            if let Some(messages) = result["messages"].as_array() {
-                for msg in messages {
-                    let line = msg["line"].as_u64().map(|n| n as usize);
-                    let col = msg["column"].as_u64().map(|n| n as usize);
-                    let severity = msg["severity"].as_u64().unwrap_or(1);
-                    let message = msg["message"].as_str().unwrap_or("").to_string();
-                    let rule_id = msg["ruleId"].as_str().map(std::string::ToString::to_string);
-                    let level = if severity == 2 { "error" } else { "warning" };
+    if json_str.trim().is_empty() {
+        return (errors, warnings);
+    }
 
-                    let diag = Diag {
-                        file: file.clone(),
-                        line,
-                        col,
-                        level: level.into(),
-                        code: rule_id,
-                        message,
-                    };
-                    if severity == 2 {
-                        errors.push(diag);
-                    } else {
-                        warnings.push(diag);
+    match serde_json::from_str::<Vec<serde_json::Value>>(json_str) {
+        Ok(results) => {
+            for result in results {
+                let file = result["filePath"].as_str().map(std::string::ToString::to_string);
+                if let Some(messages) = result["messages"].as_array() {
+                    for msg in messages {
+                        let line = msg["line"].as_u64().map(|n| n as usize);
+                        let col = msg["column"].as_u64().map(|n| n as usize);
+                        let severity = msg["severity"].as_u64().unwrap_or(1);
+                        let message = msg["message"].as_str().unwrap_or("").to_string();
+                        let rule_id = msg["ruleId"].as_str().map(std::string::ToString::to_string);
+                        let level = if severity == 2 { "error" } else { "warning" };
+
+                        let diag = Diag {
+                            file: file.clone(),
+                            line,
+                            col,
+                            level: level.into(),
+                            code: rule_id,
+                            message,
+                        };
+                        if severity == 2 {
+                            errors.push(diag);
+                        } else {
+                            warnings.push(diag);
+                        }
                     }
                 }
             }
-        }
+        },
+        Err(e) => {
+            let preview: String = json_str.chars().take(128).collect();
+            tracing::warn!(
+                error = %e,
+                preview = %preview,
+                "parse_eslint_json: 工具输出非合法 JSON，返回空诊断"
+            );
+        },
     }
 
     (errors, warnings)
@@ -584,6 +625,34 @@ mod tests {
         assert_eq!(errors[0].col, Some(5));
     }
 
+    // has_vue_dep：无 package.json 静默 false、坏 JSON 回 false 不 panic、
+    // 合法含 vue 依赖回 true。which 不测：断言真实系统命令存在性会环境漂移，
+    // 且其启动失败/非 UTF-8 分支依赖系统 `which` 行为，当前无注入点可直测，
+    // 属链路缺口（只能靠人工制造 PATH 异常验证）。
+    #[test]
+    fn has_vue_dep_missing_package_json_is_false() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!has_vue_dep(Some(dir.path())));
+    }
+
+    #[test]
+    fn has_vue_dep_bad_json_is_false_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("package.json"), "{ not json").unwrap();
+        assert!(!has_vue_dep(Some(dir.path())));
+    }
+
+    #[test]
+    fn has_vue_dep_true_when_vue_in_dependencies() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"dependencies":{"vue":"^3.4.0"}}"#,
+        )
+        .unwrap();
+        assert!(has_vue_dep(Some(dir.path())));
+    }
+
     #[test]
     fn test_backend_name() {
         // `name` is a pure literal on the unit struct — no toolchain needed.
@@ -633,6 +702,40 @@ mod tests {
 
     fn strip(s: &str) -> String {
         build::strip_ansi(s)
+    }
+
+    #[test]
+    fn test_parse_eslint_json_valid() {
+        let json = r#"[{"filePath":"src/app.ts","messages":[{"line":10,"column":5,"severity":2,"message":"type error","ruleId":"@typescript-eslint/no-unused-vars"},{"line":1,"column":1,"severity":1,"message":"unused","ruleId":"no-unused-vars"}]}]"#;
+        let (errors, warnings) = parse_eslint_json(json);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].file.as_deref(), Some("src/app.ts"));
+        assert_eq!(errors[0].line, Some(10));
+        assert_eq!(errors[0].col, Some(5));
+        assert_eq!(
+            errors[0].code.as_deref(),
+            Some("@typescript-eslint/no-unused-vars")
+        );
+        assert_eq!(errors[0].message, "type error");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].message, "unused");
+    }
+
+    #[test]
+    fn test_parse_eslint_json_bad_json_returns_empty() {
+        let (errors, warnings) = parse_eslint_json("{ not json");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn test_parse_eslint_json_empty_returns_empty() {
+        let (errors, warnings) = parse_eslint_json("");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
+        let (errors, warnings) = parse_eslint_json("   \n  ");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
     }
 
     /// 套件加载失败必须被判为「一个用例都没跑」。

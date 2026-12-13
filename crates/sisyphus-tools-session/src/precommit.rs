@@ -250,12 +250,24 @@ pub fn has_precommit(repo_path: &Path) -> bool {
 }
 
 /// Read the current pre-commit hook content, if it exists.
+///
+/// 文件不存在时静默回 `None`；存在但读取失败（`NotFound` 除外，如路径为
+/// 目录、非法 UTF-8、无权限）时发出 `tracing::warn!`（含完整 path 与
+/// error）后仍回 `None`，以便调用方状态页能区分「真未安装」与「读失败」
+/// （后者不再被静默伪装成未安装），且签名与回退语义不变。
 pub fn read_precommit(repo_path: &Path) -> Option<String> {
     let path = hooks_dir(repo_path).join(HOOK_NAME);
-    if path.exists() {
-        std::fs::read_to_string(&path).ok()
-    } else {
-        None
+    match std::fs::read_to_string(&path) {
+        Ok(content) => Some(content),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %e,
+                "pre-commit hook read failed; falling back to None"
+            );
+            None
+        },
     }
 }
 
@@ -507,5 +519,32 @@ mod tests {
         let content = read_precommit(dir.path());
         assert!(content.is_some());
         assert!(content.unwrap().contains("Sisyphus pre-commit hook"));
+    }
+
+    #[test]
+    fn test_read_precommit_missing_returns_none() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        assert_eq!(read_precommit(dir.path()), None);
+    }
+
+    #[test]
+    fn test_read_precommit_valid_content_is_readable() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        let body = "#!/bin/sh\necho \"custom hook\"\n";
+        std::fs::write(dir.path().join(".git/hooks/pre-commit"), body).unwrap();
+        assert_eq!(read_precommit(dir.path()).as_deref(), Some(body));
+    }
+
+    #[test]
+    fn test_read_precommit_directory_path_returns_none_without_panic() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        // 钩子路径为目录时 read_to_string 必失败（IsADirectory），走 warn 后 None 分支；
+        // 不用权限位假绿（root 下权限位不生效）。
+        std::fs::create_dir(dir.path().join(".git/hooks/pre-commit")).unwrap();
+        assert_eq!(read_precommit(dir.path()), None);
+        assert!(!is_sisyphus_hook(dir.path()));
     }
 }

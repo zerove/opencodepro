@@ -137,39 +137,53 @@ fn parse_stylelint_json(stdout: &str) -> (Vec<Diag>, Vec<Diag>) {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
 
-    if let Ok(results) = serde_json::from_str::<Vec<serde_json::Value>>(stdout) {
-        for result in results {
-            let file = result["source"].as_str().map(std::string::ToString::to_string);
-            if let Some(warns) = result["warnings"].as_array() {
-                for w in warns {
-                    let line = w["line"].as_u64().map(|n| n as usize);
-                    let col = w["column"].as_u64().map(|n| n as usize);
-                    let severity = w["severity"].as_str().unwrap_or("warning");
-                    let text = w["text"].as_str().unwrap_or("");
-                    let rule = w["rule"].as_str().map(std::string::ToString::to_string);
-                    // stylelint text format: "message (rule)" — remove rule from text
-                    let message = if let Some(rule_start) = text.rfind(" (") {
-                        text[..rule_start].to_string()
-                    } else {
-                        text.to_string()
-                    };
+    if stdout.trim().is_empty() {
+        return (errors, warnings);
+    }
 
-                    let diag = Diag {
-                        file: file.clone(),
-                        line,
-                        col,
-                        level: severity.into(),
-                        code: rule,
-                        message,
-                    };
-                    if severity == "error" {
-                        errors.push(diag);
-                    } else {
-                        warnings.push(diag);
+    match serde_json::from_str::<Vec<serde_json::Value>>(stdout) {
+        Ok(results) => {
+            for result in results {
+                let file = result["source"].as_str().map(std::string::ToString::to_string);
+                if let Some(warns) = result["warnings"].as_array() {
+                    for w in warns {
+                        let line = w["line"].as_u64().map(|n| n as usize);
+                        let col = w["column"].as_u64().map(|n| n as usize);
+                        let severity = w["severity"].as_str().unwrap_or("warning");
+                        let text = w["text"].as_str().unwrap_or("");
+                        let rule = w["rule"].as_str().map(std::string::ToString::to_string);
+                        // stylelint text format: "message (rule)" — remove rule from text
+                        let message = if let Some(rule_start) = text.rfind(" (") {
+                            text[..rule_start].to_string()
+                        } else {
+                            text.to_string()
+                        };
+
+                        let diag = Diag {
+                            file: file.clone(),
+                            line,
+                            col,
+                            level: severity.into(),
+                            code: rule,
+                            message,
+                        };
+                        if severity == "error" {
+                            errors.push(diag);
+                        } else {
+                            warnings.push(diag);
+                        }
                     }
                 }
             }
-        }
+        },
+        Err(e) => {
+            let preview: String = stdout.chars().take(128).collect();
+            tracing::warn!(
+                error = %e,
+                preview = %preview,
+                "parse_stylelint_json: 工具输出非合法 JSON，返回空诊断"
+            );
+        },
     }
 
     (errors, warnings)
@@ -194,6 +208,23 @@ mod tests {
         assert_eq!(errors[0].line, Some(10));
         assert_eq!(errors[0].col, Some(5));
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn test_parse_stylelint_json_bad_json_returns_empty() {
+        let (errors, warnings) = parse_stylelint_json("{ not json");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn test_parse_stylelint_json_empty_returns_empty() {
+        let (errors, warnings) = parse_stylelint_json("");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
+        let (errors, warnings) = parse_stylelint_json("   \n  ");
+        assert!(errors.is_empty());
+        assert!(warnings.is_empty());
     }
 
     #[test]
