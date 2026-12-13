@@ -253,6 +253,7 @@ pub fn search_patterns(
         files_scanned: 0,
         total_matches: 0,
     };
+    let mut skipped_files: usize = 0;
 
     let walker = WalkBuilder::new(root).build();
     for entry in walker {
@@ -270,7 +271,11 @@ pub fn search_patterns(
 
         let file_content = match fs::read_to_string(path) {
             Ok(c) => c,
-            Err(_) => continue,
+            Err(e) => {
+                skipped_files += 1;
+                tracing::warn!(path = %path.display(), error = %e, "search_patterns: skipping unreadable file");
+                continue;
+            },
         };
         let lines: Vec<&str> = file_content.lines().collect();
 
@@ -304,6 +309,14 @@ pub fn search_patterns(
         }
     }
 
+    if skipped_files > 0 {
+        tracing::warn!(
+            skipped_files,
+            files_scanned = result.files_scanned,
+            total_matches = result.total_matches,
+            "search_patterns: skipped unreadable files"
+        );
+    }
     Ok(result)
 }
 
@@ -520,5 +533,15 @@ mod tests {
         let (_f, path) = temp_file("foo");
         let result = grep("[invalid", &path, None);
         assert!(matches!(result.unwrap_err(), ToolError::GrepError(_)));
+    }
+
+    #[test]
+    fn test_search_patterns_non_utf8_skipped_readable_still_matches() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        std::fs::write(dir.path().join("good.rs"), "fn needle() {}\n").unwrap();
+        std::fs::write(dir.path().join("bad.bin"), [0xffu8, 0xfe, 0x80, 0x81]).unwrap();
+        let result = search_patterns(&["needle"], dir.path(), None, 0).unwrap();
+        assert_eq!(result.total_matches, 1);
+        assert!(result.matches[0].file.ends_with("good.rs"));
     }
 }

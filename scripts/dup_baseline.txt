@@ -32,6 +32,8 @@ crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient
 crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
 crates/sisyphus-tools-session/src/atomic_write.rs::write_atomic
+crates/sisyphus-tools-system/src/explore.rs::test_search_patterns_non_utf8_skipped_readable_still_matches
+crates/sisyphus-tools-system/src/file.rs::test_search_patterns_non_utf8_skipped_readable_still_matches
 crates/sisyphus-types/src/atomic_write.rs::write_atomic
 crates/sisyphus-types/src/benchmark.rs::load_trends
 crates/sisyphus-types/src/meta_learner.rs::load_samples

@@ -773,7 +773,17 @@ impl SqlStore {
             .into_iter()
             .map(|(id, distance, metadata_str)| {
                 let similarity = (1.0 - distance) as f32;
-                let metadata: Value = serde_json::from_str(&metadata_str).unwrap_or(Value::Null);
+                let metadata = match parse_metadata(&metadata_str) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        tracing::warn!(
+                            id = %id,
+                            error = %error,
+                            "损坏的向量 metadata JSON，已回退 Null"
+                        );
+                        Value::Null
+                    },
+                };
                 (id, similarity, metadata)
             })
             .collect();
@@ -821,7 +831,17 @@ impl SqlStore {
             }
 
             let score = cosine_similarity(&embedding, query_embedding);
-            let metadata: Value = serde_json::from_str(&metadata_str).unwrap_or(Value::Null);
+            let metadata = match parse_metadata(&metadata_str) {
+                Ok(value) => value,
+                Err(error) => {
+                    tracing::warn!(
+                        id = %id,
+                        error = %error,
+                        "损坏的向量 metadata JSON，已回退 Null"
+                    );
+                    Value::Null
+                },
+            };
             scored.push((id, score, metadata));
         }
 
@@ -875,8 +895,18 @@ impl SqlStore {
             let project_id: String = row.get("project_id");
             let key: String = row.get("key");
             let value_str: String = row.get("value");
-            if let Ok(value) = serde_json::from_str(&value_str) {
-                data.insert(format!("{}:{}", project_id, key), value);
+            match parse_metadata(&value_str) {
+                Ok(value) => {
+                    data.insert(format!("{}:{}", project_id, key), value);
+                },
+                Err(error) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        key = %key,
+                        error = %error,
+                        "快照跳过损坏的 state value JSON"
+                    );
+                },
             }
         }
 
@@ -1153,6 +1183,15 @@ pub struct CacheStats {
     pub capacity: usize,
 }
 
+/// 解析向量行的 metadata JSON 字符串。
+///
+/// 纯函数：不打日志、不回退。坏 JSON 由调用方按上下文
+/// （向量 id / project_id+key）发 `tracing::warn`，
+/// 搜索场景回退 `Value::Null`、快照场景跳过该行。
+fn parse_metadata(raw: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(raw)
+}
+
 fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
     let mut dot = 0.0;
     let mut norm_a = 0.0;
@@ -1335,5 +1374,34 @@ impl SqlStore {
 
         self.flush().await?;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_metadata;
+
+    #[test]
+    fn parse_metadata_合法_json() {
+        let value = parse_metadata(r#"{"source":"test","n":1}"#).expect("合法 JSON 应解析成功");
+        assert_eq!(value, serde_json::json!({"source": "test", "n": 1}));
+    }
+
+    #[test]
+    fn parse_metadata_坏_json_返回错误() {
+        let result = parse_metadata("{不是合法 JSON");
+        assert!(
+            result.is_err(),
+            "坏 JSON 应返回 Err 供调用方 warn，实际: {result:?}"
+        );
+    }
+
+    #[test]
+    fn parse_metadata_空字符串_返回错误() {
+        let result = parse_metadata("");
+        assert!(
+            result.is_err(),
+            "空字符串应返回 Err 供调用方 warn，实际: {result:?}"
+        );
     }
 }

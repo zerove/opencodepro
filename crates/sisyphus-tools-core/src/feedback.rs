@@ -516,13 +516,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_save_on_corrupt_file_errors_and_preserves_original() {
+    async fn test_save_on_corrupt_file_quarantines_and_succeeds() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let store = FeedbackStore::new(tmp.path());
         let corrupt = b"{ not valid json";
         std::fs::write(tmp.path().join("agent_corrupt.json"), corrupt).expect("seed corrupt file");
 
-        let result = store
+        // 新语义：save 内部 load 隔离损坏文件后以空列表续写，不再报错。
+        store
             .save_feedback(sample_feedback(
                 "agent_corrupt",
                 "req",
@@ -530,14 +531,74 @@ mod tests {
                 "corr",
                 vec![],
             ))
-            .await;
-        assert!(result.is_err(), "损坏文件时 save 应报错: {result:?}");
+            .await
+            .expect("损坏隔离后 save 应成功");
 
-        // 如实断言现行行为：load 同样 Err，不在此预设修法。
-        assert!(store.load_all_for_agent("agent_corrupt").await.is_err());
+        let loaded = store.load_all_for_agent("agent_corrupt").await.expect("load after save");
+        assert_eq!(loaded.len(), 1, "隔离后只含新反馈");
+        assert_eq!(loaded[0].original_request, "req");
 
-        let after = std::fs::read(tmp.path().join("agent_corrupt.json")).expect("read after");
-        assert_eq!(after, corrupt, "原文件不变");
+        // .bak 内容即原损坏字节，原路径已是新文件。
+        let baks: Vec<PathBuf> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("agent_corrupt.corrupt-") && n.ends_with(".bak"))
+            })
+            .collect();
+        assert_eq!(baks.len(), 1, "应有单个隔离备份: {baks:?}");
+        assert_eq!(
+            std::fs::read(&baks[0]).expect("read bak"),
+            corrupt,
+            ".bak 即原损坏字节"
+        );
+
+        let residue: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|n| n.contains(".tmp."))
+            .collect();
+        assert!(residue.is_empty(), "无临时残留: {residue:?}");
+    }
+
+    #[tokio::test]
+    async fn test_load_and_query_on_corrupt_file_return_empty_and_quarantine() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = FeedbackStore::new(tmp.path());
+        let corrupt = b"{ not valid json";
+        std::fs::write(tmp.path().join("agent_bad.json"), corrupt).expect("seed corrupt file");
+
+        let loaded = store.load_all_for_agent("agent_bad").await.expect("load 隔离后归空");
+        assert!(loaded.is_empty());
+        assert!(
+            !tmp.path().join("agent_bad.json").exists(),
+            "原文件已被隔离改名"
+        );
+
+        // get_recent 走 load，隔离后为空；query 不再被单文件损坏阻断。
+        let recent = store.get_recent_feedback("agent_bad", 5).await.expect("get_recent");
+        assert!(recent.is_empty());
+        let queried = store.query_feedback("anything", None).await.expect("query");
+        assert!(queried.is_empty());
+
+        // save 可续写。
+        store
+            .save_feedback(sample_feedback("agent_bad", "req2", "out", "corr", vec![]))
+            .await
+            .expect("隔离后 save 可续写");
+        assert_eq!(
+            store.load_all_for_agent("agent_bad").await.expect("load").len(),
+            1
+        );
+        let baks: Vec<_> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("bak"))
+            .collect();
+        assert_eq!(baks.len(), 1);
+        assert_eq!(std::fs::read(&baks[0]).expect("read bak"), corrupt);
         let residue: Vec<String> = std::fs::read_dir(tmp.path())
             .expect("read_dir")
             .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))

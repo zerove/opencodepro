@@ -85,9 +85,14 @@ impl FeedbackStore {
             return Ok(Vec::new());
         }
 
-        let content = fs::read_to_string(path).await?;
-        let feedbacks: Vec<Feedback> =
-            serde_json::from_str(&content).map_err(std::io::Error::other)?;
+        let content = fs::read_to_string(&path).await?;
+        let feedbacks: Vec<Feedback> = match serde_json::from_str(&content) {
+            Ok(v) => v,
+            Err(e) => {
+                quarantine_corrupt_file(&path, agent_id, &e.to_string()).await;
+                return Ok(Vec::new());
+            },
+        };
 
         Ok(feedbacks)
     }
@@ -124,8 +129,15 @@ impl FeedbackStore {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("json") {
                 let content = fs::read_to_string(&path).await?;
-                let feedbacks: Vec<Feedback> =
-                    serde_json::from_str(&content).map_err(std::io::Error::other)?;
+                let feedbacks: Vec<Feedback> = match serde_json::from_str(&content) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let agent_id =
+                            path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown");
+                        quarantine_corrupt_file(&path, agent_id, &e.to_string()).await;
+                        continue;
+                    },
+                };
                 all_feedbacks.extend(feedbacks);
             }
         }
@@ -149,6 +161,28 @@ impl FeedbackStore {
             .collect();
 
         Ok(filtered)
+    }
+}
+
+/// 损坏文件隔离：同目录改名为 `<agent_id>.corrupt-<pid>-<纳秒>.bak`。
+/// rename 失败仅 warn（标准错误输出）不阻断，调用方按空反馈继续。
+async fn quarantine_corrupt_file(path: &Path, agent_id: &str, error: &str) {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let bak = parent.join(format!(
+        "{agent_id}.corrupt-{}-{nanos}.bak",
+        std::process::id()
+    ));
+    match fs::rename(path, &bak).await {
+        Ok(()) => eprintln!(
+            "warn: feedback file for agent {agent_id} is corrupt: {error}; quarantined to {}",
+            bak.display()
+        ),
+        Err(e) => eprintln!(
+            "warn: feedback file for agent {agent_id} is corrupt: {error}; quarantine rename to {} failed: {e}",
+            bak.display()
+        ),
     }
 }
 
