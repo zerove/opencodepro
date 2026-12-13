@@ -4,7 +4,7 @@
 //! 每轮先验证（check + 可选 lint），未达门禁且仍有轮次时执行一次修复，
 //! 直到通过或用尽轮次。轮数上限保证终止。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
@@ -174,7 +174,7 @@ fn print_json(backend: &str, report: &VerifyFixReport, max_warnings: Option<usiz
 ///
 /// 记录口径与 `docs/plans/single-node-quality-metrics.md` 一致：
 /// 首轮是否通过、最终是否通过、修复轮数、是否回归、耗时。
-fn write_task_record(path: &PathBuf, report: &VerifyFixReport) -> Result<()> {
+fn write_task_record(path: &Path, report: &VerifyFixReport) -> Result<()> {
     use sisyphus_metrics::quality::{TaskRecord, TaskStatus};
 
     // 引擎版本：没它则指标无法归因到具体版本。
@@ -224,7 +224,38 @@ fn write_task_record(path: &PathBuf, report: &VerifyFixReport) -> Result<()> {
         }
     }
     let json = serde_json::to_string_pretty(&record).context("序列化任务记录失败")?;
-    std::fs::write(path, json).with_context(|| format!("写入任务记录失败: {}", path.display()))?;
+    write_text_atomically(path, &json)?;
+    Ok(())
+}
+
+/// 原子写文本：先写满同目录临时文件（pid+纳秒时间戳），再 rename 覆盖目标。
+///
+/// 写或 rename 失败时清理临时文件并以「写入任务记录失败: <path>」返回，
+/// 避免半截 JSON 落到目标路径。建父目录仍由各调用方负责（错误文案不变）。
+pub(crate) fn write_text_atomically(path: &Path, contents: &str) -> Result<()> {
+    let file_name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .with_context(|| format!("写入任务记录失败: {}", path.display()))?;
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = dir.join(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
+
+    if let Err(err) = std::fs::write(&tmp_path, contents) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("写入任务记录失败: {}", path.display()));
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| format!("写入任务记录失败: {}", path.display()));
+    }
     Ok(())
 }
 
@@ -271,5 +302,53 @@ mod tests {
         })));
         assert!(line.contains("fix ❌ in 5ms"));
         assert!(line.contains("cargo fix 不可用"));
+    }
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        for entry in std::fs::read_dir(dir).expect("读取目录") {
+            let entry = entry.expect("目录条目");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp-"), "不应残留临时文件: {name}");
+            let path = entry.path();
+            if path.is_dir() {
+                assert_no_tmp_residue(&path);
+            }
+        }
+    }
+
+    #[test]
+    fn atomic_write_roundtrip_overwrite_without_tmp_residue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("record.json");
+
+        write_text_atomically(&path, r#"{"task_id":"a","duration_ms":1}"#).expect("首次原子写");
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("读回")).expect("解析");
+        assert_eq!(value["task_id"], "a");
+        assert_eq!(value["duration_ms"], 1);
+        assert_no_tmp_residue(dir.path());
+
+        write_text_atomically(&path, r#"{"task_id":"b","duration_ms":2}"#).expect("覆盖原子写");
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("读回")).expect("解析");
+        assert_eq!(value["task_id"], "b");
+        assert_eq!(value["duration_ms"], 2);
+        assert_no_tmp_residue(dir.path());
+    }
+
+    #[test]
+    fn atomic_write_parent_is_file_errors_without_tmp_residue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a directory").expect("写阻塞文件");
+        let path = blocker.join("record.json");
+
+        let err = write_text_atomically(&path, "{}").expect_err("父路径为普通文件应报错");
+        assert!(
+            err.to_string().contains("写入任务记录失败"),
+            "错误文案应保留，实际: {err:#}"
+        );
+        assert!(!path.exists());
+        assert_no_tmp_residue(dir.path());
     }
 }

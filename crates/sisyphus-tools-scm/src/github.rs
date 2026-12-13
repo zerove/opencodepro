@@ -308,7 +308,21 @@ pub fn write_workflow(
     let filename = format!("sisyphus-{}.yml", kind.as_str());
     let path = workflow_dir.join(&filename);
     let content = generate_workflow(kind, opts);
-    std::fs::write(&path, content)?;
+    // 原子写：先写同目录临时文件，写满后再 `rename` 覆盖目标；
+    // 任一步失败都清理临时文件，原目标文件保持不动。
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| ToolError::Generic(format!("Failed to read system time: {e}")))?
+        .as_nanos();
+    let tmp_path = workflow_dir.join(format!(".tmp-{}-{nanos}-{filename}", std::process::id()));
+    let write_and_rename = || -> std::io::Result<()> {
+        std::fs::write(&tmp_path, &content)?;
+        std::fs::rename(&tmp_path, &path)
+    };
+    if let Err(e) = write_and_rename() {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
     Ok(path)
 }
 
@@ -371,6 +385,77 @@ mod tests {
         assert_eq!(path_b.parent().unwrap(), b.path().join(".github/workflows"));
         assert!(path_a.exists() && path_b.exists());
         assert_ne!(path_a, path_b);
+    }
+
+    fn assert_no_tmp_residue(workflow_dir: &std::path::Path) {
+        for entry in std::fs::read_dir(workflow_dir).unwrap() {
+            let name = entry.unwrap().file_name();
+            assert!(
+                !name.to_string_lossy().starts_with(".tmp-"),
+                "unexpected temp residue: {}",
+                name.to_string_lossy()
+            );
+        }
+    }
+
+    /// 原子写落盘后内容应与生成结果一致，且不残留临时文件。
+    #[test]
+    fn test_write_workflow_atomic_content_and_no_tmp_residue() {
+        let dir = tempfile::tempdir().unwrap();
+        let opts = GenerateOptions {
+            rust_toolchain: "nightly-2024-01-01".into(),
+            ..GenerateOptions::default()
+        };
+        let path = write_workflow(WorkflowKind::Ci, &opts, dir.path()).unwrap();
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            content.contains("name: CI"),
+            "expected CI marker: {content}"
+        );
+        assert!(
+            content.contains("nightly-2024-01-01"),
+            "expected toolchain marker"
+        );
+        assert_no_tmp_residue(path.parent().unwrap());
+    }
+
+    /// 重复写同一 workflow 应以新内容覆盖旧内容，且不残留临时文件。
+    #[test]
+    fn test_write_workflow_overwrites_previous_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let first =
+            write_workflow(WorkflowKind::Ci, &GenerateOptions::default(), dir.path()).unwrap();
+        assert!(std::fs::read_to_string(&first).unwrap().contains("stable"));
+
+        let opts = GenerateOptions {
+            rust_toolchain: "nightly-2024-01-01".into(),
+            ..GenerateOptions::default()
+        };
+        let second = write_workflow(WorkflowKind::Ci, &opts, dir.path()).unwrap();
+        assert_eq!(first, second);
+        let content = std::fs::read_to_string(&second).unwrap();
+        assert!(content.contains("nightly-2024-01-01"));
+        // 临时文件标记由 pid+纳秒组成，本断言同时证明覆盖走的是新临时文件而非追加
+        assert_no_tmp_residue(second.parent().unwrap());
+    }
+
+    /// 目标路径被目录占用时 rename 应报错，且原目录保持不动、无临时残留。
+    #[test]
+    fn test_write_workflow_errors_when_target_is_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let workflow_dir = dir.path().join(".github/workflows");
+        let target = workflow_dir.join("sisyphus-ci.yml");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("sentinel.txt"), "keep").unwrap();
+
+        let result = write_workflow(WorkflowKind::Ci, &GenerateOptions::default(), dir.path());
+        assert!(result.is_err(), "expected rename onto directory to fail");
+        assert!(target.is_dir());
+        assert_eq!(
+            std::fs::read_to_string(target.join("sentinel.txt")).unwrap(),
+            "keep"
+        );
+        assert_no_tmp_residue(&workflow_dir);
     }
 
     #[test]

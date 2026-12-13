@@ -141,6 +141,37 @@ fn rewrite(text: &str, target: &str, internal: &BTreeSet<String>) -> Rewrite {
     }
 }
 
+/// 同目录临时文件原子写：写到 `path` 同目录的临时文件（进程 id + 纳秒时间戳）
+/// 写满后 rename 覆盖目标；任一步失败都清理临时文件并把错误上抛，
+/// 目标文件在成功前不被触碰。
+fn atomic_write(path: &Path, contents: &str) -> AnyResult<()> {
+    use std::io::Write as _;
+
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let stem = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "manifest".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    let tmp_path = dir.join(format!(".{stem}.tmp-{}-{nanos}", std::process::id()));
+
+    let mut f = std::fs::File::create(&tmp_path)?;
+    if let Err(e) = f.write_all(contents.as_bytes()).and_then(|()| f.flush()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    drop(f);
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 fn run(root: &Path, target: &str, dry_run: bool) -> AnyResult<i32> {
     let manifests = workspace_members(root)?;
     let internal = member_names(&manifests)?;
@@ -170,7 +201,7 @@ fn run(root: &Path, target: &str, dry_run: bool) -> AnyResult<i32> {
                 println!("  {c}");
             }
             if !dry_run {
-                std::fs::write(manifest, &result.text)?;
+                atomic_write(manifest, &result.text)?;
             }
         }
     }
@@ -348,4 +379,68 @@ pub fn bump_version(
         return check(&root, target);
     }
     run(&root, target, dry_run)
+}
+
+#[cfg(test)]
+mod atomic_write_tests {
+    use super::atomic_write;
+
+    fn dir_entries(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read_dir")
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn round_trip_writes_full_content() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let target = td.path().join("Cargo.toml");
+        atomic_write(&target, "version = \"0.2.0\"\n").expect("atomic_write");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read back"),
+            "version = \"0.2.0\"\n"
+        );
+    }
+
+    #[test]
+    fn overwrite_replaces_existing_content() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let target = td.path().join("Cargo.toml");
+        std::fs::write(&target, "old content that is longer\n").expect("seed");
+        atomic_write(&target, "new\n").expect("atomic_write");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("read back"),
+            "new\n"
+        );
+    }
+
+    #[test]
+    fn no_temp_residue_after_success() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let target = td.path().join("Cargo.toml");
+        atomic_write(&target, "x\n").expect("first");
+        atomic_write(&target, "y\n").expect("second");
+        assert_eq!(dir_entries(td.path()), vec!["Cargo.toml".to_string()]);
+    }
+
+    #[test]
+    fn failure_cleans_temp_and_preserves_target() {
+        let td = tempfile::tempdir().expect("tempdir");
+        // 目标不可 rename 覆盖：同名非空目录会使 rename 失败。
+        let target = td.path().join("Cargo.toml");
+        std::fs::create_dir(&target).expect("mkdir target");
+        std::fs::write(target.join("keep.txt"), "keep").expect("seed keep");
+        let result = atomic_write(&target, "new\n");
+        assert!(result.is_err(), "rename onto non-empty dir must fail");
+        assert!(target.join("keep.txt").exists(), "目标目录内容不应被动");
+        let residue: Vec<String> =
+            dir_entries(td.path()).into_iter().filter(|n| n.contains(".tmp-")).collect();
+        assert!(
+            residue.is_empty(),
+            "失败后不应残留临时文件，实际 {residue:?}"
+        );
+    }
 }

@@ -306,7 +306,7 @@ fn write_dev_task_record(
         }
     }
     let json = serde_json::to_string_pretty(&record).context("序列化任务记录失败")?;
-    std::fs::write(path, json).with_context(|| format!("写入任务记录失败: {}", path.display()))?;
+    super::handle_verify::write_text_atomically(path, &json)?;
     Ok(())
 }
 
@@ -474,5 +474,82 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("no-gate.json");
         assert!(write_dev_task_record(&path, "dev", &report(None), 1, None, false).is_err());
+    }
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        for entry in std::fs::read_dir(dir).expect("读取目录") {
+            let entry = entry.expect("目录条目");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp-"), "不应残留临时文件: {name}");
+            let path = entry.path();
+            if path.is_dir() {
+                assert_no_tmp_residue(&path);
+            }
+        }
+    }
+
+    fn gate() -> FinalVerification {
+        FinalVerification {
+            command: "cargo check".to_string(),
+            initial_passed: false,
+            passed: true,
+            fix_attempts: 1,
+            output: "ok".to_string(),
+        }
+    }
+
+    #[test]
+    fn record_atomic_write_roundtrip_overwrite_no_tmp_residue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("nested").join("atomic.json");
+
+        write_dev_task_record(
+            &path,
+            "diagnose-fix",
+            &report(Some(gate())),
+            111,
+            None,
+            false,
+        )
+        .expect("首次写入");
+        let record: TaskRecord =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("读取")).expect("解析");
+        assert_eq!(record.task_id, "atomic");
+        assert_eq!(record.duration_ms, 111);
+        assert!(record.final_verify_passed);
+        assert_no_tmp_residue(dir.path());
+
+        write_dev_task_record(
+            &path,
+            "diagnose-fix",
+            &report(Some(gate())),
+            222,
+            None,
+            true,
+        )
+        .expect("覆盖写入");
+        let record: TaskRecord =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("读取")).expect("解析");
+        assert_eq!(record.duration_ms, 222);
+        assert!(record.regressed);
+        assert_no_tmp_residue(dir.path());
+    }
+
+    #[test]
+    fn record_atomic_write_parent_is_file_errors_without_tmp_residue() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a directory").expect("写阻塞文件");
+        let path = blocker.join("atomic.json");
+
+        let err =
+            write_dev_task_record(&path, "diagnose-fix", &report(Some(gate())), 1, None, false)
+                .expect_err("父路径为普通文件应报错");
+        assert!(
+            format!("{err:#}").contains("创建记录目录失败"),
+            "错误文案应保留，实际: {err:#}"
+        );
+        assert!(!path.exists());
+        assert_no_tmp_residue(dir.path());
     }
 }
