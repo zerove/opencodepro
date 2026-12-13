@@ -215,6 +215,26 @@ pub fn grep(pattern: &str, path: &Path, include: Option<&str>) -> ToolResult<Vec
     Ok(matches)
 }
 
+/// Build include filter. Invalid regex falls back to suffix match with a warning.
+pub(crate) fn include_filter(include: &str) -> impl Fn(&Path) -> bool {
+    let owned = include.to_owned();
+    let re = match Regex::new(include) {
+        Ok(re) => Some(re),
+        Err(e) => {
+            let preview: String = include.chars().take(128).collect();
+            tracing::warn!(include = %preview, error = %e, "include filter: invalid regex, falling back to suffix match");
+            None
+        },
+    };
+    move |path: &Path| -> bool {
+        if let Some(ref r) = re {
+            r.is_match(&path.to_string_lossy())
+        } else {
+            path.to_string_lossy().ends_with(&owned)
+        }
+    }
+}
+
 /// Search patterns.
 pub fn search_patterns(
     patterns: &[&str],
@@ -237,16 +257,7 @@ pub fn search_patterns(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let file_filter = include.map(|s| {
-        let re = Regex::new(s).ok();
-        move |path: &Path| -> bool {
-            if let Some(ref r) = re {
-                r.is_match(&path.to_string_lossy())
-            } else {
-                path.to_string_lossy().ends_with(s)
-            }
-        }
-    });
+    let file_filter = include.map(include_filter);
 
     let mut result = ExploreResult {
         matches: vec![],
@@ -543,5 +554,27 @@ mod tests {
         let result = search_patterns(&["needle"], dir.path(), None, 0).unwrap();
         assert_eq!(result.total_matches, 1);
         assert!(result.matches[0].file.ends_with("good.rs"));
+    }
+
+    #[test]
+    fn test_search_patterns_include_invalid_regex_suffix_fallback() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        for (name, body) in [
+            ("hit[invalid", "probe_token\n"),
+            ("miss.txt", "probe_token\n"),
+        ] {
+            std::fs::write(dir.path().join(name), body).unwrap();
+        }
+        let fallback = search_patterns(&["probe_token"], dir.path(), Some("[invalid"), 0).unwrap();
+        assert_eq!(
+            fallback.matches.iter().filter(|m| m.file.ends_with("hit[invalid")).count(),
+            1,
+            "invalid include should still hit via suffix fallback: {:?}",
+            fallback.matches
+        );
+        assert_eq!(fallback.matches.len(), 1);
+        let valid = search_patterns(&["probe_token"], dir.path(), Some(r"miss\.txt$"), 0).unwrap();
+        assert_eq!(valid.total_matches, 1);
+        assert!(valid.matches[0].file.ends_with("miss.txt"));
     }
 }

@@ -59,6 +59,36 @@ pub struct BuiltinToolExecutor {
     pub permission_checker: Option<Arc<sisyphus_tools_system::permissions::PermissionChecker>>,
 }
 
+/// 从 JSON 参数中提取 `path` 字符串；解析失败或缺字段时发声并返回 `None`。
+///
+/// 供权限路径守卫与文件变更通知共用，保持原有放行/不通知语义不变，
+/// 仅消除静默跳过：`args` 非空的 JSON 解析失败带 `tool_id` 与错误告警，
+/// `path` 缺失或非字符串告警并注明依赖路径的检查/通知被跳过。
+/// 本 crate 未直接依赖 `tracing`（且清单文件不在本次改动范围），故用标准错误输出发声。
+fn extract_path_arg(tool_id: &str, args: &[u8]) -> Option<String> {
+    if args.is_empty() {
+        eprintln!(
+            "warn: tool_id={tool_id} path arg missing (empty args); path-dependent check/notification skipped"
+        );
+        return None;
+    }
+    match serde_json::from_slice::<serde_json::Value>(args) {
+        Ok(v) => {
+            let path = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
+            if path.is_none() {
+                eprintln!(
+                    "warn: tool_id={tool_id} path arg missing or not a string; path-dependent check/notification skipped"
+                );
+            }
+            path
+        },
+        Err(e) => {
+            eprintln!("warn: tool_id={tool_id} args JSON parse failed: {e}; path-dependent check/notification skipped");
+            None
+        },
+    }
+}
+
 impl BuiltinToolExecutor {
     /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + file_ 路径守卫）。
     /// `Permission::Ask` 在工具执行轨无交互通道，`require` 会拒绝并
@@ -87,10 +117,7 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
             // 路径守卫：file_* 工具的 path 参数须落在允许的外部目录内
             // （未配置外部目录时 check_path_allowed 直接放行，不改变默认行为）。
             if tool_id.starts_with("file_") {
-                if let Some(path) = serde_json::from_slice::<serde_json::Value>(&args)
-                    .ok()
-                    .and_then(|v| v.get("path").and_then(|p| p.as_str()).map(str::to_string))
-                {
+                if let Some(path) = extract_path_arg(tool_id, &args) {
                     checker
                         .check_path_allowed(std::path::Path::new(&path))
                         .map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
@@ -115,11 +142,7 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
                         // ── file commands ──────────────────────────────
                         "file_read" => file_cmds::cmd_file_read(enriched_args),
                         "file_write" => {
-                            let path = serde_json::from_slice::<serde_json::Value>(&enriched_args)
-                                .ok()
-                                .and_then(|v| {
-                                    v.get("path").and_then(|p| p.as_str()).map(|s| s.to_string())
-                                });
+                            let path = extract_path_arg("file_write", &enriched_args);
                             let res = file_cmds::cmd_file_write(enriched_args);
                             if res.is_ok() {
                                 if let (Some(sink), Some(path)) = (mutation_sink.as_ref(), path) {
@@ -129,11 +152,7 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
                             res
                         },
                         "file_edit" => {
-                            let path = serde_json::from_slice::<serde_json::Value>(&enriched_args)
-                                .ok()
-                                .and_then(|v| {
-                                    v.get("path").and_then(|p| p.as_str()).map(|s| s.to_string())
-                                });
+                            let path = extract_path_arg("file_edit", &enriched_args);
                             let res = file_cmds::cmd_file_edit(enriched_args);
                             if res.is_ok() {
                                 if let (Some(sink), Some(path)) = (mutation_sink.as_ref(), path) {
@@ -143,11 +162,7 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
                             res
                         },
                         "file_edit_all" => {
-                            let path = serde_json::from_slice::<serde_json::Value>(&enriched_args)
-                                .ok()
-                                .and_then(|v| {
-                                    v.get("path").and_then(|p| p.as_str()).map(|s| s.to_string())
-                                });
+                            let path = extract_path_arg("file_edit_all", &enriched_args);
                             let res = file_cmds::cmd_file_edit_all(enriched_args);
                             if res.is_ok() {
                                 if let (Some(sink), Some(path)) = (mutation_sink.as_ref(), path) {
@@ -360,6 +375,17 @@ mod tests {
             file_mutation_sink: None,
             permission_checker: None,
         }
+    }
+
+    #[test]
+    fn extract_path_arg_handles_valid_bad_and_missing_path() {
+        assert_eq!(
+            extract_path_arg("file_write", br#"{"path":"/tmp/x.txt"}"#),
+            Some("/tmp/x.txt".to_string())
+        );
+        assert_eq!(extract_path_arg("file_write", b"not json"), None);
+        assert_eq!(extract_path_arg("file_write", br#"{"foo":1}"#), None);
+        assert_eq!(extract_path_arg("file_write", br#"{"path":123}"#), None);
     }
 
     #[tokio::test]

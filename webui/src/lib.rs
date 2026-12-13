@@ -836,13 +836,32 @@ async fn chaos_toggle_htmx(State(state): State<Arc<AppState>>) -> Response {
     chaos_status_htmx(State(state)).await
 }
 
+/// 解析混沌概率参数（百分比，0-100）。
+///
+/// 缺失（`None`）静默默认 10；存在但解析失败时 warn 后仍默认 10；
+/// 合法值钳制到 0-100。抽为纯函数便于直测四路。
+fn chaos_probability_percent(raw: Option<&str>) -> f64 {
+    match raw {
+        None => 10.0,
+        Some(v) => match v.parse::<f64>() {
+            Ok(n) => n.clamp(0.0, 100.0),
+            Err(e) => {
+                let preview: String = v.chars().take(32).collect();
+                tracing::warn!(
+                    "chaos probability parse failed, defaulting to 10: value={preview:?} error={e}"
+                );
+                10.0
+            },
+        },
+    }
+}
+
 /// 从滑块值 (0-100 整数) 设置混沌故障概率。
 async fn chaos_probability_htmx(
     State(state): State<Arc<AppState>>,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
-    let raw: f64 = params.get("probability").and_then(|v| v.parse().ok()).unwrap_or(10.0);
-    let pct = raw.clamp(0.0, 100.0);
+    let pct = chaos_probability_percent(params.get("probability").map(String::as_str));
     *state.chaos_fault_probability.write().await = pct / 100.0;
 
     chaos_status_htmx(State(state)).await
@@ -1409,18 +1428,45 @@ async fn execute_sop(
 /// 可用的 SOP ID 列表（服务端返回字符串数组）。
 async fn fetch_sop_ids(state: &AppState) -> Vec<String> {
     match bridge_get(state, "/api/sops").send().await {
-        Ok(r) => r.json::<Vec<String>>().await.unwrap_or_default(),
-        Err(_) => vec![],
+        Ok(r) => match r.json::<Vec<String>>().await {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::warn!("fetch_sop_ids: bridge response JSON parse failed: {e}");
+                vec![]
+            },
+        },
+        Err(e) => {
+            tracing::warn!("fetch_sop_ids: bridge request failed: {e}");
+            vec![]
+        },
     }
 }
 
 /// 单个 SOP 详情（`GET /api/sops/{id}`）。
 async fn fetch_sop_detail(state: &AppState, sop_id: &str) -> Option<SopDetail> {
-    let resp = bridge_get(state, &format!("/api/sops/{sop_id}")).send().await.ok()?;
+    let resp = match bridge_get(state, &format!("/api/sops/{sop_id}")).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!("fetch_sop_detail: sop_id={sop_id} bridge request failed: {e}");
+            return None;
+        },
+    };
     if !resp.status().is_success() {
+        let status = resp.status();
+        tracing::warn!(
+            "fetch_sop_detail: sop_id={sop_id} bridge returned non-success status: {status}"
+        );
         return None;
     }
-    resp.json::<SopDetail>().await.ok()
+    match resp.json::<SopDetail>().await {
+        Ok(detail) => Some(detail),
+        Err(e) => {
+            tracing::warn!(
+                "fetch_sop_detail: sop_id={sop_id} bridge response JSON parse failed: {e}"
+            );
+            None
+        },
+    }
 }
 
 /// 把 `SOPGraphConfig` 铺成固定网格布局（服务端不提供坐标）。
@@ -2270,5 +2316,32 @@ mod tests {
     fn test_format_bridge_error_falls_back_to_body() {
         let msg = format_bridge_error(reqwest::StatusCode::BAD_REQUEST, "plain failure");
         assert_eq!(msg, "HTTP 400 Bad Request: plain failure");
+    }
+
+    // ── 混沌概率纯助手 chaos_probability_percent ──
+    // fetch_* 需起假 bridge 才能直测，本批如实标注链路缺口，仅直测纯助手。
+
+    #[test]
+    fn test_chaos_probability_percent_missing_defaults_10() {
+        assert_eq!(chaos_probability_percent(None), 10.0);
+    }
+
+    #[test]
+    fn test_chaos_probability_percent_bad_value_defaults_10() {
+        assert_eq!(chaos_probability_percent(Some("abc")), 10.0);
+        assert_eq!(chaos_probability_percent(Some("")), 10.0);
+    }
+
+    #[test]
+    fn test_chaos_probability_percent_valid_value() {
+        assert_eq!(chaos_probability_percent(Some("25")), 25.0);
+        assert_eq!(chaos_probability_percent(Some("0")), 0.0);
+        assert_eq!(chaos_probability_percent(Some("100")), 100.0);
+    }
+
+    #[test]
+    fn test_chaos_probability_percent_out_of_range_clamped() {
+        assert_eq!(chaos_probability_percent(Some("150")), 100.0);
+        assert_eq!(chaos_probability_percent(Some("-5")), 0.0);
     }
 }

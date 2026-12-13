@@ -29,17 +29,7 @@ pub fn search_patterns(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let file_filter = include.map(|s| {
-        let re = Regex::new(s).ok();
-        move |path: &Path| -> bool {
-            if let Some(ref r) = re {
-                r.is_match(&path.to_string_lossy())
-            } else {
-                // If include is not a valid regex, use it as a simple suffix match
-                path.to_string_lossy().ends_with(s)
-            }
-        }
-    });
+    let file_filter = include.map(crate::file::include_filter);
 
     let mut result = ExploreResult {
         matches: vec![],
@@ -434,5 +424,20 @@ pub fn helper() -> u32 {
         let dir = setup_test_dir();
         let result = find_files("[", dir.path(), None);
         assert!(result.is_err(), "invalid glob pattern should error");
+    }
+
+    #[test]
+    fn test_search_patterns_include_invalid_regex_suffix_fallback() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        std::fs::write(dir.path().join("keep[invalid"), "hit_needle\n").unwrap();
+        std::fs::write(dir.path().join("skip.rs"), "hit_needle\n").unwrap();
+        let fallback = search_patterns(&["hit_needle"], dir.path(), Some("[invalid"), 0).unwrap();
+        assert_eq!(fallback.files_scanned, 1);
+        assert_eq!(fallback.total_matches, 1);
+        assert!(fallback.matches[0].file.ends_with("keep[invalid"));
+        let valid = search_patterns(&["hit_needle"], dir.path(), Some(r"\.rs$"), 0).unwrap();
+        assert_eq!(valid.files_scanned, 1);
+        assert_eq!(valid.total_matches, 1);
+        assert!(valid.matches[0].file.ends_with("skip.rs"));
     }
 }
