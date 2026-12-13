@@ -90,28 +90,46 @@ fn row_to_experience_tuple(row: ExperienceRowTuple) -> sisyphus_types::experienc
 /// 具体行类型而非泛型：反熵查询固定跑在本 store 的 `SqlitePool` 上，写死
 /// `SqliteRow` 比泛型少一堆 `Decode`/`Type` 约束，可读性也更好。
 ///
-/// 列用名字取而非下标，因为下标位置依赖具体驱动的列顺序。这里每个字段的
-/// `unwrap_or_default` 都是**局部降级**：列缺失时该行退化为默认值经验，而不是让
-/// 整批反熵回送失败——反熵是旁路，不应因一行脏数据拖垮整次同步。
+/// 列用名字取而非下标，因为下标位置依赖具体驱动的列顺序。任一列解码
+/// 失败（缺列、类型漂移等）都带列名向上传播：把坏行折叠成默认值经验会
+/// 让反熵静默回送错误载荷，与 `load_experiences_by_keys` 对 `id` 读取
+/// 失败必须传播的口径一致。仅 vector_clock 的 JSON 内容坏掉时保留
+/// [`row_to_experience_tuple`] 的 warn + 空时钟局部降级，不扩大。
 fn experience_tuple_from_row(
     row: sqlx::sqlite::SqliteRow,
-) -> sisyphus_types::experience::ExperienceTuple {
-    let ctx_text: String = row.try_get("context_text").unwrap_or_default();
-    let ctx_hash: String = row.try_get("context_hash").unwrap_or_default();
+) -> Result<sisyphus_types::experience::ExperienceTuple> {
+    let ctx_text: String = row
+        .try_get("context_text")
+        .context("failed to decode column 'context_text' from experience row")?;
+    let ctx_hash: String = row
+        .try_get("context_hash")
+        .context("failed to decode column 'context_hash' from experience row")?;
     // NULL 解码：`try_get::<String>().ok()` 会把 SQLite NULL 误读成 `Some("")`，
     // 与元组路径（`Option<String>` 正确得 None）不一致——共享经验
     //（project_id = NULL）经反熵路径读回成 "" 后对任何租户查询都不可见。
-    let action_id: Option<String> =
-        row.try_get::<Option<String>, _>("action_id").unwrap_or_default();
-    let proj_id: Option<String> =
-        row.try_get::<Option<String>, _>("project_id").unwrap_or_default();
-    let success: bool = row.try_get("outcome_success").unwrap_or(false);
-    let dev: f64 = row.try_get("deviation_score").unwrap_or(0.0);
-    let cost: i64 = row.try_get("cost").unwrap_or(0);
-    let ts: i64 = row.try_get("timestamp").unwrap_or(0);
-    let ver: i64 = row.try_get("version").unwrap_or(0);
-    let vc_json: String = row.try_get("vector_clock").unwrap_or_default();
-    row_to_experience_tuple((
+    let action_id: Option<String> = row
+        .try_get::<Option<String>, _>("action_id")
+        .context("failed to decode column 'action_id' from experience row")?;
+    let proj_id: Option<String> = row
+        .try_get::<Option<String>, _>("project_id")
+        .context("failed to decode column 'project_id' from experience row")?;
+    let success: bool = row
+        .try_get("outcome_success")
+        .context("failed to decode column 'outcome_success' from experience row")?;
+    let dev: f64 = row
+        .try_get("deviation_score")
+        .context("failed to decode column 'deviation_score' from experience row")?;
+    let cost: i64 =
+        row.try_get("cost").context("failed to decode column 'cost' from experience row")?;
+    let ts: i64 = row
+        .try_get("timestamp")
+        .context("failed to decode column 'timestamp' from experience row")?;
+    let ver: i64 =
+        row.try_get("version").context("failed to decode column 'version' from experience row")?;
+    let vc_json: String = row
+        .try_get("vector_clock")
+        .context("failed to decode column 'vector_clock' from experience row")?;
+    Ok(row_to_experience_tuple((
         ctx_text,
         ctx_hash,
         action_id,
@@ -124,7 +142,7 @@ fn experience_tuple_from_row(
         ts.max(0),
         ver.max(0),
         vc_json,
-    ))
+    )))
 }
 
 /// Multi-Frontier Store: L1 (LRU cache) + L2 (SQLite) with async write buffering.
@@ -900,7 +918,7 @@ impl MfsStore {
                 let id: String = row
                     .try_get("id")
                     .context("Failed to read experience id for anti-entropy delta")?;
-                out.push((id, experience_tuple_from_row(row)));
+                out.push((id, experience_tuple_from_row(row)?));
             }
         }
 
@@ -1836,6 +1854,83 @@ mod tests {
         // version 仍可读，vector_clock 回退为空
         assert_eq!(got.version, 1);
         assert!(got.vector_clock.is_empty());
+    }
+
+    /// 合法行经新签名应正常返回，且可空列 NULL 仍正确解码为 None
+    /// （project_id = None 时不得被折叠成 Some("")）。
+    #[tokio::test]
+    async fn test_load_experiences_by_keys_valid_row_preserved() {
+        let store = test_store().await;
+        let exp = make_exp_with_clock(1_700_000_000_800, "anti-entropy-ok", None, "node-z", 4);
+        let id = sid(&exp);
+        store.record_experience(&exp, &id).await.expect("rec failed");
+
+        let got = store
+            .load_experiences_by_keys(&[id.clone()])
+            .await
+            .expect("load valid row must succeed");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, id);
+        assert_eq!(got[0].1.context_text, "anti-entropy-ok");
+        assert_eq!(got[0].1.project_id, None, "NULL project_id 应解码为 None");
+        assert_eq!(got[0].1.action_id, "act");
+        assert_eq!(got[0].1.cost, 10);
+        assert_eq!(got[0].1.version, 4);
+        assert_eq!(got[0].1.vector_clock.get("node-z"), Some(&4));
+    }
+
+    /// 类型漂移坏行（cost 存文本）：经 load_experiences_by_keys 应返回 Err，
+    /// 且错误链指明列名，不得静默折叠成空经验。
+    #[tokio::test]
+    async fn test_load_experiences_by_keys_bad_cost_type_propagates_with_column_name() {
+        let store = test_store().await;
+        let exp = make_exp_with_clock(
+            1_700_000_000_900,
+            "anti-entropy-bad",
+            Some("proj-b"),
+            "node-z",
+            2,
+        );
+        let id = sid(&exp);
+        store.record_experience(&exp, &id).await.expect("rec failed");
+
+        sqlx::query("UPDATE experiences SET cost = ? WHERE id = ?")
+            .bind("not-a-number")
+            .bind(&id)
+            .execute(&store.l2)
+            .await
+            .expect("corrupt cost to text");
+
+        let err =
+            store.load_experiences_by_keys(&[id]).await.expect_err("坏行应传播错误而非静默降级");
+        let chain = format!("{err:?}");
+        assert!(chain.contains("cost"), "错误应指明列名 cost，实际: {chain}");
+    }
+
+    /// vector_clock 内容坏 JSON 保留既有降级：经 load 仍 Ok 且空时钟（不扩大传播）。
+    #[tokio::test]
+    async fn test_load_experiences_by_keys_bad_vector_clock_json_still_falls_back() {
+        let store = test_store().await;
+        let exp = make_exp_with_clock(
+            1_700_000_001_000,
+            "anti-entropy-vc",
+            Some("proj-v"),
+            "node-z",
+            3,
+        );
+        let id = sid(&exp);
+        store.record_experience(&exp, &id).await.expect("rec failed");
+
+        sqlx::query("UPDATE experiences SET vector_clock = ? WHERE id = ?")
+            .bind("{not json")
+            .bind(&id)
+            .execute(&store.l2)
+            .await
+            .expect("corrupt vector_clock");
+
+        let got = store.load_experiences_by_keys(&[id]).await.expect("坏时钟 JSON 不应整批失败");
+        assert_eq!(got.len(), 1);
+        assert!(got[0].1.vector_clock.is_empty(), "坏时钟应回退空时钟");
     }
 }
 

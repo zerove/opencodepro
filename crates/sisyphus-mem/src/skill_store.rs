@@ -6,6 +6,21 @@ use sisyphus_types::TypesError;
 use sisyphus_types::skill::{SkillBundle, SkillMetadata};
 use sqlx::{Row, SqlitePool};
 
+/// bundle_json 预览最大字符数（按字符截断，避免多字节字符被切断）。
+const BUNDLE_JSON_PREVIEW_CHARS: usize = 128;
+
+/// 纯解析：bundle_json → SkillBundle。
+/// 错误文本与类型供 `get` 传播、`list` 记录三方复用，保持口径一致。
+fn parse_bundle(bundle_json: &str) -> Result<SkillBundle, TypesError> {
+    serde_json::from_str::<SkillBundle>(bundle_json)
+        .map_err(|e| TypesError::InternalError(format!("Failed to deserialize skill bundle: {e}")))
+}
+
+/// 按字符截断的 bundle_json 预览（最多 `BUNDLE_JSON_PREVIEW_CHARS` 个字符）。
+fn bundle_json_preview(bundle_json: &str) -> String {
+    bundle_json.chars().take(BUNDLE_JSON_PREVIEW_CHARS).collect()
+}
+
 #[derive(Clone)]
 /// Skill Store.
 pub struct SkillStore {
@@ -82,9 +97,7 @@ impl SkillStore {
 
         if let Some(row) = row {
             let bundle_json: String = row.get(0);
-            let bundle: SkillBundle = serde_json::from_str(&bundle_json).map_err(|e| {
-                TypesError::InternalError(format!("Failed to deserialize skill bundle: {e}"))
-            })?;
+            let bundle = parse_bundle(&bundle_json)?;
             Ok(Some(bundle))
         } else {
             Ok(None)
@@ -92,6 +105,7 @@ impl SkillStore {
     }
 
     /// List all currently installed skills with their metadata.
+    /// 单行 bundle_json 解析失败时发声（warn）并跳过该行，不整批失败。
     pub async fn list(&self) -> Result<Vec<SkillMetadata>, TypesError> {
         let rows = sqlx::query("SELECT bundle_json FROM installed_skills")
             .fetch_all(&self.pool)
@@ -101,8 +115,16 @@ impl SkillStore {
         let mut skills = Vec::new();
         for row in rows {
             let bundle_json: String = row.get(0);
-            if let Ok(bundle) = serde_json::from_str::<SkillBundle>(&bundle_json) {
-                skills.push(bundle.metadata);
+            match parse_bundle(&bundle_json) {
+                Ok(bundle) => skills.push(bundle.metadata),
+                Err(e) => {
+                    tracing::warn!(
+                        error = %e,
+                        bundle_json = %bundle_json_preview(&bundle_json),
+                        bundle_json_len = bundle_json.len(),
+                        "Skipping skill row with unparsable bundle_json in list"
+                    )
+                },
             }
         }
         Ok(skills)
@@ -119,6 +141,83 @@ impl SkillStore {
             })?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_bundle(id: &str) -> SkillBundle {
+        SkillBundle::new(
+            SkillMetadata {
+                id: id.to_string(),
+                name: "test-skill".to_string(),
+                version: "0.1.0".to_string(),
+                author: "test".to_string(),
+                description: "测试技能".to_string(),
+                tags: vec![],
+                created_at: 0,
+            },
+            sisyphus_types::graph::SOPGraphConfig {
+                nodes: vec![],
+                edges: vec![],
+            },
+        )
+    }
+
+    async fn make_store() -> (SkillStore, SqlitePool) {
+        let pool = SqlitePool::connect("sqlite::memory:").await.expect("内存池必须连接成功");
+        let store = SkillStore::new(pool.clone()).await.expect("技能存储必须初始化");
+        (store, pool)
+    }
+
+    #[tokio::test]
+    async fn list_empty_store_returns_empty() {
+        let (store, _pool) = make_store().await;
+        assert!(store.list().await.expect("列表必须成功").is_empty());
+    }
+
+    #[tokio::test]
+    async fn list_skips_bad_row_keeps_valid_row_without_panic() {
+        let (store, pool) = make_store().await;
+        store.install(make_bundle("good-1")).await.expect("安装合法技能必须成功");
+        sqlx::query(
+            "INSERT INTO installed_skills (id, bundle_json, version, installed_at) \
+             VALUES (?1, ?2, ?3, ?4)",
+        )
+        .bind("bad-1")
+        .bind("{not valid json")
+        .bind("0.0.0")
+        .bind(0_i64)
+        .execute(&pool)
+        .await
+        .expect("直接插入坏行必须成功");
+
+        let listed = store.list().await.expect("坏行不应使 list 失败");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "good-1");
+        // get 同行仍传播既有错误（口径：list 跳过发声、get 报错）。
+        assert!(store.get("bad-1").await.is_err());
+        assert!(store.get("good-1").await.expect("合法行应可读").is_some());
+    }
+
+    #[test]
+    fn bundle_json_preview_truncates_to_128_chars_char_safely() {
+        let long = "界".repeat(200);
+        let preview = bundle_json_preview(&long);
+        assert_eq!(preview.chars().count(), 128);
+        assert_eq!(bundle_json_preview("short"), "short");
+    }
+
+    #[test]
+    fn parse_bundle_rejects_bad_json_with_internal_error() {
+        match parse_bundle("{bad") {
+            Err(TypesError::InternalError(msg)) => {
+                assert!(msg.starts_with("Failed to deserialize skill bundle:"));
+            },
+            other => panic!("期望 InternalError，实际 {other:?}"),
+        }
     }
 }
 

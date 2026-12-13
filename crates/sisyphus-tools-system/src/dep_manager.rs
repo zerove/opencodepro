@@ -145,8 +145,22 @@ impl DependencyManager {
 
     /// Run a comprehensive check: vulnerabilities + outdated + dep count.
     pub async fn check_all(&self) -> ToolResult<DepReport> {
-        let vulnerabilities = self.check_vulnerabilities().await.unwrap_or_default();
-        let outdated = self.list_outdated().await.unwrap_or_default();
+        let vulnerabilities = self.check_vulnerabilities().await.unwrap_or_else(|e| {
+            tracing::warn!(
+                manifest_path = %self.manifest_path,
+                error = %e,
+                "check_vulnerabilities failed; returning empty list"
+            );
+            Vec::default()
+        });
+        let outdated = self.list_outdated().await.unwrap_or_else(|e| {
+            tracing::warn!(
+                manifest_path = %self.manifest_path,
+                error = %e,
+                "list_outdated failed; returning empty list"
+            );
+            Vec::default()
+        });
         let dep_count = self.count_dependencies();
 
         Ok(DepReport {
@@ -158,24 +172,32 @@ impl DependencyManager {
 
     /// Count dependencies in Cargo.toml (rough estimate via line scan).
     pub fn count_dependencies(&self) -> usize {
-        let content = std::fs::read_to_string(&self.manifest_path).ok();
-        match content {
-            Some(text) => text
-                .lines()
-                .filter(|l| {
-                    let t = l.trim();
-                    // Dependency lines look like: `name = "version"` or `name = { ... }`
-                    !t.is_empty()
-                        && !t.starts_with('#')
-                        && !t.starts_with('[')
-                        && (t.contains(" = \"") || t.contains("= {"))
-                        && !t.starts_with("name")
-                        && !t.starts_with("version")
-                        && !t.starts_with("edition")
-                })
-                .count(),
-            None => 0,
-        }
+        let content = match std::fs::read_to_string(&self.manifest_path) {
+            Ok(text) => text,
+            Err(e) => {
+                tracing::warn!(
+                    manifest_path = %self.manifest_path,
+                    path = %self.manifest_path,
+                    error = %e,
+                    "count_dependencies: failed to read manifest; returning 0"
+                );
+                return 0;
+            },
+        };
+        content
+            .lines()
+            .filter(|l| {
+                let t = l.trim();
+                // Dependency lines look like: `name = "version"` or `name = { ... }`
+                !t.is_empty()
+                    && !t.starts_with('#')
+                    && !t.starts_with('[')
+                    && (t.contains(" = \"") || t.contains("= {"))
+                    && !t.starts_with("name")
+                    && !t.starts_with("version")
+                    && !t.starts_with("edition")
+            })
+            .count()
     }
 
     fn save_updated(&self, content: &str) -> ToolResult<String> {
@@ -395,6 +417,14 @@ tempfile = "3"
         let dm = DependencyManager::new(&path);
         // At least 3 deps (serde, tokio, tempfile)
         assert!(dm.count_dependencies() >= 3);
+    }
+
+    #[test]
+    fn test_count_dependencies_missing_file_returns_zero_without_panic() {
+        let (dir, _path) = create_temp_cargo_toml("[dependencies]\n");
+        let missing = dir.path().join("does-not-exist").join("Cargo.toml");
+        let dm = DependencyManager::new(&missing.to_string_lossy());
+        assert_eq!(dm.count_dependencies(), 0);
     }
 
     #[test]
