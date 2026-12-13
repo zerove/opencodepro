@@ -706,20 +706,56 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     }
 
     /// Load a checkpoint if one exists.
+    ///
+    /// 文件不存在仍静默返回 `None`；文件存在但读失败或 JSON 解析失败时
+    /// `tracing::warn!` 带完整 path 与 error 后回 `None`（恢复路径将整轮重计划）。
     pub fn load_checkpoint(&self) -> Option<DevCheckpoint> {
         let path = self.checkpoint_dir.as_ref()?.join("dev_checkpoint.json");
         if !path.exists() {
             return None;
         }
-        let content = std::fs::read_to_string(path).ok()?;
-        serde_json::from_str(&content).ok()
+        let content = match std::fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "failed to read developer checkpoint; falling back to fresh plan"
+                );
+                return None;
+            },
+        };
+        match serde_json::from_str(&content) {
+            Ok(checkpoint) => Some(checkpoint),
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "failed to parse developer checkpoint; falling back to fresh plan"
+                );
+                None
+            },
+        }
     }
 
     /// Clear checkpoint (call after successful completion).
+    ///
+    /// `NotFound` 静默；其它删除错误同样 `tracing::warn!` 带完整 path 与 error。
     pub fn clear_checkpoint(&self) {
         if let Some(ref dir) = self.checkpoint_dir {
             let path = dir.join("dev_checkpoint.json");
-            let _ = std::fs::remove_file(path);
+            match std::fs::remove_file(&path) {
+                Ok(()) => {},
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+                Err(e) => {
+                    tracing::warn!(
+                        path = %path.display(),
+                        error = %e,
+                        "failed to clear developer checkpoint"
+                    );
+                },
+            }
         }
     }
 
@@ -1662,4 +1698,55 @@ mod checkpoint_atomic_tests {
         );
         assert_no_tmp_residue(dir.path());
     }
+
+    #[test]
+    fn checkpoint_load_missing_file_returns_none() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
+        assert!(dev.load_checkpoint().is_none(), "缺失文件应回 None");
+        // 清理缺失文件为 NotFound 静默分支：不 panic、不新建文件。
+        dev.clear_checkpoint();
+        assert!(!dir.path().join("dev_checkpoint.json").exists());
+    }
+
+    #[test]
+    fn checkpoint_load_corrupt_json_returns_none_and_preserves_file() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        let path = dir.path().join("dev_checkpoint.json");
+        std::fs::write(&path, "{ this is not json").expect("写损坏检查点");
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
+        assert!(dev.load_checkpoint().is_none(), "损坏 JSON 应回 None");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("损坏文件应仍可读"),
+            "{ this is not json",
+            "load 不应覆盖/删除损坏文件"
+        );
+    }
+
+    #[test]
+    fn checkpoint_load_directory_path_returns_none_no_panic() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        // dev_checkpoint.json 本身是目录：存在但 read_to_string 读失败（IsADirectory）。
+        std::fs::create_dir(dir.path().join("dev_checkpoint.json")).expect("建目录占位");
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
+        assert!(
+            dev.load_checkpoint().is_none(),
+            "目录路径读失败应回 None 且不 panic"
+        );
+    }
+
+    #[test]
+    fn checkpoint_clear_removes_existing_file() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        let path = dir.path().join("dev_checkpoint.json");
+        std::fs::write(&path, "{}").expect("写检查点占位");
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
+        dev.clear_checkpoint();
+        assert!(!path.exists(), "clear 应删除已有检查点文件");
+    }
+    // 注：clear_checkpoint 的非 NotFound 删除错误分支（warn）难以直测：
+    // 需以目录占位 dev_checkpoint.json 使 remove_file 在 Unix 上实际会失败
+    // （EISDIR/EPERM），但该行为跨平台不一致且会把空目录删除语义混入断言；
+    // 不用权限位假绿（root/代理环境下权限位常失效）。该分支仅经代码审查覆盖，
+    // 链路缺口登记于本次回报。
 }

@@ -43,8 +43,30 @@ fn workspace_members(root: &Path) -> AnyResult<Vec<String>> {
 }
 
 fn toml_doc(path: &Path) -> Option<toml::Value> {
-    let text = std::fs::read_to_string(path).ok()?;
-    toml::from_str(&text).ok()
+    // 本审计 crate 无 tracing 依赖，沿用本包惯例用 eprintln 发声（见 doc_counts.rs 的「读取失败」）。
+    // 签名保持不变：调用方仍以 None + continue 跳清单，故坏 manifest 仍被跳过、仅多一条警告，
+    // 而不是改为报错失败——这是保签名的有意取舍，避免本批改动牵动 stub_targets/needs_protoc 的控制流。
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            eprintln!(
+                "⚠️ 读取 manifest 失败 {}: {e}（将跳过该清单）",
+                path.display()
+            );
+            return None;
+        },
+    };
+    match toml::from_str(&text) {
+        Ok(doc) => Some(doc),
+        Err(e) => {
+            eprintln!(
+                "⚠️ 解析 manifest 失败 {}: {e}（将跳过该清单）",
+                path.display()
+            );
+            None
+        },
+    }
 }
 
 /// 收集需要造空壳的 target 路径 -> 内容。
@@ -621,6 +643,45 @@ mod tests {
             .filter(|n| n.contains(".tmp-"))
             .collect();
         assert!(residue.is_empty(), "不应残留临时文件：{residue:?}");
+    }
+
+    #[test]
+    fn dockerfile_toml_doc_missing_returns_none() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let path = td.path().join("does-not-exist.toml");
+        assert!(toml_doc(&path).is_none(), "不存在的文件应静默回 None");
+    }
+
+    #[test]
+    fn dockerfile_toml_doc_bad_toml_returns_none_without_panic() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let path = td.path().join("Cargo.toml");
+        std::fs::write(&path, "[package\nname = \"broken\n").expect("写坏 TOML");
+        assert!(toml_doc(&path).is_none(), "坏 TOML 应回 None 而非 panic");
+    }
+
+    #[test]
+    fn dockerfile_toml_doc_valid_returns_key_fields() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let path = td.path().join("Cargo.toml");
+        std::fs::write(
+            &path,
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[[bin]]\nname = \"r\"\npath = \"runner.rs\"\n",
+        )
+        .expect("写合法 TOML");
+        let doc = toml_doc(&path).expect("合法 TOML 应返回 Some");
+        assert_eq!(
+            doc.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()),
+            Some("demo")
+        );
+        assert_eq!(
+            doc.get("bin")
+                .and_then(|b| b.as_array())
+                .and_then(|a| a.first())
+                .and_then(|e| e.get("path"))
+                .and_then(|p| p.as_str()),
+            Some("runner.rs")
+        );
     }
 
     #[test]

@@ -623,8 +623,32 @@ impl SOPEvolver for LlmEvolver {
 pub struct StandardReflector;
 
 impl StandardReflector {
+    /// 轨迹坏行预览：至多取 128 个字符（按字符计，字符边界安全）。
+    fn trace_line_preview(line: &str) -> String {
+        line.chars().take(128).collect()
+    }
+
     pub(crate) fn parse_trace(trace: &str) -> Vec<RecordedNode> {
-        trace.lines().filter_map(|line| serde_json::from_str::<RecordedNode>(line).ok()).collect()
+        let mut records = Vec::new();
+        for (idx, line) in trace.lines().enumerate() {
+            // 空行与纯空白行静默跳过，不计错。
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<RecordedNode>(line) {
+                Ok(record) => records.push(record),
+                Err(error) => {
+                    let preview = Self::trace_line_preview(line);
+                    tracing::warn!(
+                        line_number = idx + 1,
+                        error = %error,
+                        preview = %preview,
+                        "skipping unparsable trace line"
+                    );
+                },
+            }
+        }
+        records
     }
 
     pub(crate) fn analyze(records: &[RecordedNode]) -> (f64, Vec<String>) {
@@ -776,6 +800,47 @@ impl Reflector for StandardReflector {
             evolved_sop_structure: None,
             records,
         })
+    }
+}
+
+#[cfg(test)]
+mod parse_trace_warn_tests {
+    use super::StandardReflector;
+
+    #[test]
+    fn parse_trace_valid_mixed_with_blank_lines() {
+        let trace = "{\"node\":\"a\",\"status\":\"ok\",\"output\":\"done\"}\n\n   \n{\"node\":\"b\",\"status\":\"ok\",\"output\":\"x\"}\n\t\n";
+        let records = StandardReflector::parse_trace(trace);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].node, "a");
+        assert_eq!(records[1].node, "b");
+    }
+
+    #[test]
+    fn parse_trace_bad_line_skipped_valid_kept() {
+        let trace = "not-json\n{\"node\":\"a\",\"status\":\"ok\",\"output\":\"\"}\ngarbage";
+        let records = StandardReflector::parse_trace(trace);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, "a");
+    }
+
+    #[test]
+    fn parse_trace_misspelled_field_skipped() {
+        // 字段名拼写漂移（如 statsu）缺少必填 status，应跳过该行而非误解析。
+        let trace = "{\"node\":\"a\",\"statsu\":\"ok\",\"output\":\"\"}\n{\"node\":\"b\",\"status\":\"ok\",\"output\":\"\"}";
+        let records = StandardReflector::parse_trace(trace);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].node, "b");
+    }
+
+    #[test]
+    fn trace_line_preview_truncates_to_128_chars() {
+        let long = "x".repeat(200);
+        assert_eq!(
+            StandardReflector::trace_line_preview(&long).chars().count(),
+            128
+        );
+        assert_eq!(StandardReflector::trace_line_preview("abc"), "abc");
     }
 }
 
