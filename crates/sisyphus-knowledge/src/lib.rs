@@ -262,16 +262,25 @@ impl AssetManager {
         let snapshot = graph.to_snapshot();
         drop(graph);
 
-        let json = serde_json::to_vec(&snapshot)
-            .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+        let json = serde_json::to_vec(&snapshot).map_err(|e| {
+            KnowledgeError::StorageError(format!(
+                "failed to serialize knowledge graph for storage at {}: {}",
+                self.storage_path.display(),
+                e
+            ))
+        })?;
 
         // Ensure parent directory exists
         if let Some(parent) = self.storage_path.parent() {
             // tokio::fs 而非 std::fs：这两个方法在 async 上下文里被调用，
             // 同步文件 I/O 会阻塞 runtime worker 线程（大图快照的写入尤其明显）。
-            tokio::fs::create_dir_all(parent)
-                .await
-                .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+            tokio::fs::create_dir_all(parent).await.map_err(|e| {
+                KnowledgeError::StorageError(format!(
+                    "failed to create parent directory for storage at {}: {}",
+                    self.storage_path.display(),
+                    e
+                ))
+            })?;
         }
 
         // 临时文件名带 pid 与版本号：并发实例与同一实例的重复 save 不会互踩。
@@ -283,17 +292,41 @@ impl AssetManager {
 
         {
             use tokio::io::AsyncWriteExt;
-            let mut file = tokio::fs::File::create(&tmp_path)
-                .await
-                .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
-            file.write_all(&json).await.map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+            let mut file = tokio::fs::File::create(&tmp_path).await.map_err(|e| {
+                KnowledgeError::StorageError(format!(
+                    "failed to create temporary storage file at {} (for {}): {}",
+                    tmp_path.display(),
+                    self.storage_path.display(),
+                    e
+                ))
+            })?;
+            file.write_all(&json).await.map_err(|e| {
+                KnowledgeError::StorageError(format!(
+                    "failed to write temporary storage file at {} (for {}): {}",
+                    tmp_path.display(),
+                    self.storage_path.display(),
+                    e
+                ))
+            })?;
             // 先 sync 再 rename：否则掉电后 rename 可能先落盘而数据未落盘。
-            file.sync_all().await.map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+            file.sync_all().await.map_err(|e| {
+                KnowledgeError::StorageError(format!(
+                    "failed to sync temporary storage file at {} (for {}): {}",
+                    tmp_path.display(),
+                    self.storage_path.display(),
+                    e
+                ))
+            })?;
         }
 
-        tokio::fs::rename(&tmp_path, &self.storage_path)
-            .await
-            .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+        tokio::fs::rename(&tmp_path, &self.storage_path).await.map_err(|e| {
+            KnowledgeError::StorageError(format!(
+                "failed to replace storage at {} from temporary file {}: {}",
+                self.storage_path.display(),
+                tmp_path.display(),
+                e
+            ))
+        })?;
 
         // 只在落盘成功后推进已落盘版本；失败时保持 dirty 以便重试。
         self.persisted_version.store(target_version, std::sync::atomic::Ordering::Release);
@@ -303,19 +336,40 @@ impl AssetManager {
     }
 
     /// Load the knowledge graph from disk.
+    ///
+    /// # Errors
+    /// - 文件不存在时返回 `Ok` 并保留空图（首次启动语义不变）。
+    /// - 文件存在但探测存在性、读取或 JSON 解析失败时，返回带完整
+    ///   `storage_path`（display）与原始错误的 [`KnowledgeError::StorageError`]
+    ///   上抛；真实损坏不会被空图吞没，调用方能据此定位具体文件排查。
     pub async fn load(&self) -> Result<(), KnowledgeError> {
         match tokio::fs::try_exists(&self.storage_path).await {
             Ok(false) => return Ok(()), // no file yet, start fresh
             Ok(true) => {},
-            Err(e) => return Err(KnowledgeError::StorageError(e.to_string())),
+            Err(e) => {
+                return Err(KnowledgeError::StorageError(format!(
+                    "failed to probe knowledge storage at {}: {}",
+                    self.storage_path.display(),
+                    e
+                )));
+            },
         }
 
-        let json = tokio::fs::read_to_string(&self.storage_path)
-            .await
-            .map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+        let json = tokio::fs::read_to_string(&self.storage_path).await.map_err(|e| {
+            KnowledgeError::StorageError(format!(
+                "failed to read knowledge storage at {}: {}",
+                self.storage_path.display(),
+                e
+            ))
+        })?;
 
-        let snapshot: KnowledgeSnapshot =
-            serde_json::from_str(&json).map_err(|e| KnowledgeError::StorageError(e.to_string()))?;
+        let snapshot: KnowledgeSnapshot = serde_json::from_str(&json).map_err(|e| {
+            KnowledgeError::StorageError(format!(
+                "failed to parse knowledge storage at {}: {}",
+                self.storage_path.display(),
+                e
+            ))
+        })?;
 
         let mut graph = self.graph.write().await;
         *graph = KnowledgeGraph::from_snapshot(snapshot);
@@ -827,10 +881,46 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bad.json");
         std::fs::write(&path, "{not valid json!!!").unwrap();
-        let manager = AssetManager::new(path);
+        let manager = AssetManager::new(path.clone());
         let err = manager.load().await.unwrap_err();
         match err {
-            KnowledgeError::StorageError(_) => {},
+            KnowledgeError::StorageError(msg) => {
+                assert!(
+                    msg.contains(&path.display().to_string()),
+                    "corrupted-file StorageError must contain storage_path {}, got: {}",
+                    path.display(),
+                    msg
+                );
+            },
+            _ => panic!("expected StorageError"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_load_missing_file_ok_empty_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missing.json");
+        let manager = AssetManager::new(path);
+        manager.load().await.unwrap();
+        assert_eq!(manager.asset_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_load_directory_path_errors_with_path() {
+        let dir = tempfile::tempdir().unwrap();
+        // storage_path 直接指向目录：探测存在性成功，但读取必然失败。
+        let path = dir.path().to_path_buf();
+        let manager = AssetManager::new(path.clone());
+        let err = manager.load().await.unwrap_err();
+        match err {
+            KnowledgeError::StorageError(msg) => {
+                assert!(
+                    msg.contains(&path.display().to_string()),
+                    "directory-path StorageError must contain storage_path {}, got: {}",
+                    path.display(),
+                    msg
+                );
+            },
             _ => panic!("expected StorageError"),
         }
     }

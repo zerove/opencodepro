@@ -342,9 +342,18 @@ fn yaml_str(v: &YamlValue) -> String {
     }
 }
 
+/// 读取并解析 workflow 文件。
+///
+/// 读文件失败带 `rel` 路径上抛；YAML 解析失败同样带 `rel` 路径与原始
+/// 解析错误上抛，不再静默折叠为 `YamlValue::Null`（旧行为会让坏 YAML
+/// 被误报成「缺失 metadata step」）。合法空文档仍由 `serde_yaml` 返回
+/// `Null`，属正常结果而非错误。
 fn load_workflow(root: &Path, rel: &str) -> AnyResult<YamlValue> {
-    let text = std::fs::read_to_string(root.join(rel))?;
-    Ok(serde_yaml::from_str(&text).unwrap_or(YamlValue::Null))
+    let text = std::fs::read_to_string(root.join(rel))
+        .map_err(|e| anyhow::anyhow!("{rel}: 读取失败: {e}"))?;
+    let value: YamlValue =
+        serde_yaml::from_str(&text).map_err(|e| anyhow::anyhow!("{rel}: YAML 解析失败: {e}"))?;
+    Ok(value)
 }
 
 /// 找到 `docker/metadata-action` 的 step，返回其 `with` 映射（缺省空映射）。
@@ -767,4 +776,60 @@ pub fn audit_docker_release(do_self_check: bool) -> AnyResult<i32> {
     }
     println!("\n✅ Docker 发布契约审计通过");
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_workflow(dir: &tempfile::TempDir, rel: &str, content: &str) -> PathBuf {
+        let path = dir.path().join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("创建测试目录");
+        }
+        std::fs::write(&path, content).expect("写测试 workflow");
+        path
+    }
+
+    #[test]
+    fn load_workflow_bad_yaml_errors_with_rel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rel = ".github/workflows/bad.yml";
+        write_workflow(&dir, rel, "jobs: [unclosed\n");
+        let err = load_workflow(dir.path(), rel).expect_err("坏 YAML 应报错而非折叠为 Null");
+        let msg = format!("{err}");
+        assert!(msg.contains(rel), "错误应含 rel 路径，实得：{msg}");
+    }
+
+    #[test]
+    fn load_workflow_valid_yaml_parses() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rel = ".github/workflows/good.yml";
+        write_workflow(&dir, rel, "name: test\njobs:\n  build:\n    steps: []\n");
+        let value = load_workflow(dir.path(), rel).expect("合法 YAML 应成功解析");
+        assert_eq!(value.get("name").map(yaml_str).as_deref(), Some("test"));
+        assert!(value.get("jobs").is_some_and(|j| j.get("build").is_some()));
+    }
+
+    #[test]
+    fn load_workflow_empty_file_is_null() {
+        // 实测：serde_yaml 对空字符串返回 Null（Ok(Null)），改动后仍应保持该行为。
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rel = ".github/workflows/empty.yml";
+        write_workflow(&dir, rel, "");
+        let value = load_workflow(dir.path(), rel).expect("空文件应按 serde_yaml 返回 Null");
+        assert_eq!(value, YamlValue::Null);
+    }
+
+    #[test]
+    fn load_workflow_missing_file_errors_with_rel() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rel = ".github/workflows/missing.yml";
+        let err = load_workflow(dir.path(), rel).expect_err("文件缺失应报错");
+        let msg = format!("{err}");
+        assert!(
+            msg.contains(rel),
+            "读文件失败错误应含 rel 路径，实得：{msg}"
+        );
+    }
 }

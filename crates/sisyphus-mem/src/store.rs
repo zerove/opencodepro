@@ -42,11 +42,27 @@ type ExperienceRowTuple = (
     String,         // vector_clock JSON (CRDT)
 );
 
-/// CRDT row → ExperienceTuple 转换。失败时 vector_clock 反序列化回退为空 map。
+/// CRDT row → ExperienceTuple 转换。vector_clock 反序列化失败时发
+/// `tracing::warn!` 留痕并回退为空 map（不 panic、不整批失败，与
+/// 反熵旁路的局部降级口径一致；代价是该行以空时钟参与后续合并决策，
+/// 调用方可能据此误判，应靠 warn 日志人工排查脏行）。
+/// 本函数无 id 入参，日志仅带 error 与截断后的 vc_json，不臆造 id。
 fn row_to_experience_tuple(row: ExperienceRowTuple) -> sisyphus_types::experience::ExperienceTuple {
     let (ctx_text, ctx_hash, action_id, proj_id, success, dev, cost, ts, ver, vc_json) = row;
-    let vector_clock: std::collections::BTreeMap<String, u64> =
-        serde_json::from_str(&vc_json).unwrap_or_default();
+    let vector_clock: std::collections::BTreeMap<String, u64> = match serde_json::from_str(&vc_json)
+    {
+        Ok(vc) => vc,
+        Err(e) => {
+            let preview: String = vc_json.chars().take(128).collect();
+            tracing::warn!(
+                error = %e,
+                vc_json_preview = %preview,
+                vc_json_len = vc_json.len(),
+                "vector_clock JSON parse failed in row_to_experience_tuple; falling back to empty clock"
+            );
+            std::collections::BTreeMap::new()
+        },
+    };
     sisyphus_types::experience::ExperienceTuple {
         context_text: ctx_text,
         context_hash: ctx_hash,
@@ -934,8 +950,23 @@ impl MfsStore {
             },
         };
 
-        let local_vc: std::collections::BTreeMap<String, u64> =
-            serde_json::from_str(&local_vc_json).unwrap_or_default();
+        // 本地 vector_clock 解析失败时发 warn 留痕（带 id 与 error）并回退
+        // 空时钟参与 merge_crdt 决策：不因一行脏数据整批失败，但坏时钟会被
+        // 当作空时钟，可能误判 ApplyRemote/KeepLocal 并覆盖正确 payload，
+        // 调用方须靠该 warn 排查脏行（本批不改变降级语义）。
+        let local_vc: std::collections::BTreeMap<String, u64> = match serde_json::from_str(
+            &local_vc_json,
+        ) {
+            Ok(vc) => vc,
+            Err(e) => {
+                tracing::warn!(
+                    id = %id,
+                    error = %e,
+                    "vector_clock JSON parse failed for local experience in apply_remote_experience; falling back to empty clock"
+                );
+                std::collections::BTreeMap::new()
+            },
+        };
 
         // 2. CRDT 决策
         let decision = sisyphus_types::experience::merge_crdt(
@@ -1546,6 +1577,88 @@ mod tests {
         let (origin, counter) =
             sisyphus_types::experience::infer_origin(&exp.vector_clock, "local-node");
         sisyphus_types::experience::experience_store_id(exp.timestamp, &origin, counter)
+    }
+
+    // ── row_to_experience_tuple vector_clock 解析直测 ─────────────────
+    // 无 tracing subscriber 夹具：坏时钟用例以返回值（空 map、不 panic）
+    // 断言，warn 本身仅由代码路径保证，不断言日志内容。
+
+    fn row_tuple_with_vc(vc_json: &str) -> ExperienceRowTuple {
+        (
+            "ctx".into(),
+            "hash".into(),
+            Some("act".into()),
+            Some("proj".into()),
+            true,
+            0.1,
+            10,
+            1_700_000_000_000,
+            7,
+            vc_json.into(),
+        )
+    }
+
+    #[test]
+    fn test_row_to_experience_tuple_vector_clock_valid_json() {
+        let exp = row_to_experience_tuple(row_tuple_with_vc("{\"node-a\":7,\"node-b\":2}"));
+        assert_eq!(exp.vector_clock.get("node-a"), Some(&7));
+        assert_eq!(exp.vector_clock.get("node-b"), Some(&2));
+        assert_eq!(exp.version, 7);
+    }
+
+    #[test]
+    fn test_row_to_experience_tuple_vector_clock_bad_json_falls_back_empty() {
+        let exp = row_to_experience_tuple(row_tuple_with_vc("{not json"));
+        assert!(
+            exp.vector_clock.is_empty(),
+            "坏 JSON 应回退空时钟且不 panic"
+        );
+    }
+
+    #[test]
+    fn test_row_to_experience_tuple_vector_clock_empty_string_falls_back_empty() {
+        let exp = row_to_experience_tuple(row_tuple_with_vc(""));
+        assert!(
+            exp.vector_clock.is_empty(),
+            "空字符串应回退空时钟且不 panic"
+        );
+    }
+
+    /// apply_remote_experience 坏本地时钟分支：同文件已有内存库脚手架
+    /// （test_store / make_exp_with_clock），成本可控，故真实构造：先写入
+    /// 本地行，再直接 UPDATE 其 vector_clock 为坏 JSON，随后以同一 id
+    /// 应用远端。断言不 panic 且按空时钟决策覆盖（Applied、读回远端时钟）。
+    /// warn 无 subscriber 夹具，仅代码路径保证，不断言日志。
+    #[tokio::test]
+    async fn test_crdt_apply_remote_with_bad_local_vector_clock_does_not_panic() {
+        let store = test_store().await;
+        let local = make_exp_with_clock(
+            1_700_000_000_500,
+            "old-bad-clock",
+            Some("proj-a"),
+            "node-a",
+            1,
+        );
+        let id = "exp:bad-clock:1";
+        store.record_experience(&local, id).await.expect("record local failed");
+        sqlx::query("UPDATE experiences SET vector_clock = ? WHERE id = ?")
+            .bind("{not json")
+            .bind(id)
+            .execute(&store.l2)
+            .await
+            .expect("corrupt local vector_clock");
+
+        let remote =
+            make_exp_with_clock(1_700_000_000_500, "new-text", Some("proj-a"), "node-a", 5);
+        let result = store
+            .apply_remote_experience(&remote, id)
+            .await
+            .expect("apply must not fail on bad local clock");
+        assert_eq!(result, crate::store::ApplyResult::Applied);
+
+        let got = store.get_experience(id).await.expect("get failed").expect("missing");
+        assert_eq!(got.context_text, "new-text");
+        assert_eq!(got.vector_clock.get("node-a"), Some(&5));
     }
 
     /// record_experience + get_experience roundtrip：version + vector_clock 持久化并反序列化
