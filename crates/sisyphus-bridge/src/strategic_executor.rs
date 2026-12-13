@@ -492,9 +492,29 @@ impl ToolExecutor for StrategicExecutor {
                 self.sql_store.clone(),
                 self.proposal_manager.clone(),
             );
-            let outcomes = manager.get_outcomes(&project_id).await.unwrap_or_default();
+            let outcomes = match manager.get_outcomes(&project_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        error = %e,
+                        "Failed to read outcomes; falling back to empty"
+                    );
+                    vec![]
+                },
+            };
 
-            let project = manager.get_project(&project_id).await.ok().flatten();
+            let project = match manager.get_project(&project_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        error = %e,
+                        "Failed to read project; falling back to None"
+                    );
+                    None
+                },
+            };
             let total_goals = project
                 .map(|p| {
                     p.roadmap
@@ -537,9 +557,29 @@ impl ToolExecutor for StrategicExecutor {
                 self.sql_store.clone(),
                 self.proposal_manager.clone(),
             );
-            let outcomes = manager.get_outcomes(&project_id).await.unwrap_or_default();
+            let outcomes = match manager.get_outcomes(&project_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        error = %e,
+                        "Failed to read outcomes; falling back to empty"
+                    );
+                    vec![]
+                },
+            };
 
-            let project = manager.get_project(&project_id).await.ok().flatten();
+            let project = match manager.get_project(&project_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        error = %e,
+                        "Failed to read project; falling back to None"
+                    );
+                    None
+                },
+            };
             let total_goals = project
                 .map(|p| {
                     p.roadmap
@@ -583,8 +623,18 @@ impl ToolExecutor for StrategicExecutor {
                 self.proposal_manager.clone(),
             );
             let optimizer = sisyphus_roadmap::resource_optimizer::ResourceOptimizer::new();
-            let bottlenecks = optimizer
-                .find_bottlenecks(&manager.get_outcomes(&project_id).await.unwrap_or_default());
+            let outcomes = match manager.get_outcomes(&project_id).await {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %project_id,
+                        error = %e,
+                        "Failed to read outcomes for bottleneck analysis; falling back to empty"
+                    );
+                    vec![]
+                },
+            };
+            let bottlenecks = optimizer.find_bottlenecks(&outcomes);
 
             let output = serde_json::to_string_pretty(&bottlenecks).map_err(|e| {
                 TypesError::ToolExecutionError {

@@ -1192,7 +1192,14 @@ impl StrategicManager {
             version: 0,
             vector_clock: std::collections::BTreeMap::new(),
         };
-        let _ = self.experience_bank.record(exp_to_record).await;
+        if let Err(e) = self.experience_bank.record(exp_to_record).await {
+            tracing::warn!(
+                project_id = project_id.unwrap_or("<none>"),
+                sop_id,
+                error = %e,
+                "failed to record reflection experience; continuing with reflection result"
+            );
+        }
 
         Ok(reflection)
     }
@@ -1461,7 +1468,7 @@ fn spawn_trace_recorder(
                     fuel_consumed,
                     duration_ms,
                 } => {
-                    let _ = store_clone
+                    if let Err(e) = store_clone
                         .record_trace_event(
                             &project_id,
                             &sop_id_clone,
@@ -1471,7 +1478,16 @@ fn spawn_trace_recorder(
                             *fuel_consumed,
                             *duration_ms,
                         )
-                        .await;
+                        .await
+                    {
+                        tracing::warn!(
+                            project_id = %project_id,
+                            sop_id = %sop_id_clone,
+                            node_name = %node_name,
+                            error = %e,
+                            "failed to record NodeCompleted trace event; continuing event loop"
+                        );
+                    }
                 },
                 ExecutionEvent::NodeFailed {
                     node_name,
@@ -1479,7 +1495,7 @@ fn spawn_trace_recorder(
                     fuel_consumed,
                     duration_ms,
                 } => {
-                    let _ = store_clone
+                    if let Err(e) = store_clone
                         .record_trace_event(
                             &project_id,
                             &sop_id_clone,
@@ -1489,7 +1505,16 @@ fn spawn_trace_recorder(
                             *fuel_consumed,
                             *duration_ms,
                         )
-                        .await;
+                        .await
+                    {
+                        tracing::warn!(
+                            project_id = %project_id,
+                            sop_id = %sop_id_clone,
+                            node_name = %node_name,
+                            error = %e,
+                            "failed to record NodeFailed trace event; continuing event loop"
+                        );
+                    }
                 },
                 _ => {},
             }
