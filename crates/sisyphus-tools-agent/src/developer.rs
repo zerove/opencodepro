@@ -261,7 +261,18 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 // （实测 s3 里 `pub fn add` 被删，而闸门只测新函数所以照样 PASS）。
                 // 这里把**遗漏的公开 API 补回去**，并如实报告补了什么。
                 let before = if existed {
-                    std::fs::read_to_string(path).ok()
+                    match std::fs::read_to_string(path) {
+                        Ok(content) => Some(content),
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "dev",
+                                path = %path,
+                                error = %e,
+                                "覆盖前读取原文件失败，将按无原文继续覆盖（遗漏公开 API 的补回防线失效）"
+                            );
+                            None
+                        },
+                    }
                 } else {
                     None
                 };
@@ -291,10 +302,32 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 old_string,
                 new_string,
             } => {
-                let before = std::fs::read_to_string(path).ok();
+                let before = match std::fs::read_to_string(path) {
+                    Ok(content) => Some(content),
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "dev",
+                            path = %path,
+                            error = %e,
+                            "编辑前读取原文件失败，将按无原文继续编辑（遗漏公开 API 的补回防线失效）"
+                        );
+                        None
+                    },
+                };
                 sisyphus_tools_system::file::edit(Path::new(path), old_string, new_string)
                     .map_err(|e| e.to_string())?;
-                let after = std::fs::read_to_string(path).unwrap_or_default();
+                let after = match std::fs::read_to_string(path) {
+                    Ok(content) => content,
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "dev",
+                            path = %path,
+                            error = %e,
+                            "编辑后读取文件失败，将按空文继续合并"
+                        );
+                        String::new()
+                    },
+                };
                 // 编辑若删掉了既有公开 API → 补回去（与整文件重写同一条防线）。
                 let (merged, restored) = match before.as_deref() {
                     Some(original) => merge_missing_public_apis(original, &after),
@@ -1309,7 +1342,20 @@ fn collect_rewrites(value: &serde_json::Value) -> Vec<FileRewrite> {
 
     items
         .into_iter()
-        .filter_map(|item| serde_json::from_value::<FileRewrite>(item.clone()).ok())
+        .filter_map(
+            |item| match serde_json::from_value::<FileRewrite>(item.clone()) {
+                Ok(rw) => Some(rw),
+                Err(e) => {
+                    tracing::warn!(
+                        target: "dev",
+                        error = %e,
+                        item = %item,
+                        "整文件重写项解析失败，已跳过该项"
+                    );
+                    None
+                },
+            },
+        )
         .collect()
 }
 
@@ -1385,7 +1431,19 @@ fn apply_repair_response(raw: &str, repair_context: &str) -> Result<String, Stri
         let mut snapshots: Vec<(PathBuf, Option<String>)> = Vec::new();
         for rw in &rewrites {
             let path = PathBuf::from(&rw.path);
-            let before = std::fs::read_to_string(&path).ok();
+            let before = match std::fs::read_to_string(&path) {
+                Ok(content) => Some(content),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::warn!(
+                        target: "dev",
+                        path = %path.display(),
+                        error = %e,
+                        "修复重写前快照读取失败，将按无原文继续（遗漏公开 API 的补回防线失效）"
+                    );
+                    None
+                },
+                Err(_) => None,
+            };
             snapshots.push((path, before));
         }
 
@@ -1415,7 +1473,19 @@ fn apply_repair_response(raw: &str, repair_context: &str) -> Result<String, Stri
     let mut snapshots: Vec<(PathBuf, Option<String>)> = Vec::new();
     for edit in &edits {
         let path = PathBuf::from(&edit.path);
-        let before = std::fs::read_to_string(&path).ok();
+        let before = match std::fs::read_to_string(&path) {
+            Ok(content) => Some(content),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!(
+                    target: "dev",
+                    path = %path.display(),
+                    error = %e,
+                    "修复编辑前快照读取失败，将按无原文继续（遗漏公开 API 的补回防线失效）"
+                );
+                None
+            },
+            Err(_) => None,
+        };
         snapshots.push((path, before));
     }
 
@@ -1749,4 +1819,61 @@ mod checkpoint_atomic_tests {
     // （EISDIR/EPERM），但该行为跨平台不一致且会把空目录删除语义混入断言；
     // 不用权限位假绿（root/代理环境下权限位常失效）。该分支仅经代码审查覆盖，
     // 链路缺口登记于本次回报。
+}
+
+/// 合并前读取失败发声直测（与既有 `developer_tests.rs` 并存，同文件内联区）。
+///
+/// 用无效 UTF-8 字节造真实读取失败：原文件存在（`is_file` 为真）但
+/// `read_to_string` 必失败，且底层 `write` 不读原文件、后续覆盖可成功，
+/// 故能直测「读取失败仍完成写入且不 panic」。
+///
+/// EditFile 的 before 读取无此注入点：底层 `edit` 先以 `read_line` 读原文件，
+/// 无效 UTF-8 或目录都会让编辑先返回 Err，before 告警分支不可达编辑成功路径；
+/// EditFile 的 after 读取同理无注入点（编辑成功后文件刚写成合法 UTF-8）。
+/// 两分支仅经代码审查覆盖，链路缺口登记于本次回报，不假绿。
+#[cfg(test)]
+mod merge_read_warn_tests {
+    use super::*;
+    use sisyphus_tools_llm::metis::DummyLlmClient;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn create_file_unreadable_before_still_writes_no_panic() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        let path = dir.path().join("lib.rs");
+        // 原文件存在但含无效 UTF-8：read_to_string 失败（InvalidData）。
+        std::fs::write(&path, [0xff, 0xfe, b'p', b'u', b'b']).expect("写无效 UTF-8 原文件");
+        assert!(path.is_file());
+        assert!(
+            std::fs::read_to_string(&path).is_err(),
+            "前置条件：原文件应读取失败"
+        );
+
+        let step = DevStep {
+            id: 1,
+            description: "覆盖不可读原文件".to_string(),
+            action: DevAction::CreateFile {
+                path: path.to_string_lossy().to_string(),
+                content: "pub fn fresh() {}\n".to_string(),
+            },
+            expected_outcome: "写入".to_string(),
+            verification: VerificationMethod::None,
+            status: StepStatus::Pending,
+        };
+        let dev = Developer::new(Arc::new(DummyLlmClient));
+        let result = dev
+            .execute_step(&step)
+            .await
+            .expect("读取失败应 warn 后继续覆盖，不应返回 Err 或 panic");
+        assert_eq!(result.status, StepStatus::Success);
+        assert!(
+            result.output.contains("Overwrote existing file"),
+            "仍应如实标注覆盖已有文件: {}",
+            result.output
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("覆盖后应可读"),
+            "pub fn fresh() {}\n"
+        );
+    }
 }

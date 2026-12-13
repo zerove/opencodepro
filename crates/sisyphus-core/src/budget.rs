@@ -46,11 +46,20 @@ impl BudgetProvider for SisyphusKernel {
             .filter(|g| g.status == sisyphus_types::MilestoneStatus::Completed)
             .count();
 
-        let projection = self.resource_optimizer.project_costs(
-            &self.roadmap_manager.get_outcomes(project_id).await.unwrap_or_default(),
-            total_goals,
-            completed_goals,
-        );
+        let outcomes = match self.roadmap_manager.get_outcomes(project_id).await {
+            Ok(outcomes) => outcomes,
+            Err(e) => {
+                tracing::warn!(
+                    project_id = %project_id,
+                    error = %e,
+                    "Failed to load execution outcomes for budget check; falling back to empty outcomes"
+                );
+                Vec::new()
+            },
+        };
+
+        let projection =
+            self.resource_optimizer.project_costs(&outcomes, total_goals, completed_goals);
 
         if estimated_cost > projection.avg_cost_per_goal * 3.0 && projection.confidence > 0.5 {
             return Err(sisyphus_types::TypesError::InternalError(format!(

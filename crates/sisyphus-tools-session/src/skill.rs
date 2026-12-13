@@ -71,9 +71,10 @@ impl SkillLoader {
 
     /// 加载所有目录中的所有技能，按来源优先级合并（高优先级覆盖低优先级同名技能）
     ///
-    /// 既有静默行为保持不变：目录缺失/非目录/read_dir 失败、文件读取或
-    /// frontmatter 解析失败均静默跳过（坏 frontmatter 时按旧回退逻辑
-    /// 以文件名作技能名整文为正文）。需要诊断时用 [`Self::load_all_with_issues`]。
+    /// 读取失败（`NotFound` 除外）或 frontmatter YAML 解析失败/未闭合时
+    /// 发出 `tracing::warn!` 告警，但返回值语义不变：读取失败仍跳过该
+    /// 文件，坏 frontmatter 时按旧回退逻辑以文件名作技能名整文为正文。
+    /// 需要严格诊断（结构化问题列表）时用 [`Self::load_all_with_issues`]。
     pub fn load_all(&self) -> Vec<Skill> {
         self.load_all_inner(false).0
     }
@@ -236,9 +237,18 @@ impl std::fmt::Display for SkillParseError {
 
 impl std::error::Error for SkillParseError {}
 
-/// 解析一个 .md 技能文件（旧静默路径，签名不变）
+/// 解析一个 .md 技能文件（旧路径，签名不变）：读取失败（`NotFound` 除外）
+/// 发 `tracing::warn!`（含完整 path 与 error）后回 `None`；`NotFound`
+/// 静默回 `None`。
 fn parse_skill_file(path: &Path, source: SkillSource) -> Option<Skill> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "读取技能文件失败，跳过");
+            return None;
+        },
+    };
     let (meta, body) = parse_frontmatter(&content);
     Some(build_skill(path, source, meta, body))
 }
@@ -280,10 +290,20 @@ fn parse_frontmatter(content: &str) -> (types::SkillMeta, String) {
 
             match serde_yaml::from_str::<types::SkillMeta>(yaml_str) {
                 Ok(meta) => (meta, body),
-                Err(_) => (types::SkillMeta::default(), content.to_string()),
+                Err(e) => {
+                    // 仅带字符安全的短预览，不改签名（本函数无 path 参数）。
+                    let preview: String = yaml_str.chars().take(128).collect();
+                    tracing::warn!(error = %e, yaml_preview = %preview, "frontmatter YAML 解析失败，回退整文");
+                    (types::SkillMeta::default(), content.to_string())
+                },
             }
         },
-        None => (types::SkillMeta::default(), content.to_string()),
+        None => {
+            // 已通过 `---` 开头校验才到这里，普通无 frontmatter 文本已提前回退，不会误报。
+            let preview: String = content.chars().take(128).collect();
+            tracing::warn!(yaml_preview = %preview, "frontmatter 未闭合，回退整文");
+            (types::SkillMeta::default(), content.to_string())
+        },
     }
 }
 
@@ -382,3 +402,50 @@ pub fn remove_skill(name: &str) -> Result<(), String> {
 #[cfg(test)]
 #[path = "skill_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod legacy_path_warn_tests {
+    use super::*;
+
+    #[test]
+    fn test_load_all_legacy_bad_yaml_still_produces_skill() {
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("bad-yaml-skill.md"),
+            "---\nname: [unclosed list\n---\nbody text",
+        )
+        .unwrap();
+        let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+        let skills = loader.load_all();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "bad-yaml-skill");
+        assert!(skills[0].instructions.contains("body text"));
+    }
+
+    #[test]
+    fn test_load_all_legacy_read_failure_skipped() {
+        let dir = tempfile::TempDir::new().unwrap();
+        // 目录冒充 .md 文件：read_to_string 必失败，应跳过且不 panic。
+        fs::create_dir(dir.path().join("fake.md")).unwrap();
+        fs::write(dir.path().join("good.md"), "---\nname: good\n---\nbody").unwrap();
+        let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+        let skills = loader.load_all();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "good");
+    }
+
+    #[test]
+    fn test_load_all_legacy_valid_frontmatter_parsed() {
+        let dir = tempfile::TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("valid.md"),
+            "---\nname: valid-skill\ndescription: ok\n---\nreal body",
+        )
+        .unwrap();
+        let loader = SkillLoader::new().with_dir(dir.path().to_path_buf());
+        let skills = loader.load_all();
+        assert_eq!(skills.len(), 1);
+        assert_eq!(skills[0].name, "valid-skill");
+        assert_eq!(skills[0].instructions, "real body");
+    }
+}

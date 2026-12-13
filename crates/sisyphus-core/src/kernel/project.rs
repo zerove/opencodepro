@@ -275,7 +275,17 @@ impl SisyphusKernel {
 
         completed_goals: usize,
     ) -> sisyphus_roadmap::types::CostProjection {
-        let outcomes = self.roadmap_manager.get_outcomes(project_id).await.unwrap_or_default();
+        let outcomes = match self.roadmap_manager.get_outcomes(project_id).await {
+            Ok(outcomes) => outcomes,
+            Err(e) => {
+                tracing::warn!(
+                    project_id = %project_id,
+                    error = %e,
+                    "Failed to load execution outcomes for cost projection; falling back to empty outcomes"
+                );
+                Vec::new()
+            },
+        };
 
         self.resource_optimizer.project_costs(&outcomes, total_goals, completed_goals)
     }
