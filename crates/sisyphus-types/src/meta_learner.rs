@@ -268,14 +268,26 @@ impl MetaLearner {
         self.save_samples()
     }
 
-    /// 加载样本。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回空，签名不变）。
+    /// 加载样本。仍为回空兜底语义（签名不变）：文件不存在静默回空；
+    /// 文件存在但读取（非 NotFound）或解析失败时发 `warn` 留痕（带完整路径与错误）并回空。
+    /// 原子写后半截读概率消除，回空仅剩真实损坏场景。
     fn load_samples(path: &PathBuf) -> Vec<MetaLearningSample> {
         std::fs::create_dir_all(path).ok();
         let file_path = path.join("samples.json");
-        std::fs::read_to_string(&file_path)
-            .ok()
-            .and_then(|content| serde_json::from_str(&content).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(&file_path) {
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(path = %file_path.display(), error = %e, "samples.json 解析失败，回空兜底");
+                    Vec::new()
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                tracing::warn!(path = %file_path.display(), error = %e, "samples.json 读取失败，回空兜底");
+                Vec::new()
+            },
+        }
     }
 
     fn save_samples(&self) -> ToolResult<()> {
@@ -295,12 +307,25 @@ impl MetaLearner {
         crate::atomic_write::write_atomic(&file_path, content.as_bytes()).map_err(ToolError::Io)
     }
 
-    /// 加载最新洞察。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回 None，签名不变）。
+    /// 加载最新洞察。仍为回空兜底语义（签名不变，损坏回 `None`）：文件不存在静默回 `None`；
+    /// 文件存在但读取（非 NotFound）或解析失败时发 `warn` 留痕（带完整路径与错误）。
+    /// 原子写后半截读概率消除，回 `None` 仅剩真实损坏场景。
     pub fn load_latest_insight(&self) -> Option<LearningInsight> {
         let file_path = self.storage_path.join("insight.json");
-        std::fs::read_to_string(&file_path)
-            .ok()
-            .and_then(|content| serde_json::from_str(&content).ok())
+        match std::fs::read_to_string(&file_path) {
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(v) => Some(v),
+                Err(e) => {
+                    tracing::warn!(path = %file_path.display(), error = %e, "insight.json 解析失败，回 None 兜底");
+                    None
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                tracing::warn!(path = %file_path.display(), error = %e, "insight.json 读取失败，回 None 兜底");
+                None
+            },
+        }
     }
 }
 
@@ -527,5 +552,30 @@ mod tests {
         let ml = MetaLearner::new(&path);
         assert_eq!(ml.all_samples().len(), 1);
         assert_eq!(ml.all_samples()[0].strategy, "persist");
+    }
+
+    #[test]
+    fn missing_files_yield_empty_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        // 子目录与文件都不存在：load_samples 会建目录，NotFound 静默回空。
+        let ml = MetaLearner::new(dir.path().join("missing").to_str().unwrap());
+        assert!(ml.all_samples().is_empty());
+        assert!(ml.load_latest_insight().is_none());
+    }
+
+    #[test]
+    fn corrupt_samples_json_yields_empty_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("samples.json"), "{ not json").unwrap();
+        let ml = MetaLearner::new(dir.path().to_str().unwrap());
+        assert!(ml.all_samples().is_empty());
+    }
+
+    #[test]
+    fn corrupt_insight_json_yields_none_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let ml = MetaLearner::new(dir.path().to_str().unwrap());
+        std::fs::write(dir.path().join("insight.json"), "{ not json").unwrap();
+        assert!(ml.load_latest_insight().is_none());
     }
 }

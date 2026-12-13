@@ -30,6 +30,8 @@ crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_trans
 crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
 crates/sisyphus-tools-session/src/atomic_write.rs::write_atomic
 crates/sisyphus-types/src/atomic_write.rs::write_atomic
+crates/sisyphus-types/src/benchmark.rs::load_trends
+crates/sisyphus-types/src/meta_learner.rs::load_samples
 evals/golden_sop/recall_benchmark.rs::jaccard_ranking
 evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
 webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body

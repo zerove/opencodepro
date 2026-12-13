@@ -144,14 +144,26 @@ impl ContinuousBenchmark {
         self.trends.keys().cloned().collect()
     }
 
-    /// 加载趋势。原子写后半截读概率消除，回空仅剩真实损坏场景（读失败/解析失败仍回空，签名不变）。
+    /// 加载趋势。仍为回空兜底语义（签名不变）：文件不存在静默回空；
+    /// 文件存在但读取（非 NotFound）或解析失败时发 `warn` 留痕（带完整路径与错误）并回空。
+    /// 原子写后半截读概率消除，回空仅剩真实损坏场景。
     fn load_trends(path: &PathBuf) -> HashMap<String, Vec<BenchmarkRun>> {
         std::fs::create_dir_all(path).ok();
         let file_path = path.join("benchmarks.json");
-        std::fs::read_to_string(&file_path)
-            .ok()
-            .and_then(|content| serde_json::from_str(&content).ok())
-            .unwrap_or_default()
+        match std::fs::read_to_string(&file_path) {
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!(path = %file_path.display(), error = %e, "benchmarks.json 解析失败，回空兜底");
+                    HashMap::new()
+                },
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+            Err(e) => {
+                tracing::warn!(path = %file_path.display(), error = %e, "benchmarks.json 读取失败，回空兜底");
+                HashMap::new()
+            },
+        }
     }
 
     fn save_trends(&self) -> ToolResult<()> {
@@ -333,5 +345,22 @@ mod tests {
         let timer = Timer::start();
         std::thread::sleep(Duration::from_millis(10));
         assert!(timer.elapsed_secs() > 0.0);
+    }
+
+    #[test]
+    fn missing_benchmarks_file_yields_empty_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let bm = ContinuousBenchmark::new(dir.path().join("missing").to_str().unwrap());
+        assert!(bm.list_benchmarks().is_empty());
+        assert!(bm.get_trend("anything", 5).is_empty());
+    }
+
+    #[test]
+    fn corrupt_benchmarks_json_yields_empty_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("benchmarks.json"), "{ not json").unwrap();
+        let bm = ContinuousBenchmark::new(dir.path().to_str().unwrap());
+        assert!(bm.list_benchmarks().is_empty());
+        assert!(bm.get_trend("anything", 5).is_empty());
     }
 }

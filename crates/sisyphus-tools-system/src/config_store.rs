@@ -87,7 +87,12 @@ impl ConfigStore {
                 }
                 false
             },
-            Err(_) => false,
+            Err(e) => {
+                if !self.path.is_empty() {
+                    tracing::warn!(path = %self.path, error = %e, "config reload failed");
+                }
+                false
+            },
         }
     }
 
@@ -310,6 +315,46 @@ convergence_threshold = 0.3
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         assert!(!store.check_reload());
+    }
+
+    #[tokio::test]
+    async fn test_config_store_check_reload_corrupted_keeps_previous_config() {
+        // 本用例会触发 apply_env_overrides()（读进程全局 env），
+        // 必须与设置 SISYPHUS_* 的用例互斥。
+        let _guard = ENV_LOCK.lock().await;
+        let dir = tempfile::TempDir::new().unwrap();
+        let config_path = dir.path().join("corrupt_reload.toml");
+        write_toml(&config_path, 7);
+        let (store, config) = ConfigStore::load(config_path.to_str().unwrap()).unwrap();
+        assert_eq!(config.read().unwrap().cognitive_loop.max_iterations, 7);
+        write_invalid_toml(&config_path);
+        assert!(!store.check_reload());
+        assert_eq!(config.read().unwrap().cognitive_loop.max_iterations, 7);
+    }
+
+    #[tokio::test]
+    async fn test_config_store_check_reload_deleted_file_keeps_previous_config() {
+        // 本用例会触发 apply_env_overrides()（读进程全局 env），
+        // 必须与设置 SISYPHUS_* 的用例互斥。
+        let _guard = ENV_LOCK.lock().await;
+        let dir = tempfile::TempDir::new().unwrap();
+        let config_path = dir.path().join("deleted_reload.toml");
+        write_toml(&config_path, 9);
+        let (store, config) = ConfigStore::load(config_path.to_str().unwrap()).unwrap();
+        fs::remove_file(&config_path).unwrap();
+        assert!(!store.check_reload());
+        assert_eq!(config.read().unwrap().cognitive_loop.max_iterations, 9);
+    }
+
+    #[tokio::test]
+    async fn test_config_store_check_reload_with_config_empty_path_returns_false() {
+        let config = Arc::new(RwLock::new(Config::default()));
+        let store = ConfigStore::with_config(config.clone());
+        assert!(!store.check_reload());
+        assert_eq!(
+            config.read().unwrap().cognitive_loop.max_iterations,
+            Config::default().cognitive_loop.max_iterations
+        );
     }
 
     #[tokio::test]

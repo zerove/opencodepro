@@ -369,6 +369,27 @@ fn test_add_message_clear_failure_visible_and_nothing_persisted() {
     assert!(persisted.messages.is_empty());
 }
 
+// 会话库损坏保留旧检查点：先严格加载失败于清除之前，旧检查点不得被误删。
+// 损坏方式为写坏 JSON（类型/内容层，与 root 是否绕过权限位无关）。
+#[test]
+fn test_add_message_corrupt_store_keeps_existing_checkpoint() {
+    use std::collections::HashMap;
+    let (_d, path) = fresh_db();
+    let s = session_create(&path, "cp-corrupt-keep").unwrap();
+    session_save_checkpoint(&path, &s.id, HashMap::new()).unwrap();
+    let before = session_load_checkpoint(&path, &s.id).unwrap();
+
+    std::fs::write(&path, b"{not valid json").unwrap();
+
+    let result = session_add_message(&path, &s.id, "user", "must not persist");
+    assert!(result.is_err(), "会话库损坏时严格加载必须报错");
+
+    // 旧检查点未被清除：仍可读回且与保存时一致。
+    let after = session_load_checkpoint(&path, &s.id).unwrap();
+    assert_eq!(after.session_id, before.session_id);
+    assert_eq!(after.last_message_idx, before.last_message_idx);
+}
+
 // 不存在会话的检查点保存：返 Err，不得写出下标为 0 的假检查点。
 #[test]
 fn test_save_checkpoint_missing_session_errors_and_writes_nothing() {

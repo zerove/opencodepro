@@ -516,6 +516,8 @@ pub struct SessionContinueResult {
 /// 不触发全量写入，避免每条消息都写检查点。
 ///
 /// 部分成功语义（调用方须据此区分）：
+/// - 会话库严格加载失败（损坏）或目标会话不存在：函数在清除旧检查点
+///   **之前**返回 Err，旧检查点保持不变（不因本次调用被误删）。
 /// - 开头的旧检查点清除失败：消息**尚未落盘**，函数直接返回 Err，
 ///   无任何副作用（清除的「文件不存在」在 [`session_clear_checkpoint`]
 ///   内视为成功，不在此吞错）。
@@ -528,10 +530,15 @@ pub fn session_add_message(
     role: &str,
     content: &str,
 ) -> ToolResult<Session> {
+    // 先严格加载并确认目标会话存在，再清除旧检查点：会话库损坏时
+    // 在清除前即报错，旧检查点不被误删；随后复用已加载 store 追加，
+    // 不再重新加载。清除失败仍在落盘前向上报错（见函数文档部分成功语义）。
+    let mut store = SessionStore::load_strict(path)?;
+    if !store.sessions.contains_key(id) {
+        return Err(ToolError::TodoError(format!("session not found: {id}")));
+    }
     // 不再 `let _` 吞错：清除失败在落盘前向上报错，语义干净（见函数文档）。
     session_clear_checkpoint(path, id)?;
-    // 严格加载须在清除检查点后、落盘前：损坏时尚未写会话，仅旧检查点已清（见函数文档部分成功语义）。
-    let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
         .get_mut(id)
