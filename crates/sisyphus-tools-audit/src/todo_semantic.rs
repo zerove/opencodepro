@@ -117,10 +117,16 @@ fn find_owner(ref_path: &str, name: &str, index: &RustIndex) -> Option<PathBuf> 
         candidates = exact;
     }
     for p in candidates {
-        if let Ok(tests) = parse_rust_tests(p)
-            && tests.contains_key(name)
-        {
-            return Some(p.clone());
+        // edition 2021 无 let 链：嵌套 if 写明 Ok 分支，Err 发声后继续下一个候选（不静默跳过）。
+        match parse_rust_tests(p) {
+            Ok(tests) => {
+                if tests.contains_key(name) {
+                    return Some(p.clone());
+                }
+            },
+            Err(e) => {
+                eprintln!("候选文件解析失败 {}: {e}", p.display());
+            },
         }
     }
     None
@@ -190,8 +196,14 @@ fn audit(root: &Path) -> AnyResult<Vec<SemanticProblem>> {
             let Some(owner) = find_owner(ref_path, name, &index) else {
                 continue;
             };
-            let Ok(tests) = parse_rust_tests(&owner) else {
-                continue;
+            let tests = match parse_rust_tests(&owner) {
+                Ok(tests) => tests,
+                Err(e) => {
+                    // find_owner 已解析成功、此处复解析失败多为竞态删除/权限变化：
+                    // 保持跳过整条语义检查的原语义，只把静默改为发声。
+                    eprintln!("证据文件复解析失败 {}: {e}", owner.display());
+                    continue;
+                },
             };
             let Some(meta) = tests.get(name) else {
                 continue;
@@ -441,5 +453,46 @@ pub fn audit_todo_semantic(do_self_check: bool, json: bool) -> AnyResult<i32> {
             problems.len()
         );
         Ok(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// find_owner 失败注入：索引中放入无效 UTF-8 的候选 .rs 文件
+    /// （parse_rust_tests 唯一 `?` 点是 read_to_string 的 UTF-8 校验）。
+    /// 断言：返回 None、不 panic，且候选解析失败时不误判为命中。
+    #[test]
+    fn find_owner_skips_invalid_utf8_candidate() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bad = tmp.path().join("src").join("bad.rs");
+        std::fs::create_dir_all(bad.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&bad, [0xff_u8, 0xfe, 0x00, 0x41]).expect("write invalid utf8");
+        let mut index = RustIndex::default();
+        index.by_name.insert("bad.rs".to_string(), vec![bad]);
+        let owner = find_owner("src/bad.rs", "test_add", &index);
+        assert!(
+            owner.is_none(),
+            "无效 UTF-8 候选应被跳过且返回 None，实际 {owner:?}"
+        );
+    }
+
+    /// 正例对照：有效候选含目标测试名时 find_owner 应正常返回该路径，
+    /// 证明上一用例的 None 来自失败跳过而非 find_owner 整体失效。
+    #[test]
+    fn find_owner_returns_valid_candidate() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let good = tmp.path().join("src").join("good.rs");
+        std::fs::create_dir_all(good.parent().expect("parent")).expect("mkdir");
+        std::fs::write(
+            &good,
+            "#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_add() { assert_eq!(1 + 1, 2); }\n}\n",
+        )
+        .expect("write valid rs");
+        let mut index = RustIndex::default();
+        index.by_name.insert("good.rs".to_string(), vec![good.clone()]);
+        let owner = find_owner("src/good.rs", "test_add", &index);
+        assert_eq!(owner, Some(good));
     }
 }

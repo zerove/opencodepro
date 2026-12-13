@@ -51,12 +51,26 @@ impl UserPreferenceStore {
     pub async fn record_preference(&self, key: &str, value: Value, weight: f64) -> Result<()> {
         let full_key = self.make_key(key);
 
-        let current_pref = self
+        let raw = self
             .store
             .get_state_json(&self.project_id, &full_key)
             .await
-            .map_err(|e| anyhow::anyhow!(e))?
-            .and_then(|v| serde_json::from_value::<UserPreference>(v).ok());
+            .map_err(|e| anyhow::anyhow!(e))?;
+        let current_pref = match raw {
+            Some(v) => match serde_json::from_value::<UserPreference>(v) {
+                Ok(pref) => Some(pref),
+                Err(e) => {
+                    tracing::warn!(
+                        project_id = %self.project_id,
+                        key = %full_key,
+                        error = %e,
+                        "corrupt stored user preference; discarding history and starting fresh"
+                    );
+                    None
+                },
+            },
+            None => None,
+        };
 
         let updated_pref = match current_pref {
             Some(mut pref) => {
@@ -280,5 +294,19 @@ mod tests {
     async fn clear_preferences_on_empty_store_is_ok() {
         let (pref_store, _) = setup_store().await;
         pref_store.clear_preferences().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn record_preference_corrupt_stored_state_starts_fresh() {
+        let (pref_store, store) = setup_store().await;
+        // 向底层 store 注入结构不符的偏好状态（缺 UserPreference 必需字段）。
+        store.set_state_json("test_project", "pref:theme", json!({"bogus": true})).await.unwrap();
+        store.flush().await.unwrap();
+        // 坏状态分支：warn 后按无当前偏好新建，不 panic、不传播错误。
+        pref_store.record_preference("theme", json!("dark"), 1.0).await.unwrap();
+        assert_eq!(
+            pref_store.get_preference("theme").await.unwrap(),
+            Some(json!("dark"))
+        );
     }
 }

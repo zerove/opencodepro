@@ -272,7 +272,9 @@ impl MetaLearner {
     /// 文件存在但读取（非 NotFound）或解析失败时发 `warn` 留痕（带完整路径与错误）并回空。
     /// 原子写后半截读概率消除，回空仅剩真实损坏场景。
     fn load_samples(path: &PathBuf) -> Vec<MetaLearningSample> {
-        std::fs::create_dir_all(path).ok();
+        if let Err(e) = std::fs::create_dir_all(path) {
+            tracing::warn!(path = %path.display(), error = %e, "samples 存储目录创建失败，后续读取回空兜底");
+        }
         let file_path = path.join("samples.json");
         match std::fs::read_to_string(&file_path) {
             Ok(content) => match serde_json::from_str(&content) {
@@ -577,5 +579,19 @@ mod tests {
         let ml = MetaLearner::new(dir.path().to_str().unwrap());
         std::fs::write(dir.path().join("insight.json"), "{ not json").unwrap();
         assert!(ml.load_latest_insight().is_none());
+    }
+
+    #[test]
+    fn storage_path_is_file_yields_empty_without_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        // (a) 正常目录：加载回空不 panic。
+        let ok_ml = MetaLearner::new(dir.path().join("normal").to_str().unwrap());
+        assert!(ok_ml.all_samples().is_empty());
+        // (b) 存储路径为已存在文件：create_dir_all 必失败，仍回空不 panic。
+        let file_path = dir.path().join("not_a_dir");
+        std::fs::write(&file_path, b"file").unwrap();
+        let ml = MetaLearner::new(file_path.to_str().unwrap());
+        assert!(ml.all_samples().is_empty());
+        assert!(MetaLearner::load_samples(&file_path).is_empty());
     }
 }

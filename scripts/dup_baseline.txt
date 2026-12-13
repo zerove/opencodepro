@@ -36,7 +36,9 @@ crates/sisyphus-tools-system/src/explore.rs::test_search_patterns_non_utf8_skipp
 crates/sisyphus-tools-system/src/file.rs::test_search_patterns_non_utf8_skipped_readable_still_matches
 crates/sisyphus-types/src/atomic_write.rs::write_atomic
 crates/sisyphus-types/src/benchmark.rs::load_trends
+crates/sisyphus-types/src/benchmark.rs::storage_path_is_file_yields_empty_without_panic
 crates/sisyphus-types/src/meta_learner.rs::load_samples
+crates/sisyphus-types/src/meta_learner.rs::storage_path_is_file_yields_empty_without_panic
 evals/golden_sop/recall_benchmark.rs::jaccard_ranking
 evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
 webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body

@@ -142,9 +142,21 @@ impl DelegationPolicy {
     /// Returns the default (no retries, no timeout, no fallbacks) when the
     /// key is absent or malformed.
     pub fn from_args(args: &Value) -> Self {
-        args.get("_delegation")
-            .and_then(|v| serde_json::from_value(v.clone()).ok())
-            .unwrap_or_default()
+        match args.get("_delegation") {
+            None => Self::default(),
+            Some(v) => match serde_json::from_value::<Self>(v.clone()) {
+                Ok(policy) => policy,
+                Err(e) => {
+                    let preview: String = v.to_string().chars().take(128).collect();
+                    tracing::warn!(
+                        error = %e,
+                        preview = %preview,
+                        "malformed _delegation policy; falling back to default"
+                    );
+                    Self::default()
+                },
+            },
+        }
     }
 }
 
@@ -285,4 +297,40 @@ pub enum TeamWorkflow {
     ResearchIterate { max_rounds: u32 },
     /// Fully adaptive: reflect after each iteration, replan based on gaps.
     Adaptive { max_iterations: u32 },
+}
+
+#[cfg(test)]
+mod delegation_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn from_args_missing_key_returns_default() {
+        assert_eq!(
+            DelegationPolicy::from_args(&json!({})),
+            DelegationPolicy::default()
+        );
+    }
+
+    #[test]
+    fn from_args_valid_policy_parses() {
+        let policy = DelegationPolicy::from_args(&json!({"_delegation": {
+            "retries": 2,
+            "timeout_ms": 5000,
+            "fallback_agents": ["backup"]
+        }}));
+        assert_eq!(policy.retries, 2);
+        assert_eq!(policy.timeout_ms, Some(5000));
+        assert_eq!(policy.fallback_agents, vec!["backup".to_string()]);
+    }
+
+    #[test]
+    fn from_args_bad_structure_returns_default_without_panic() {
+        for bad in [json!(42), json!({"retries": "x"}), json!("not-an-object")] {
+            assert_eq!(
+                DelegationPolicy::from_args(&json!({"_delegation": bad})),
+                DelegationPolicy::default()
+            );
+        }
+    }
 }
