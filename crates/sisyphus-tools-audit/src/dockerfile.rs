@@ -541,6 +541,30 @@ fn self_check() -> Vec<String> {
     failures
 }
 
+/// 同目录临时文件写满后 `rename` 原子替换目标文件；任一步失败都清理临时文件并上抛错误。
+fn write_atomically(target: &Path, content: &str) -> AnyResult<()> {
+    let parent =
+        target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let file_name = target
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("目标路径缺少文件名：{}", target.display()))?
+        .to_string_lossy();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
+    if let Err(e) = std::fs::write(&tmp, content) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    if let Err(e) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 /// CLI 入口：对应 `sisyphus-audit dockerfile` 子命令。返回退出码。
 pub fn audit_dockerfile(do_self_check: bool, do_fix: bool) -> AnyResult<i32> {
     let root = audit_root();
@@ -565,7 +589,7 @@ pub fn audit_dockerfile(do_self_check: bool, do_fix: bool) -> AnyResult<i32> {
             eprintln!("Dockerfile 里找不到依赖层标记，无法自动重写；请手工加入 {BEGIN} / {END}");
             return Ok(1);
         };
-        std::fs::write(root.join("Dockerfile"), new)?;
+        write_atomically(&root.join("Dockerfile"), &new)?;
         println!("✅ 已按 workspace 重写依赖层（{} 个成员）", members.len());
         return Ok(0);
     }
@@ -583,4 +607,45 @@ pub fn audit_dockerfile(do_self_check: bool, do_fix: bool) -> AnyResult<i32> {
     }
     println!("✅ Dockerfile 依赖层与 workspace 成员一致，.dockerignore 未排除任何成员");
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        let residue: Vec<String> = std::fs::read_dir(dir)
+            .expect("read_dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".tmp-"))
+            .collect();
+        assert!(residue.is_empty(), "不应残留临时文件：{residue:?}");
+    }
+
+    #[test]
+    fn dockerfile_atomic_write_roundtrip_and_overwrite() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let target = td.path().join("Dockerfile");
+        write_atomically(&target, "v1\n").expect("首次写入");
+        assert_eq!(std::fs::read_to_string(&target).expect("读回 v1"), "v1\n");
+        assert_no_tmp_residue(td.path());
+        write_atomically(&target, "v2\n").expect("覆盖写入");
+        assert_eq!(std::fs::read_to_string(&target).expect("读回 v2"), "v2\n");
+        assert_no_tmp_residue(td.path());
+    }
+
+    #[test]
+    fn dockerfile_atomic_write_failure_cleans_up() {
+        let td = tempfile::tempdir().expect("tempdir");
+        let target = td.path().join("Dockerfile");
+        std::fs::create_dir(&target).expect("建目标目录");
+        // 目标为目录时 rename 必然失败：错误必须上抛且不留 .tmp- 残留。
+        assert!(
+            write_atomically(&target, "x\n").is_err(),
+            "目标为目录应失败上抛"
+        );
+        assert!(target.is_dir(), "目标目录不应被改动");
+        assert_no_tmp_residue(td.path());
+    }
 }

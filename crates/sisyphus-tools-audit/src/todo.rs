@@ -603,6 +603,41 @@ pub fn audit(
     })
 }
 
+/// 原子写文本：先在目标同目录写临时文件（进程号加纳秒唯一名），写满后
+/// `rename` 覆盖目标；任一步失败都清理临时文件并上抛错误，目标不被写半截。
+fn write_text_atomically(dest: &Path, text: &str) -> AnyResult<()> {
+    use std::io::Write as _;
+
+    let parent = match dest.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let file_name = dest
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = parent.join(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
+        file.write_all(text.as_bytes())?;
+        file.flush()
+    })();
+    if let Err(e) = write_result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e).context(format!("原子写临时文件失败: {}", tmp_path.display()));
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, dest) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e).context(format!("原子写目标失败: {}", dest.display()));
+    }
+    Ok(())
+}
+
 /// CLI 入口点：对应 `sisyphus-audit todo` 子命令。
 ///
 /// 返回退出码：0=通过，1=有问题，2=自检失败。
@@ -675,7 +710,7 @@ pub fn audit_todo(
         let mut new_baseline: Vec<String> = entries.clone();
         new_baseline.sort();
         let new_baseline_text = header.to_string() + "\n" + &new_baseline.join("\n") + "\n";
-        std::fs::write(root.join("scripts/todo_baseline.txt"), new_baseline_text)?;
+        write_text_atomically(&root.join("scripts/todo_baseline.txt"), &new_baseline_text)?;
         println!(
             "✅ 已登记 {} 条历史豁免 → scripts/todo_baseline.txt（较上次 {} 条减少 {} 条）",
             new_baseline.len(),
@@ -1011,4 +1046,60 @@ fn test_internal_ok() {},
 
     failures.extend(run_failures);
     Ok(failures)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        for entry in std::fs::read_dir(dir).expect("读取目录失败") {
+            let entry = entry.expect("读取目录条目失败");
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp-"), "残留临时文件: {name}");
+        }
+    }
+
+    #[test]
+    fn atomic_write_roundtrip_and_overwrite_leaves_no_tmp_residue() {
+        let tmp = tempfile::tempdir().expect("创建临时目录失败");
+        let root = tmp.path();
+        let scripts = root.join("scripts");
+        std::fs::create_dir_all(&scripts).expect("创建 scripts 目录失败");
+        let dest = scripts.join("todo_baseline.txt");
+
+        write_text_atomically(&dest, "第一版基线\n").expect("首次原子写失败");
+        assert_eq!(
+            std::fs::read_to_string(&dest).expect("读取首次写入结果失败"),
+            "第一版基线\n"
+        );
+        assert_no_tmp_residue(&scripts);
+
+        write_text_atomically(&dest, "第二版基线\n条目\n").expect("覆盖原子写失败");
+        assert_eq!(
+            std::fs::read_to_string(&dest).expect("读取覆盖写入结果失败"),
+            "第二版基线\n条目\n"
+        );
+        assert_no_tmp_residue(&scripts);
+    }
+
+    #[test]
+    fn atomic_write_failure_cleans_tmp_and_preserves_dest() {
+        let tmp = tempfile::tempdir().expect("创建临时目录失败");
+        let root = tmp.path();
+        let scripts = root.join("scripts");
+        std::fs::create_dir_all(&scripts).expect("创建 scripts 目录失败");
+
+        // 目标是既存目录：临时文件可写、rename 必失败，须清理且保留既存目标。
+        let dest_dir = scripts.join("todo_baseline.txt");
+        std::fs::create_dir_all(&dest_dir).expect("创建目标目录失败");
+        assert!(write_text_atomically(&dest_dir, "不应落盘\n").is_err());
+        assert!(dest_dir.is_dir(), "失败后目标目录应原样保留");
+        assert_no_tmp_residue(&scripts);
+
+        // 父目录不存在：临时文件建不出来，错误上抛且无残留。
+        let missing_dest = root.join("不存在目录").join("todo_baseline.txt");
+        assert!(write_text_atomically(&missing_dest, "不应落盘\n").is_err());
+        assert_no_tmp_residue(root);
+    }
 }

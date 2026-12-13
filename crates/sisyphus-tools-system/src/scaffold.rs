@@ -1,4 +1,5 @@
 use sisyphus_tools_core::ToolResult;
+use std::io::Write as _;
 use std::path::Path;
 
 /// Supported project template types.
@@ -87,6 +88,44 @@ pub fn scaffold(template: TemplateType, name: &str, dest: &Path) -> ToolResult<(
     }
 }
 
+/// 写 scaffold 文件：目标不存在时直写（纯新建目录下的首次写入，无覆盖风险）；
+/// 目标已存在时走同目录临时文件写满后 `rename` 的原子替换，失败清理临时文件。
+/// io 错误经 `ToolError::Io` 的 `From` 映射，与原 `fs::write(...)?` 语义一致。
+fn write_scaffold_file(path: &Path, contents: &[u8]) -> ToolResult<()> {
+    if !path.exists() {
+        std::fs::write(path, contents)?;
+        return Ok(());
+    }
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let file_name = match path.file_name() {
+        Some(n) => n.to_string_lossy().into_owned(),
+        None => "file".to_string(),
+    };
+    let nanos = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos(),
+        Err(_) => 0,
+    };
+    let tmp_path = parent.join(format!(".tmp-{}-{nanos}.{file_name}", std::process::id()));
+    let write_tmp = |tmp_path: &Path| -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(tmp_path)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+        Ok(())
+    };
+    if let Err(e) = write_tmp(&tmp_path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 // ── Rust Library ────────────────────────────────────────────
 
 fn scaffold_rust_lib(project_dir: &Path, name: &str) -> ToolResult<()> {
@@ -102,7 +141,7 @@ edition = "2021"
 [dependencies]
 "#
     );
-    std::fs::write(project_dir.join("Cargo.toml"), cargo_toml.as_bytes())?;
+    write_scaffold_file(&project_dir.join("Cargo.toml"), cargo_toml.as_bytes())?;
 
     let lib_rs = r"pub fn add(left: u64, right: u64) -> u64 {
     left + right
@@ -119,7 +158,7 @@ mod tests {
     }
 }
 ";
-    std::fs::write(src_dir.join("lib.rs"), lib_rs.as_bytes())?;
+    write_scaffold_file(&src_dir.join("lib.rs"), lib_rs.as_bytes())?;
 
     Ok(())
 }
@@ -139,13 +178,13 @@ edition = "2021"
 [dependencies]
 "#
     );
-    std::fs::write(project_dir.join("Cargo.toml"), cargo_toml.as_bytes())?;
+    write_scaffold_file(&project_dir.join("Cargo.toml"), cargo_toml.as_bytes())?;
 
     let main_rs = r#"fn main() {
     println!("Hello, world!");
 }
 "#;
-    std::fs::write(src_dir.join("main.rs"), main_rs.as_bytes())?;
+    write_scaffold_file(&src_dir.join("main.rs"), main_rs.as_bytes())?;
 
     Ok(())
 }
@@ -173,7 +212,7 @@ edition = "2021"
     std::fs::create_dir_all(project_dir.join("crates").join("core").join("src"))?;
     std::fs::create_dir_all(project_dir.join("crates").join("cli").join("src"))?;
 
-    std::fs::write(project_dir.join("Cargo.toml"), workspace_toml.as_bytes())?;
+    write_scaffold_file(&project_dir.join("Cargo.toml"), workspace_toml.as_bytes())?;
 
     // core crate
     let core_toml = format!(
@@ -185,8 +224,8 @@ edition = "2021"
 [dependencies]
 "#
     );
-    std::fs::write(
-        project_dir.join("crates").join("core").join("Cargo.toml"),
+    write_scaffold_file(
+        &project_dir.join("crates").join("core").join("Cargo.toml"),
         core_toml.as_bytes(),
     )?;
 
@@ -204,8 +243,8 @@ mod tests {
     }
 }
 "#;
-    std::fs::write(
-        project_dir.join("crates").join("core").join("src").join("lib.rs"),
+    write_scaffold_file(
+        &project_dir.join("crates").join("core").join("src").join("lib.rs"),
         core_lib.as_bytes(),
     )?;
 
@@ -220,8 +259,8 @@ edition = "2021"
 {name}-core = {{ path = "../core" }}
 "#
     );
-    std::fs::write(
-        project_dir.join("crates").join("cli").join("Cargo.toml"),
+    write_scaffold_file(
+        &project_dir.join("crates").join("cli").join("Cargo.toml"),
         cli_toml.as_bytes(),
     )?;
 
@@ -231,8 +270,8 @@ edition = "2021"
 }}
 "#
     );
-    std::fs::write(
-        project_dir.join("crates").join("cli").join("src").join("main.rs"),
+    write_scaffold_file(
+        &project_dir.join("crates").join("cli").join("src").join("main.rs"),
         cli_main.as_bytes(),
     )?;
 
@@ -361,5 +400,66 @@ mod tests {
         let result = scaffold(TemplateType::RustLib, "existing", dir.path());
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("already exists"));
+    }
+
+    fn assert_no_tmp_residue(root: &Path) {
+        fn walk(dir: &Path, residues: &mut Vec<String>) {
+            let mut stack = vec![dir.to_path_buf()];
+            while let Some(d) = stack.pop() {
+                let entries = match std::fs::read_dir(&d) {
+                    Ok(e) => e,
+                    Err(_) => continue,
+                };
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.contains(".tmp-") {
+                        residues.push(p.display().to_string());
+                    }
+                    if p.is_dir() {
+                        stack.push(p);
+                    }
+                }
+            }
+        }
+        let mut residues = Vec::new();
+        walk(root, &mut residues);
+        assert!(residues.is_empty(), "发现 .tmp- 残留: {residues:?}");
+    }
+
+    #[test]
+    fn test_write_scaffold_file_roundtrip_new_file() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("Cargo.toml");
+        write_scaffold_file(&target, b"name = \"roundtrip\"").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "name = \"roundtrip\""
+        );
+        assert_no_tmp_residue(dir.path());
+    }
+
+    #[test]
+    fn test_write_scaffold_file_overwrite_existing_atomically() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("lib.rs");
+        std::fs::write(&target, b"old important content").unwrap();
+        write_scaffold_file(&target, b"new content").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new content");
+        assert_no_tmp_residue(dir.path());
+        // 二次覆盖同样往返
+        write_scaffold_file(&target, b"second").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "second");
+        assert_no_tmp_residue(dir.path());
+    }
+
+    #[test]
+    fn test_write_scaffold_file_error_when_parent_missing() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("missing").join("Cargo.toml");
+        let err = write_scaffold_file(&target, b"x").unwrap_err();
+        // 保持现行 ? 语义：io 错误映射为 ToolError::Io
+        assert!(matches!(err, sisyphus_tools_core::ToolError::Io(_)));
+        assert_no_tmp_residue(dir.path());
     }
 }
