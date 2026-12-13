@@ -273,9 +273,7 @@ impl WasmCompiler {
                 ))
             })?;
         }
-        tokio::fs::write(&final_path, &bytes).await.map_err(|e| {
-            IntelError::Internal(format!("failed to write `{}`: {e}", final_path.display()))
-        })?;
+        write_bytes_atomically(&final_path, &bytes).await?;
 
         tracing::info!(
             tool_id = %tool_name,
@@ -286,6 +284,36 @@ impl WasmCompiler {
 
         Ok(final_path)
     }
+}
+
+/// 把产物字节原子地写入 `final_path`。
+///
+/// 临时文件建在同目录、写满后 `rename` 覆盖，崩溃时既有产物完好或整件
+/// 新产物，绝不半截。失败时清理临时文件，并映射为 [`IntelError::Internal`]，
+/// 错误消息含 `final_path` 显示。
+async fn write_bytes_atomically(final_path: &Path, bytes: &[u8]) -> Result<(), IntelError> {
+    fn io_err(final_path: &Path, e: &std::io::Error) -> IntelError {
+        IntelError::Internal(format!("failed to write `{}`: {e}", final_path.display()))
+    }
+    let parent = match final_path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let tmp = tempfile::Builder::new()
+        .prefix(".sisyphus-tmp-")
+        .suffix(".tmp")
+        .tempfile_in(&parent)
+        .map_err(|e| io_err(final_path, &e))?;
+    let tmp_path = tmp.into_temp_path();
+    if let Err(e) = tokio::fs::write(&tmp_path, bytes).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(io_err(final_path, &e));
+    }
+    if let Err(e) = tokio::fs::rename(&tmp_path, final_path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(io_err(final_path, &e));
+    }
+    Ok(())
 }
 
 /// 从 rustc stderr 里提炼一句面向人的原因。
@@ -411,6 +439,55 @@ pub fn run(input: &str) -> Result<String, String> {
             memory.min_pages <= 10,
             "initial memory {} pages exceeds the default sandbox budget of 10 pages",
             memory.min_pages
+        );
+    }
+
+    #[tokio::test]
+    async fn atomic_write_replaces_existing_artifact() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let final_path = dir.path().join("local/echo_tool.wasm");
+        tokio::fs::create_dir_all(final_path.parent().expect("parent")).await.expect("mkdir");
+        std::fs::write(&final_path, b"old").expect("seed old artifact");
+        write_bytes_atomically(&final_path, b"new wasm bytes").await.expect("atomic write");
+        assert_eq!(
+            std::fs::read(&final_path).expect("read artifact"),
+            b"new wasm bytes"
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(final_path.parent().expect("parent"))
+            .expect("read dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files must not remain: {leftovers:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn atomic_write_failure_maps_error_and_cleans_up() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let blocker = dir.path().join("blocked.wasm");
+        std::fs::create_dir(&blocker).expect("seed directory occupying final path");
+        let err = write_bytes_atomically(&blocker, b"bytes").await.expect_err("must fail");
+        match &err {
+            IntelError::Internal(msg) => {
+                assert!(msg.contains(&blocker.display().to_string()), "{msg}");
+            },
+            other => panic!("expected Internal, got {other:?}"),
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read dir")
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "temp files must be cleaned up: {leftovers:?}"
+        );
+        assert!(
+            blocker.is_dir(),
+            "existing path must be untouched on failure"
         );
     }
 

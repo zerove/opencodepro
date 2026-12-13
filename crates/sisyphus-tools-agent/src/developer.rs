@@ -634,6 +634,10 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     }
 
     /// Save a checkpoint after each completed step.
+    ///
+    /// 原子写：同目录临时文件写满并 sync 后 rename 到目标路径，避免读到半截 JSON。
+    /// 失败不改签名（多处 best-effort 调用点），改用 `tracing::warn!` 带 dir 与
+    /// error 让失败可见，但不把检查点故障升级为开发流程失败。
     fn save_checkpoint(
         &self,
         goal: &str,
@@ -642,19 +646,63 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
         results: &[StepResult],
         artifacts: &[String],
     ) {
-        if let Some(ref dir) = self.checkpoint_dir {
-            let cp = DevCheckpoint {
-                goal: goal.to_string(),
-                project_context: project_context.to_string(),
-                completed_step_ids: completed_ids.to_vec(),
-                step_results: results.to_vec(),
-                artifacts: artifacts.to_vec(),
-            };
-            if let Ok(json) = serde_json::to_string_pretty(&cp) {
-                let _ = std::fs::create_dir_all(dir);
-                let _ = std::fs::write(dir.join("dev_checkpoint.json"), json);
-            }
+        let Some(ref dir) = self.checkpoint_dir else {
+            return;
+        };
+        let cp = DevCheckpoint {
+            goal: goal.to_string(),
+            project_context: project_context.to_string(),
+            completed_step_ids: completed_ids.to_vec(),
+            step_results: results.to_vec(),
+            artifacts: artifacts.to_vec(),
+        };
+        let json = match serde_json::to_string_pretty(&cp) {
+            Ok(json) => json,
+            Err(e) => {
+                tracing::warn!(
+                    target: "dev",
+                    dir = %dir.display(),
+                    error = %e,
+                    "checkpoint 序列化失败，跳过本次保存"
+                );
+                return;
+            },
+        };
+        if let Err(e) = Self::write_checkpoint_atomic(dir, &json) {
+            tracing::warn!(
+                target: "dev",
+                dir = %dir.display(),
+                error = %e,
+                "checkpoint 保存失败"
+            );
         }
+    }
+
+    /// 同目录临时文件（进程 id + 纳秒时间戳）写满后 rename；失败清理临时文件并把
+    /// 错误交给调用方记 warn。保留原有 `create_dir_all` 建目录行为，之外无新增行为。
+    fn write_checkpoint_atomic(dir: &Path, json: &str) -> Result<(), std::io::Error> {
+        use std::io::Write as _;
+        std::fs::create_dir_all(dir)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_path = dir.join(format!(
+            ".dev_checkpoint.json.tmp-{}-{nanos}",
+            std::process::id()
+        ));
+        let target_path = dir.join("dev_checkpoint.json");
+        let write_result = (|| -> Result<(), std::io::Error> {
+            let mut tmp = std::fs::File::create(&tmp_path)?;
+            tmp.write_all(json.as_bytes())?;
+            tmp.sync_all()?;
+            drop(tmp);
+            std::fs::rename(&tmp_path, &target_path)
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+        write_result
     }
 
     /// Load a checkpoint if one exists.
@@ -1513,3 +1561,105 @@ fn merge_back_missing_public_apis(
 #[cfg(test)]
 #[path = "developer_tests.rs"]
 mod tests;
+
+/// 检查点原子写内联测试（与既有 `developer_tests.rs` 的 `tests` 模块并存，
+/// 本次只改本文件，故新测放在同文件内联区）。
+#[cfg(test)]
+mod checkpoint_atomic_tests {
+    use super::*;
+    use sisyphus_tools_llm::metis::DummyLlmClient;
+    use std::sync::Arc;
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        fn walk(path: &Path) -> bool {
+            let Ok(read) = std::fs::read_dir(path) else {
+                return false;
+            };
+            read.flatten().any(|entry| {
+                let p = entry.path();
+                let is_tmp = entry.file_name().to_string_lossy().contains(".tmp-");
+                is_tmp || (p.is_dir() && walk(&p))
+            })
+        }
+        assert!(!walk(dir), "不应有 .tmp- 残留于 {}", dir.display());
+    }
+
+    fn assert_checkpoint_eq(actual: &DevCheckpoint, expected: &DevCheckpoint) {
+        assert_eq!(actual.goal, expected.goal);
+        assert_eq!(actual.project_context, expected.project_context);
+        assert_eq!(actual.completed_step_ids, expected.completed_step_ids);
+        assert_eq!(actual.artifacts, expected.artifacts);
+        assert_eq!(actual.step_results.len(), expected.step_results.len());
+        for (a, e) in actual.step_results.iter().zip(expected.step_results.iter()) {
+            assert_eq!(a.step_id, e.step_id);
+            assert_eq!(a.status, e.status);
+            assert_eq!(a.output, e.output);
+            assert_eq!(a.verification_output, e.verification_output);
+        }
+    }
+
+    #[test]
+    fn checkpoint_atomic_roundtrip_overwrite_no_tmp_residue() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        // checkpoint_dir 指向尚不存在的 nested 子目录，验证保留 create_dir_all 行为。
+        let checkpoint_dir = dir.path().join("nested");
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(&checkpoint_dir);
+        let results = vec![StepResult {
+            step_id: 1,
+            status: StepStatus::Success,
+            output: "ok".to_string(),
+            verification_output: Some("verified".to_string()),
+        }];
+        dev.save_checkpoint("goal-1", "ctx-1", &[1], &results, &["a.txt".to_string()]);
+        let loaded = dev.load_checkpoint().expect("往返应能 load 回检查点");
+        assert_checkpoint_eq(
+            &loaded,
+            &DevCheckpoint {
+                goal: "goal-1".to_string(),
+                project_context: "ctx-1".to_string(),
+                completed_step_ids: vec![1],
+                step_results: results.clone(),
+                artifacts: vec!["a.txt".to_string()],
+            },
+        );
+        assert_no_tmp_residue(&checkpoint_dir);
+
+        // 覆盖：第二次 save 应整文件替换，load 回读到新内容且无残留。
+        dev.save_checkpoint("goal-2", "ctx-2", &[1, 2], &results, &["b.txt".to_string()]);
+        let loaded2 = dev.load_checkpoint().expect("覆盖后应能 load 回检查点");
+        assert_eq!(loaded2.goal, "goal-2");
+        assert_eq!(loaded2.project_context, "ctx-2");
+        assert_eq!(loaded2.completed_step_ids, vec![1, 2]);
+        assert_eq!(loaded2.artifacts, vec!["b.txt".to_string()]);
+        assert_no_tmp_residue(&checkpoint_dir);
+        let files: Vec<_> =
+            std::fs::read_dir(&checkpoint_dir).expect("检查点目录应可读").flatten().collect();
+        assert_eq!(files.len(), 1, "目录下只应有 dev_checkpoint.json 一个文件");
+        assert_eq!(
+            files[0].file_name().to_string_lossy(),
+            "dev_checkpoint.json"
+        );
+    }
+
+    #[test]
+    fn checkpoint_atomic_parent_is_file_no_panic_no_residue() {
+        let dir = tempfile::tempdir().expect("创建唯一临时目录");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not-a-dir").expect("写阻挡普通文件");
+        // 父路径（checkpoint_dir 本身）是普通文件：底层原子写应返回 Err
+        // （上层转 warn 可见），而非 panic。
+        assert!(
+            Developer::write_checkpoint_atomic(&blocker, "{}").is_err(),
+            "父路径为普通文件时原子写应失败"
+        );
+        let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(&blocker);
+        // 不 panic：save_checkpoint 内部 warn 后返回。
+        dev.save_checkpoint("goal", "ctx", &[1], &[], &[]);
+        assert!(dev.load_checkpoint().is_none());
+        assert_eq!(
+            std::fs::read_to_string(&blocker).expect("阻挡文件应原样保留"),
+            "not-a-dir"
+        );
+        assert_no_tmp_residue(dir.path());
+    }
+}

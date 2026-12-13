@@ -773,16 +773,49 @@ impl App {
                 self.add_log(LogEntry::Error(format!(
                     "Failed to create boulder dir: {e}"
                 )));
+                return;
             }
         }
 
-        if let Ok(json) = serde_json::to_string_pretty(&state) {
-            if std::fs::write(&self.boulder_path, json).is_ok() {
-                self.boulder_dirty = false;
-            } else {
-                self.add_log(LogEntry::Error("Failed to save boulder state".into()));
-            }
+        let json = match serde_json::to_string_pretty(&state) {
+            Ok(json) => json,
+            Err(e) => {
+                self.add_log(LogEntry::Error(format!(
+                    "Failed to serialize boulder state: {e}"
+                )));
+                return;
+            },
+        };
+
+        // 原子写：同目录临时文件写满后 rename 覆盖目标，
+        // 失败时清理临时文件，目标文件保持不变（或不存在）。
+        let file_name =
+            self.boulder_path.file_name().and_then(|n| n.to_str()).unwrap_or("boulder.json");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_else(|_| 0);
+        let tmp_name = format!(".{file_name}.tmp-{}-{nanos}", std::process::id());
+        let tmp_path = match self.boulder_path.parent() {
+            Some(parent) => parent.join(tmp_name),
+            None => PathBuf::from(tmp_name),
+        };
+
+        if let Err(e) = std::fs::write(&tmp_path, &json) {
+            let _ = std::fs::remove_file(&tmp_path);
+            self.add_log(LogEntry::Error(format!(
+                "Failed to save boulder state: {e}"
+            )));
+            return;
         }
+        if let Err(e) = std::fs::rename(&tmp_path, &self.boulder_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            self.add_log(LogEntry::Error(format!(
+                "Failed to save boulder state: {e}"
+            )));
+            return;
+        }
+        self.boulder_dirty = false;
     }
 
     pub(crate) fn load_boulder(&mut self) {
@@ -1651,5 +1684,69 @@ impl App {
         let rest = self.rest_base.clone();
         let rx = crate::tui::background::spawn_fetch_anomaly_report(rest);
         self.pending_dashboard_op = Some(rx);
+    }
+}
+
+#[cfg(test)]
+mod boulder_save_tests {
+    use super::*;
+
+    fn boulder_app(data_dir: &std::path::Path) -> App {
+        let mut app = App::new(
+            data_dir.to_path_buf(),
+            "127.0.0.1:1".into(),
+            "http://[::1]:8080".into(),
+        );
+        app.boulder_dirty = true;
+        app
+    }
+
+    #[tokio::test]
+    async fn save_boulder_roundtrip_and_overwrite_without_tmp_residue() {
+        let dir = tempfile::tempdir().expect("创建临时目录");
+        let mut app = boulder_app(dir.path());
+        app.session_filter = "filter-one".into();
+        app.save_boulder();
+        assert!(!app.boulder_dirty, "保存成功后 dirty 应清零");
+        let content = std::fs::read_to_string(&app.boulder_path).expect("boulder 应存在");
+        let state: BoulderState =
+            serde_json::from_str(&content).expect("boulder 内容应可反序列化往返");
+        assert_eq!(state.session_filter, "filter-one");
+
+        // 第二次保存覆盖：改字段、重置 dirty 后再保存。
+        app.session_filter = "filter-two".into();
+        app.boulder_dirty = true;
+        app.save_boulder();
+        assert!(!app.boulder_dirty);
+        let content2 = std::fs::read_to_string(&app.boulder_path).expect("boulder 应存在");
+        let state2: BoulderState = serde_json::from_str(&content2).expect("覆盖后应可往返");
+        assert_eq!(state2.session_filter, "filter-two");
+
+        // 无临时残留：父目录只剩目标文件。
+        let parent = app.boulder_path.parent().expect("应有父目录").to_path_buf();
+        let names: Vec<String> = std::fs::read_dir(&parent)
+            .expect("应能读父目录")
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        assert_eq!(names, vec!["boulder.json".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn save_boulder_failure_keeps_dirty() {
+        let dir = tempfile::tempdir().expect("创建临时目录");
+        // 父路径位置放一个普通文件，使 create_dir_all 必然失败。
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "not a dir").expect("应能写 blocker 文件");
+        let mut app = boulder_app(dir.path());
+        app.boulder_path = blocker.join(".omo").join("boulder.json");
+        app.boulder_dirty = true;
+        app.save_boulder();
+        assert!(app.boulder_dirty, "失败时 dirty 应仍为真");
+        assert!(
+            app.log.iter().any(|e| matches!(e, LogEntry::Error(_))),
+            "失败应走 add_log(LogEntry::Error)"
+        );
+        assert!(!app.boulder_path.exists(), "失败不应产出目标文件");
     }
 }
