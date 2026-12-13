@@ -203,6 +203,12 @@ impl CustomCommandLoader {
                 continue;
             }
             let Ok(entries) = fs::read_dir(dir) else {
+                // 目录已通过 `is_dir` 检查却读不出条目，属于存在但不可读，
+                // 不再静默跳过；目录不存在走上方 `continue` 且不告警。
+                tracing::warn!(
+                    path = %dir.display(),
+                    "custom command directory exists but cannot be read; skipping"
+                );
                 continue;
             };
             for entry in entries.flatten() {
@@ -233,9 +239,36 @@ pub fn discover_commands(project_root: &Path) -> Vec<CustomCommand> {
 
 /// 解析一个命令文件；frontmatter 非法或模板为空时返回 `None`。
 pub fn parse_command_file(path: &Path) -> Option<CustomCommand> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) => {
+            // 只对「文件存在但读失败」告警（目录冒充文件、权限不足、非 UTF-8 等）；
+            // 文件本就不存在时静默返回 `None`，保持探测式加载的既有口径。
+            if path.exists() {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "custom command file exists but read failed; skipping"
+                );
+            }
+            return None;
+        },
+    };
     let (meta, body) = split_frontmatter(&content);
-    let meta = meta?;
+    let meta = match meta {
+        Some(meta) => meta,
+        None => {
+            // 非空内容却没有可用 frontmatter（缺失、未闭合或 YAML 非法）时
+            // 整份文件会被跳过，必须留下可定位的告警；空文件仍静默返回。
+            if !content.trim().is_empty() {
+                tracing::warn!(
+                    path = %path.display(),
+                    "custom command file has non-empty content but no valid frontmatter; skipping"
+                );
+            }
+            return None;
+        },
+    };
 
     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("command");
     let name =
@@ -246,7 +279,15 @@ pub fn parse_command_file(path: &Path) -> Option<CustomCommand> {
     let (kind, template) = match run {
         Some(run) => (CommandKind::Shell, run.to_string()),
         None if !body.is_empty() => (CommandKind::Prompt, body.to_string()),
-        None => return None,
+        None => {
+            // frontmatter 合法但 `run` 与正文均为空：非空文件最终解析为空，
+            // 同样告警，避免「写了文件却像没写」的静默丢失。
+            tracing::warn!(
+                path = %path.display(),
+                "custom command file parsed to empty command: both `run` and body are empty; skipping"
+            );
+            return None;
+        },
     };
 
     let args = meta
@@ -521,6 +562,62 @@ keep ${{ github.ref }} and {{unknown}}
         let path = write(dir.path(), "cleanup.md", "---\ndescription: x\n---\nbody\n");
         let command = parse_command_file(&path).expect("parse");
         assert_eq!(command.name, "cleanup");
+    }
+
+    #[test]
+    fn missing_file_returns_none_without_panic() {
+        let dir = TempDir::new().expect("tmpdir");
+        let path = dir.path().join("does-not-exist.md");
+        assert!(!path.exists());
+        // 缺失走静默回空（不告警、不 panic），与「存在但读失败」告警分支相对照。
+        // 本仓无 subscriber 日志断言夹具，日志可见性以返回值口径断言（见任务说明）。
+        assert!(parse_command_file(&path).is_none());
+        assert!(
+            CustomCommandLoader::new()
+                .with_dir(dir.path().join("missing-dir"))
+                .load_all()
+                .is_empty(),
+            "目录缺失同样静默回空"
+        );
+    }
+
+    #[test]
+    fn directory_as_file_returns_none_without_panic() {
+        let dir = TempDir::new().expect("tmpdir");
+        // 用目录冒充 `.md` 命令文件触发「存在但读失败」分支（`path.exists()` 为真）。
+        // 跨平台地制造不可读文件不可靠（root 下权限位仍可读），目录读取必然失败。
+        let fake = dir.path().join("fake.md");
+        fs::create_dir(&fake).expect("mkdir fake command file");
+        assert!(fake.exists() && fake.is_dir());
+        assert!(parse_command_file(&fake).is_none());
+        // 经加载器走一遍：目录条目的扩展名为 `md` 时同样只跳过不中断。
+        assert!(CustomCommandLoader::new()
+            .with_dir(dir.path().to_path_buf())
+            .load_all()
+            .is_empty());
+    }
+
+    #[test]
+    fn valid_file_parses_single_command() {
+        let dir = TempDir::new().expect("tmpdir");
+        let path = write(dir.path(), "hello.md", "---\nname: hello\n---\nsay hi\n");
+        let command = parse_command_file(&path).expect("valid file must parse");
+        assert_eq!(command.name, "hello");
+        assert_eq!(command.template, "say hi");
+        let loaded = CustomCommandLoader::new().with_dir(dir.path().to_path_buf()).load_all();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "hello");
+    }
+
+    #[test]
+    fn nonempty_without_command_returns_none() {
+        let dir = TempDir::new().expect("tmpdir");
+        // 非空但没有可用 frontmatter
+        let plain = write(dir.path(), "plain.md", "just markdown, no frontmatter\n");
+        assert!(parse_command_file(&plain).is_none());
+        // frontmatter 合法但 `run` 与正文均为空
+        let empty_tpl = write(dir.path(), "empty.md", "---\nname: empty\n---\n\n");
+        assert!(parse_command_file(&empty_tpl).is_none());
     }
 
     #[test]

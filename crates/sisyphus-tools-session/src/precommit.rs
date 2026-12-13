@@ -8,7 +8,9 @@ pub mod types;
 pub use types::PrecommitConfig;
 
 use sisyphus_tools_core::{ToolError, ToolResult};
+use std::io::{ErrorKind, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use types::{hooks_dir, HOOK_NAME};
 
 /// Generate the pre-commit hook script content based on configuration.
@@ -173,7 +175,48 @@ pub fn install_precommit(repo_path: &Path, cfg: &PrecommitConfig) -> ToolResult<
     }
 
     let script = generate_hook_script(cfg);
-    std::fs::write(&hook_path, script.as_bytes())?;
+
+    // Atomic write: the exists guard above has already rejected an existing
+    // hook. Write the full script to a uniquely named temp file in the same
+    // directory (create_new, so concurrent installers cannot collide or
+    // truncate each other's file), fsync, re-check the target, then rename.
+    // Residual race: the re-check and rename are not atomic together, so a
+    // hook created by another process in that window could still be
+    // overwritten by rename on unix; the pre-rename check only narrows it.
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    loop {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = hooks.join(format!("{HOOK_NAME}.tmp-{pid}-{nanos}-{seq}"));
+        let mut file =
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            };
+        let write_result = file.write_all(script.as_bytes()).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(e) = write_result {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        if hook_path.exists() {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(ToolError::Generic(format!(
+                "A pre-commit hook already exists at {}. Use `sisyphus precommit uninstall` first, or remove it manually.",
+                hook_path.display()
+            )));
+        }
+        if let Err(e) = std::fs::rename(&tmp_path, &hook_path) {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        break;
+    }
 
     #[cfg(unix)]
     {
@@ -361,6 +404,45 @@ mod tests {
         let result = install_precommit(dir.path(), &PrecommitConfig::default());
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("Not a git repository"));
+    }
+
+    fn assert_no_tmp_residue(dir: &Path) {
+        let hooks = dir.join(".git").join("hooks");
+        for entry in std::fs::read_dir(&hooks).unwrap() {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".tmp-"), "tmp residue left behind: {name}");
+        }
+    }
+
+    #[test]
+    fn test_install_success_content_executable_and_no_tmp_residue() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        let cfg = PrecommitConfig::default();
+        install_precommit(dir.path(), &cfg).unwrap();
+        let hook_path = dir.path().join(".git/hooks/pre-commit");
+        let installed = std::fs::read_to_string(&hook_path).unwrap();
+        assert_eq!(installed, generate_hook_script(&cfg));
+        #[cfg(unix)]
+        {
+            let metadata = std::fs::metadata(&hook_path).unwrap();
+            assert_eq!(metadata.permissions().mode() & 0o111, 0o111);
+        }
+        assert_no_tmp_residue(dir.path());
+    }
+
+    #[test]
+    fn test_install_existing_hook_errors_and_content_unchanged() {
+        let dir = TempDir::new().unwrap();
+        init_git_repo(dir.path());
+        let hook_path = dir.path().join(".git/hooks/pre-commit");
+        let original = "#!/bin/sh\necho \"custom hook\"\n";
+        std::fs::write(&hook_path, original).unwrap();
+        let result = install_precommit(dir.path(), &PrecommitConfig::default());
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("already exists"));
+        assert_eq!(std::fs::read_to_string(&hook_path).unwrap(), original);
+        assert_no_tmp_residue(dir.path());
     }
 
     #[test]

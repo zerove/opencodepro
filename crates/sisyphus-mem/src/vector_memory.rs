@@ -22,6 +22,20 @@ pub struct VectorMemoryStore {
     pool: SqlitePool,
 }
 
+/// 解析一行向量的 metadata JSON。
+///
+/// 失败时记录带行 id 与 error 的警告并返回 `None`，
+/// 调用方据此跳过该行（结果语义与此前静默丢弃一致，只是变得可见）。
+fn parse_metadata(id: &str, metadata_str: &str) -> Option<Value> {
+    match serde_json::from_str(metadata_str) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            tracing::warn!(id = id, error = %e, "skipping vector row with invalid metadata JSON");
+            None
+        },
+    }
+}
+
 /// Per-session wrapper around [`VectorMemoryStore`].
 ///
 /// All keys are automatically namespaced with the session id to prevent
@@ -186,10 +200,7 @@ impl VectorMemoryStore {
                     .map(|bytes| f32::from_le_bytes(*bytes))
                     .collect();
 
-                let metadata = match serde_json::from_str(&metadata_str) {
-                    Ok(m) => m,
-                    Err(_) => return None,
-                };
+                let metadata = parse_metadata(&key, &metadata_str)?;
 
                 Some(ScoredVector {
                     key: key.clone(),
@@ -312,6 +323,20 @@ mod tests {
     async fn setup_store() -> VectorMemoryStore {
         let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
         VectorMemoryStore::new(pool).await.unwrap()
+    }
+
+    #[test]
+    fn test_parse_metadata_valid_json() {
+        assert_eq!(
+            parse_metadata("key1", r#"{"tag":"a","val":1}"#),
+            Some(json!({"tag": "a", "val": 1}))
+        );
+    }
+
+    #[test]
+    fn test_parse_metadata_invalid_json_returns_none_without_panic() {
+        assert_eq!(parse_metadata("bad_key", "{not valid json"), None);
+        assert_eq!(parse_metadata("bad_key", ""), None);
     }
 
     #[tokio::test]
