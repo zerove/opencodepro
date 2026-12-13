@@ -172,12 +172,17 @@ fn write_export_atomic(output: &Path, content: &str) -> ToolResult<()> {
                 std::io::ErrorKind::NotFound,
                 format!(
                     "export parent directory does not exist: {}",
-                    parent.display()
+                    output.display()
                 ),
             )));
         }
     }
-    crate::atomic_write::write_atomic(output, content.as_bytes()).map_err(ToolError::Io)
+    crate::atomic_write::write_atomic(output, content.as_bytes()).map_err(|e| {
+        ToolError::Generic(format!(
+            "failed to write export file {}: {e}",
+            output.display()
+        ))
+    })
 }
 
 /// Exports a session as a standalone JSON file.
@@ -663,6 +668,70 @@ pub fn session_rename(path: &Path, id: &str, name: &str) -> ToolResult<Session> 
     let result = session.clone();
     store.save(path)?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod export_write_error_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn fresh_db() -> (TempDir, std::path::PathBuf) {
+        let dir = TempDir::new().expect("create temp dir");
+        let path = dir.path().join("sessions.json");
+        (dir, path)
+    }
+
+    #[test]
+    fn test_export_write_failure_error_contains_target_path() {
+        // 目标本身为已存在目录：原子写临时文件成功、rename 覆盖目录失败，
+        // 可靠复现写失败（不依赖权限位）。
+        let (d, path) = fresh_db();
+        let s = session_create(&path, "export-write-fail").unwrap();
+        let target_dir = d.path().join("export-target.json");
+        std::fs::create_dir(&target_dir).unwrap();
+        let err = session_export(&path, &s.id, &target_dir).unwrap_err();
+        let text = err.to_string();
+        assert!(
+            matches!(err, ToolError::Generic(_)),
+            "写失败应为 ToolError::Generic，实际: {err:?}"
+        );
+        assert!(
+            text.contains("failed to write export file")
+                && text.contains(&target_dir.display().to_string()),
+            "错误文本应含目标路径，实际: {text}"
+        );
+
+        // HTML 导出走同一写失败分支，同样应带目标路径。
+        let html_dir = d.path().join("export-target.html");
+        std::fs::create_dir(&html_dir).unwrap();
+        let err = session_export_html(&path, &s.id, &html_dir).unwrap_err();
+        let text = err.to_string();
+        assert!(
+            matches!(err, ToolError::Generic(_)),
+            "HTML 写失败应为 ToolError::Generic，实际: {err:?}"
+        );
+        assert!(
+            text.contains("failed to write export file")
+                && text.contains(&html_dir.display().to_string()),
+            "HTML 错误文本应含目标路径，实际: {text}"
+        );
+    }
+
+    #[test]
+    fn test_export_parent_is_file_error_contains_target_path() {
+        // 父路径为普通文件：父目录校验失败，错误应带完整目标路径。
+        let (d, path) = fresh_db();
+        let s = session_create(&path, "export-parent-file").unwrap();
+        let blocker = d.path().join("blocker");
+        std::fs::write(&blocker, b"not a dir").unwrap();
+        let out = blocker.join("export.json");
+        let err = session_export(&path, &s.id, &out).unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains(&out.display().to_string()),
+            "父路径错误应含目标路径，实际: {text}"
+        );
+    }
 }
 
 #[cfg(test)]

@@ -331,6 +331,26 @@ fn tail_of(path: &Path, max_lines: usize) -> String {
     lines[start..].join("\n")
 }
 
+/// 构造运行期失败结果（日志创建/句柄复制/启动/等待失败共用）。
+///
+/// 四条路径均无退出码、状态为 `Failed`、耗时取自 `started`；
+/// detail 文案由调用方按失败点给出，本函数不改写其内容。
+fn failure_outcome(
+    command: &str,
+    workdir: &Path,
+    started: &Instant,
+    detail: String,
+) -> VerifyOutcome {
+    VerifyOutcome {
+        status: VerifyStatus::Failed,
+        command: Some(command.to_string()),
+        workdir: Some(workdir.to_path_buf()),
+        exit_code: None,
+        duration_ms: started.elapsed().as_millis(),
+        detail,
+    }
+}
+
 fn run_shell_command(command: &str, workdir: &Path, timeout: Duration) -> VerifyOutcome {
     let started = Instant::now();
     let log_path = temp_log_path();
@@ -338,28 +358,24 @@ fn run_shell_command(command: &str, workdir: &Path, timeout: Duration) -> Verify
     let stdout_file = match fs::File::create(&log_path) {
         Ok(file) => file,
         Err(err) => {
-            return VerifyOutcome {
-                status: VerifyStatus::Failed,
-                command: Some(command.to_string()),
-                workdir: Some(workdir.to_path_buf()),
-                exit_code: None,
-                duration_ms: started.elapsed().as_millis(),
-                detail: format!("无法创建临时日志文件 {}: {err}", log_path.display()),
-            };
+            return failure_outcome(
+                command,
+                workdir,
+                &started,
+                format!("无法创建临时日志文件 {}: {err}", log_path.display()),
+            );
         },
     };
     let stderr_file = match stdout_file.try_clone() {
         Ok(file) => file,
         Err(err) => {
             let _ = fs::remove_file(&log_path);
-            return VerifyOutcome {
-                status: VerifyStatus::Failed,
-                command: Some(command.to_string()),
-                workdir: Some(workdir.to_path_buf()),
-                exit_code: None,
-                duration_ms: started.elapsed().as_millis(),
-                detail: format!("无法复制日志句柄: {err}"),
-            };
+            return failure_outcome(
+                command,
+                workdir,
+                &started,
+                format!("无法复制日志句柄: {err}"),
+            );
         },
     };
 
@@ -377,14 +393,7 @@ fn run_shell_command(command: &str, workdir: &Path, timeout: Duration) -> Verify
         Ok(child) => child,
         Err(err) => {
             let _ = fs::remove_file(&log_path);
-            return VerifyOutcome {
-                status: VerifyStatus::Failed,
-                command: Some(command.to_string()),
-                workdir: Some(workdir.to_path_buf()),
-                exit_code: None,
-                duration_ms: started.elapsed().as_millis(),
-                detail: format!("无法启动 sh: {err}"),
-            };
+            return failure_outcome(command, workdir, &started, format!("无法启动 sh: {err}"));
         },
     };
 
@@ -404,14 +413,12 @@ fn run_shell_command(command: &str, workdir: &Path, timeout: Duration) -> Verify
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = fs::remove_file(&log_path);
-                return VerifyOutcome {
-                    status: VerifyStatus::Failed,
-                    command: Some(command.to_string()),
-                    workdir: Some(workdir.to_path_buf()),
-                    exit_code: None,
-                    duration_ms: started.elapsed().as_millis(),
-                    detail: format!("等待验证进程失败: {err}"),
-                };
+                return failure_outcome(
+                    command,
+                    workdir,
+                    &started,
+                    format!("等待验证进程失败: {err}"),
+                );
             },
         }
     };
@@ -578,5 +585,93 @@ mod tests {
         let outcome = VerifyOutcome::skipped("未启用");
         assert_eq!(outcome.summary_line(), "- post-edit verify skipped: 未启用");
         assert!(!outcome.blocks_success());
+    }
+
+    // 四条运行期失败路径的可测性结论（仅钉住构造层，未覆盖真实 IO 失败路径）：
+    // 1) File::create 失败：log_path 由 temp_log_path() 经 std::env::temp_dir() 生成，
+    //    无法在不改进程级 TMPDIR 环境变量（并行测试下互相污染）或把目录设不可写
+    //    （root 下权限位无效、本机为非 root 但仍不可靠）的前提下可靠构造，故只测
+    //    failure_outcome 构造层；下文 detail 含合成日志路径与合成错误串。
+    // 2) try_clone 失败：普通文件描述符无法被注入失败，无故障注入点，不可直测。
+    // 3) spawn 失败：唯一可靠构造是 workdir 不存在，但任务明确其属第五类、不在
+    //    四条内，不得冒充，且无 PATH 故障注入夹具，故只测构造层。
+    // 4) try_wait Err 失败：正常子进程无法触发，无故障注入点，不可直测。
+    // 以下四测均直接调用 failure_outcome，不经 run_shell_command 的真实 IO 分支。
+
+    #[test]
+    fn failure_outcome_pins_file_create_failure() {
+        let dir = TempDir::new().expect("tmpdir");
+        let log_path = dir.path().join("sisyphus-post-edit-test.log");
+        let started = Instant::now();
+        let outcome = failure_outcome(
+            "echo hi",
+            dir.path(),
+            &started,
+            format!(
+                "无法创建临时日志文件 {}: {fake_err}",
+                log_path.display(),
+                fake_err = "synthetic-create-error"
+            ),
+        );
+        assert_eq!(outcome.status, VerifyStatus::Failed);
+        assert_eq!(outcome.exit_code, None);
+        assert!(outcome.detail.contains("无法创建临时日志文件"));
+        assert!(outcome.detail.contains("synthetic-create-error"));
+        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
+        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn failure_outcome_pins_try_clone_failure() {
+        let dir = TempDir::new().expect("tmpdir");
+        let started = Instant::now();
+        let outcome = failure_outcome(
+            "echo hi",
+            dir.path(),
+            &started,
+            "无法复制日志句柄: synthetic-clone-error".to_string(),
+        );
+        assert_eq!(outcome.status, VerifyStatus::Failed);
+        assert_eq!(outcome.exit_code, None);
+        assert!(outcome.detail.contains("无法复制日志句柄"));
+        assert!(outcome.detail.contains("synthetic-clone-error"));
+        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
+        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn failure_outcome_pins_spawn_failure() {
+        let dir = TempDir::new().expect("tmpdir");
+        let started = Instant::now();
+        let outcome = failure_outcome(
+            "echo hi",
+            dir.path(),
+            &started,
+            "无法启动 sh: synthetic-spawn-error".to_string(),
+        );
+        assert_eq!(outcome.status, VerifyStatus::Failed);
+        assert_eq!(outcome.exit_code, None);
+        assert!(outcome.detail.contains("无法启动 sh"));
+        assert!(outcome.detail.contains("synthetic-spawn-error"));
+        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
+        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn failure_outcome_pins_try_wait_failure() {
+        let dir = TempDir::new().expect("tmpdir");
+        let started = Instant::now();
+        let outcome = failure_outcome(
+            "echo hi",
+            dir.path(),
+            &started,
+            "等待验证进程失败: synthetic-wait-error".to_string(),
+        );
+        assert_eq!(outcome.status, VerifyStatus::Failed);
+        assert_eq!(outcome.exit_code, None);
+        assert!(outcome.detail.contains("等待验证进程失败"));
+        assert!(outcome.detail.contains("synthetic-wait-error"));
+        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
+        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
     }
 }

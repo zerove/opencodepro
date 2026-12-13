@@ -12,6 +12,7 @@
 //! 口径见 `docs/plans/bridge-task-record-metrics.md` 与
 //! `docs/plans/single-node-quality-metrics.md`。
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -235,11 +236,36 @@ pub(crate) fn record_jcode_execution(
 fn write_record(dir: &Path, task_id: &str, record: &TaskRecord) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{task_id}.json"));
-    let tmp = dir.join(format!("{task_id}.json.tmp"));
     let json = serde_json::to_string_pretty(record)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(tmp, path)?;
+    let pid = std::process::id();
+    const MAX_TMP_ATTEMPTS: usize = 16;
+    let mut attempts = 0usize;
+    let (tmp, mut tmp_file) = loop {
+        attempts += 1;
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let candidate = dir.join(format!("{task_id}.json.tmp-{pid}-{nanos}"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if attempts >= MAX_TMP_ATTEMPTS {
+                    return Err(e);
+                }
+                continue;
+            },
+            Err(e) => return Err(e),
+        }
+    };
+    if let Err(e) = tmp_file.write_all(json.as_bytes()).and_then(|()| tmp_file.flush()) {
+        drop(tmp_file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    drop(tmp_file);
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -386,6 +412,88 @@ mod tests {
         assert_eq!(parsed.status, TaskStatus::Pass);
         assert_eq!(parsed.fix_attempts, 0);
         assert!(!parsed.regressed);
+    }
+
+    fn sample_record(task_id: &str) -> TaskRecord {
+        TaskRecord {
+            task_id: task_id.into(),
+            scenario: "bridge-goal-execute".into(),
+            status: TaskStatus::Pass,
+            initial_verify_passed: true,
+            final_verify_passed: true,
+            fix_attempts: 0,
+            regressed: false,
+            duration_ms: 42,
+            prompt_tokens: Some(11),
+            completion_tokens: Some(7),
+            engine_commit: Some("abcdef123456".into()),
+            engine_dirty: Some(false),
+            recorded_at: "2026-11-13T00:00:00Z".into(),
+        }
+    }
+
+    fn tmp_residue(dir: &Path, task_id: &str) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(&format!("{task_id}.json.tmp")))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn write_record_success_parses_and_no_tmp_residue() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = sample_record("bridge-goal-test-1");
+        write_record(dir.path(), "bridge-goal-test-1", &record).unwrap();
+        let parsed: TaskRecord = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("bridge-goal-test-1.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parsed.task_id, "bridge-goal-test-1");
+        assert_eq!(parsed.scenario, "bridge-goal-execute");
+        assert_eq!(parsed.status, TaskStatus::Pass);
+        assert_eq!(parsed.duration_ms, 42);
+        assert_eq!(parsed.prompt_tokens, Some(11));
+        assert_eq!(parsed.completion_tokens, Some(7));
+        assert_eq!(parsed.engine_commit.as_deref(), Some("abcdef123456"));
+        assert!(tmp_residue(dir.path(), "bridge-goal-test-1").is_empty());
+    }
+
+    #[test]
+    fn write_record_with_preexisting_old_tmp_still_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        // 模拟已死亡写者遗留的旧固定名与同族唯一名临时文件：
+        // 本次唯一名不应与之撞名，也不应截断旧文件之外的目标新内容。
+        std::fs::write(dir.path().join("bridge-goal-test-2.json.tmp"), "stale").unwrap();
+        let record = sample_record("bridge-goal-test-2");
+        write_record(dir.path(), "bridge-goal-test-2", &record).unwrap();
+        let parsed: TaskRecord = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("bridge-goal-test-2.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(parsed.task_id, "bridge-goal-test-2");
+        // 本次写入无残留（预置的旧文件不是本次文件，不应被本次清理误删的断言不限错误；
+        // 但新口径下不存在 {pid}-{nanos} 形式残留）。
+        let residue = tmp_residue(dir.path(), "bridge-goal-test-2");
+        assert!(
+            residue.iter().all(|n| n == "bridge-goal-test-2.json.tmp"),
+            "本次临时文件残留: {residue:?}"
+        );
+    }
+
+    #[test]
+    fn write_record_target_is_dir_errors_and_no_tmp_residue() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("bridge-goal-test-3.json")).unwrap();
+        let record = sample_record("bridge-goal-test-3");
+        assert!(write_record(dir.path(), "bridge-goal-test-3", &record).is_err());
+        assert!(
+            tmp_residue(dir.path(), "bridge-goal-test-3").is_empty(),
+            "rename 失败不应残留本次临时文件"
+        );
     }
 
     #[test]
