@@ -199,34 +199,69 @@ impl Config {
     /// Load configuration from environment variables, overriding file/default values.
     /// Prefix: `SISYPHUS_` — e.g. `SISYPHUS_SANDBOX_DEFAULT_FUEL=500000`.
     pub fn apply_env_overrides(&mut self) {
+        fn env_parse<T>(key: &str) -> Option<T>
+        where
+            T: std::str::FromStr,
+            <T as std::str::FromStr>::Err: std::fmt::Display,
+        {
+            let v = std::env::var(key).ok()?;
+            match v.parse::<T>() {
+                Ok(parsed) => Some(parsed),
+                Err(error) => {
+                    let preview: String = v.chars().take(128).collect();
+                    tracing::warn!(key = %key, preview = %preview, error = %error, "环境变量数值解析失败，已忽略该覆盖");
+                    None
+                },
+            }
+        }
         fn env_u64(key: &str) -> Option<u64> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            env_parse(key)
         }
         fn env_usize(key: &str) -> Option<usize> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            env_parse(key)
         }
         fn env_u32(key: &str) -> Option<u32> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            env_parse(key)
         }
         fn env_f64(key: &str) -> Option<f64> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            env_parse(key)
         }
         fn env_u16(key: &str) -> Option<u16> {
-            std::env::var(key).ok().and_then(|v| v.parse().ok())
+            env_parse(key)
         }
         fn env_string(key: &str) -> Option<String> {
+            // 不打日志：字符串变量可能含密钥（如 SISYPHUS_LLM_API_KEY）。
             std::env::var(key).ok()
         }
         fn env_bool(key: &str) -> Option<bool> {
-            std::env::var(key).ok().and_then(|v| match v.to_lowercase().as_str() {
+            let v = std::env::var(key).ok()?;
+            match v.to_lowercase().as_str() {
                 "true" | "1" | "yes" | "on" => Some(true),
                 "false" | "0" | "no" | "off" => Some(false),
-                _ => None,
-            })
+                _ => {
+                    let preview: String = v.chars().take(128).collect();
+                    tracing::warn!(key = %key, preview = %preview, "环境变量布尔解析失败，已忽略该覆盖");
+                    None
+                },
+            }
         }
         // Sentinel for explicit Option<T> clearing via env (empty string → None).
         fn env_optional_u64(key: &str) -> Option<Option<u64>> {
-            std::env::var(key).ok().map(|v| if v.is_empty() { None } else { v.parse().ok() })
+            std::env::var(key).ok().map(|v| {
+                if v.is_empty() {
+                    // 显式清除语义，保持静默。
+                    None
+                } else {
+                    match v.parse() {
+                        Ok(parsed) => Some(parsed),
+                        Err(error) => {
+                            let preview: String = v.chars().take(128).collect();
+                            tracing::warn!(key = %key, preview = %preview, error = %error, "环境变量数值解析失败，已忽略该覆盖");
+                            None
+                        }
+                    }
+                }
+            })
         }
 
         if let Some(v) = env_string("SISYPHUS_REGISTRY_URL") {
@@ -811,6 +846,37 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
         config.apply_env_overrides();
         assert_eq!(config.cache.batch_size, 250);
         assert_eq!(config.cache.flush_interval_ms, 500);
+    }
+
+    #[test]
+    fn test_apply_env_overrides_invalid_numeric_keeps_default_and_valid_overrides() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        // 坏值：解析失败应保持默认（100/100），不 panic。
+        {
+            static PAIRS: [(&str, &str); 2] = [
+                ("SISYPHUS_CACHE_BATCH_SIZE", "abc"),
+                ("SISYPHUS_CACHE_FLUSH_INTERVAL_MS", "not-a-number"),
+            ];
+            // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+            let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
+            let mut config = Config::default();
+            config.apply_env_overrides();
+            assert_eq!(config.cache.batch_size, 100);
+            assert_eq!(config.cache.flush_interval_ms, 100);
+        }
+        // 对照合法值：应被覆盖，防假绿（若坏值分支误吞一切，此处会红）。
+        {
+            static PAIRS: [(&str, &str); 2] = [
+                ("SISYPHUS_CACHE_BATCH_SIZE", "250"),
+                ("SISYPHUS_CACHE_FLUSH_INTERVAL_MS", "500"),
+            ];
+            // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+            let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
+            let mut config = Config::default();
+            config.apply_env_overrides();
+            assert_eq!(config.cache.batch_size, 250);
+            assert_eq!(config.cache.flush_interval_ms, 500);
+        }
     }
 
     #[test]

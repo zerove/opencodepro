@@ -615,11 +615,32 @@ pub fn session_continue(path: &Path, id: &str) -> ToolResult<Session> {
 /// 检查点不存在返回 `checkpoint: None`；存在时其 `last_message_idx` 为
 /// 保存时会话的真实消息数（见 [`session_save_checkpoint`]），调用方据此
 /// 知晓「已有完整历史到第几条」。不截断会话消息（续接 ≠ 回放）。
+///
+/// 检查点存在但读/解析失败时发出 `tracing::warn!`（含 `session_id`、
+/// `path` 与 `error`）后仍返回 `None`：续接本身不因检查点损坏而失败，
+/// 但损坏不得静默吞没。检查点确实不存在（`checkpoint not found`）时
+/// 静默返回 `None`，保持既有语义。
 pub fn session_continue_with_checkpoint(
     path: &Path,
     id: &str,
 ) -> ToolResult<SessionContinueResult> {
-    let checkpoint = session_load_checkpoint(path, id).ok();
+    // 函数开头先构造检查点路径，供 exists 语义缺席时的日志带路径使用；
+    // 父路径缺失时为 None，由下方错误分支的 path 字段如实呈现。
+    let checkpoint_path =
+        path.parent().map(|db_dir| db_dir.join("checkpoints").join(format!("{id}.json")));
+    let checkpoint = match session_load_checkpoint(path, id) {
+        Ok(cp) => Some(cp),
+        Err(e) if e.to_string().contains("checkpoint not found") => None,
+        Err(e) => {
+            tracing::warn!(
+                session_id = %id,
+                path = ?checkpoint_path,
+                error = %e,
+                "checkpoint load failed; continuing without checkpoint"
+            );
+            None
+        },
+    };
     let mut store = SessionStore::load_strict(path)?;
     let session = store
         .sessions
@@ -731,6 +752,43 @@ mod export_write_error_tests {
             text.contains(&out.display().to_string()),
             "父路径错误应含目标路径，实际: {text}"
         );
+    }
+}
+
+#[cfg(test)]
+mod checkpoint_continue_warn_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_continue_with_corrupt_checkpoint_returns_none_and_succeeds() {
+        // 坏检查点分支：先经 session_save_checkpoint 写出真实检查点，
+        // 再手工写坏 JSON；续接应成功、checkpoint 为 None 且不 panic。
+        let dir = TempDir::new().expect("create temp dir");
+        let path = dir.path().join("sessions.json");
+        let s = session_create(&path, "corrupt-cp").unwrap();
+        session_save_checkpoint(&path, &s.id, std::collections::HashMap::new()).unwrap();
+        let checkpoint_path = dir.path().join("checkpoints").join(format!("{}.json", s.id));
+        assert!(
+            checkpoint_path.exists(),
+            "检查点应已落盘: {checkpoint_path:?}"
+        );
+        assert!(session_load_checkpoint(&path, &s.id).is_ok());
+        std::fs::write(&checkpoint_path, b"{ not valid json").unwrap();
+        assert!(session_load_checkpoint(&path, &s.id).is_err());
+        let resumed = session_continue_with_checkpoint(&path, &s.id).unwrap();
+        assert_eq!(resumed.session.id, s.id);
+        assert!(
+            resumed.checkpoint.is_none(),
+            "检查点损坏时应续接成功并返回 None，实际: {:?}",
+            resumed.checkpoint
+        );
+
+        // 对照组：无检查点时同样 None（确不存在应静默，语义不变）。
+        let s2 = session_create(&path, "no-cp").unwrap();
+        let resumed2 = session_continue_with_checkpoint(&path, &s2.id).unwrap();
+        assert_eq!(resumed2.session.id, s2.id);
+        assert!(resumed2.checkpoint.is_none());
     }
 }
 

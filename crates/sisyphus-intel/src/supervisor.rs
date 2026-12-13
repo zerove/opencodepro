@@ -154,7 +154,18 @@ impl RuntimeSupervisor for SisyphusSupervisor {
             visual_embedding: None,
             limit: 5,
         };
-        let experiences = self.experience_bank.query_similar(exp_query).await.ok();
+        let experiences = match self.experience_bank.query_similar(exp_query).await {
+            Ok(found) => Some(found),
+            Err(e) => {
+                tracing::warn!(
+                    node_name = %node_name,
+                    project_id = %self.project_id,
+                    error = %e,
+                    "Experience query failed; continuing reflection without experiences"
+                );
+                None
+            },
+        };
 
         // 2. 对比当前状态与预测进行反思
         let reflection = self
@@ -333,6 +344,162 @@ mod tests {
         assert_eq!(
             scaled_deviation_threshold(0.05, 0.0),
             MIN_EFFECTIVE_THRESHOLD
+        );
+    }
+
+    // ---- query_similar 静默点改 warn 后的 evaluate 链路测试 ----
+    // 本 crate 无可用的 ExperienceBank 实现（见 render_trace 注释），故自建最小 stub。
+    use super::SisyphusSupervisor;
+    use crate::reflect::{ReflectionReport, Reflector};
+    use crate::simulation::SimulationResult;
+    use async_trait::async_trait;
+    use sisyphus_types::experience::{
+        ExperienceBank, ExperienceDigest, ExperienceQuery, ExperienceTuple,
+    };
+    use sisyphus_types::{
+        ExecutionContext, IntelError, NodeOutput, RuntimeSupervisor, SupervisorDecision, TypesError,
+    };
+    use std::sync::{Arc, Mutex};
+
+    /// query_similar 恒失败的经验库 stub。
+    struct FailingExperienceBank;
+
+    #[async_trait]
+    impl ExperienceBank for FailingExperienceBank {
+        async fn record(&self, _exp: ExperienceTuple) -> Result<(), TypesError> {
+            Ok(())
+        }
+        async fn query_similar(
+            &self,
+            _query: ExperienceQuery,
+        ) -> Result<Vec<ExperienceTuple>, TypesError> {
+            Err(TypesError::ExperienceError("stub query failure".into()))
+        }
+        async fn export_version_vector(&self) -> Result<ExperienceDigest, TypesError> {
+            Ok(ExperienceDigest::new())
+        }
+    }
+
+    /// query_similar 返回空结果的经验库 stub（成功分支）。
+    struct EmptyExperienceBank;
+
+    #[async_trait]
+    impl ExperienceBank for EmptyExperienceBank {
+        async fn record(&self, _exp: ExperienceTuple) -> Result<(), TypesError> {
+            Ok(())
+        }
+        async fn query_similar(
+            &self,
+            _query: ExperienceQuery,
+        ) -> Result<Vec<ExperienceTuple>, TypesError> {
+            Ok(Vec::new())
+        }
+        async fn export_version_vector(&self) -> Result<ExperienceDigest, TypesError> {
+            Ok(ExperienceDigest::new())
+        }
+    }
+
+    /// 记录 reflect 收到的 experiences 形态（None / Some(len)）的反思器 stub，偏差恒 0。
+    struct CapturingReflector {
+        seen: Arc<Mutex<Option<Option<usize>>>>,
+    }
+
+    #[async_trait]
+    impl Reflector for CapturingReflector {
+        async fn reflect(
+            &self,
+            _trace: &str,
+            _predicted: &SimulationResult,
+            experiences: Option<&[ExperienceTuple]>,
+        ) -> Result<ReflectionReport, IntelError> {
+            *self.seen.lock().expect("seen 锁应可用") = Some(experiences.map(|e| e.len()));
+            Ok(ReflectionReport {
+                original_sop_id: "test".into(),
+                deviation_score: 0.0,
+                suggested_improvements: Vec::new(),
+                improvement_signals: Vec::new(),
+                evolved_sop_structure: None,
+                records: Vec::new(),
+            })
+        }
+    }
+
+    fn make_supervisor(
+        bank: Arc<dyn ExperienceBank>,
+        reflector: Arc<dyn Reflector>,
+    ) -> SisyphusSupervisor {
+        SisyphusSupervisor::new(
+            reflector,
+            SimulationResult {
+                path_id: "test-path".into(),
+                // < 0.5 且输出无 explicit_ok：绕过 evaluate 的 fast-track 快路径，走到经验查询行。
+                success_probability: 0.0,
+                estimated_cost: 0,
+                predicted_stability: 0.0,
+                predicted_effort: 0,
+                predicted_outcome: String::new(),
+            },
+            Arc::new(sisyphus_types::SOPGraph::new()),
+            0.5,
+            bank,
+            "goal-text".into(),
+            "project-test".into(),
+        )
+    }
+
+    /// 失败分支：query_similar 返回 Err 时 evaluate 必须以 None 继续反思（不传播错误、
+    /// 不 panic），最终以反思器偏差 0 继续执行。打桩观察的是反思器收到的 experiences=None。
+    #[tokio::test]
+    async fn test_evaluate_experience_query_failure_continues_without_experiences() {
+        let seen: Arc<Mutex<Option<Option<usize>>>> = Arc::new(Mutex::new(None));
+        let supervisor = make_supervisor(
+            Arc::new(FailingExperienceBank),
+            Arc::new(CapturingReflector { seen: seen.clone() }),
+        );
+        let decision = supervisor
+            .evaluate(
+                "node-x",
+                &NodeOutput::from(serde_json::json!("done")),
+                Arc::new(ExecutionContext::new()),
+            )
+            .await
+            .expect("经验查询失败不得中断 evaluate");
+        match decision {
+            SupervisorDecision::Continue { deviation } => assert_eq!(deviation, 0.0),
+            other => panic!("期望 Continue，实际 {other:?}"),
+        }
+        assert_eq!(
+            *seen.lock().expect("seen 锁应可用"),
+            Some(None),
+            "查询失败时反思器必须收到 None 经验"
+        );
+    }
+
+    /// 成功分支：query_similar 返回 Ok 空集时，反思器必须收到 Some(0) 而非 None，
+    /// 与旧 .ok() 语义一致（Ok(v) -> Some(v)）。
+    #[tokio::test]
+    async fn test_evaluate_experience_query_success_passes_experiences() {
+        let seen: Arc<Mutex<Option<Option<usize>>>> = Arc::new(Mutex::new(None));
+        let supervisor = make_supervisor(
+            Arc::new(EmptyExperienceBank),
+            Arc::new(CapturingReflector { seen: seen.clone() }),
+        );
+        let decision = supervisor
+            .evaluate(
+                "node-x",
+                &NodeOutput::from(serde_json::json!("done")),
+                Arc::new(ExecutionContext::new()),
+            )
+            .await
+            .expect("查询成功时 evaluate 应正常返回");
+        match decision {
+            SupervisorDecision::Continue { deviation } => assert_eq!(deviation, 0.0),
+            other => panic!("期望 Continue，实际 {other:?}"),
+        }
+        assert_eq!(
+            *seen.lock().expect("seen 锁应可用"),
+            Some(Some(0)),
+            "查询成功时反思器必须收到 Some(经验集)，空集仍为 Some(0)"
         );
     }
 }
