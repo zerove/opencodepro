@@ -295,6 +295,37 @@ fn baseline_lines(groups: &[DupGroup], existing: &str) -> String {
     out
 }
 
+/// 原子写：先在目标同目录写满临时文件，再 rename 覆盖目标。
+/// 写或 rename 失败时清理临时文件并把错误上抛（调用方保留 `?` 语义）；
+/// 进程中途被杀则可能留下形如 `.<name>.tmp-<pid>-<nanos>` 的残留临时文件，
+/// 同目录且带 pid 与纳秒戳，不会与现行目标名冲突。
+fn write_atomic(path: &Path, contents: &[u8]) -> AnyResult<()> {
+    use std::io::Write;
+    let parent =
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("目标路径缺少文件名：{}", path.display()))?
+        .to_string_lossy();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = parent.join(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
+    let result: AnyResult<()> = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// 判据自检：钉住「复制加注释仍被抓」「改名仍被抓」「结构不同不误报」
 /// 「阈值以下样板不报」四类边界。
 pub fn self_check() -> AnyResult<Vec<String>> {
@@ -374,7 +405,7 @@ pub fn audit_dup_scan(do_self_check: bool, json: bool, update_baseline: bool) ->
             let _ = std::fs::create_dir_all(parent);
         }
         let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        std::fs::write(&path, baseline_lines(&groups, &existing))?;
+        write_atomic(&path, baseline_lines(&groups, &existing).as_bytes())?;
         let members: usize = groups.iter().map(|g| g.members.len()).sum();
         println!(
             "✅ 基线已更新：{} 组重复、{} 个成员登记在 {}",
@@ -515,6 +546,54 @@ mod tests {
         assert!(
             !member_first.contains("后置注释"),
             "成员行之后的注释不应被提升为头部"
+        );
+    }
+
+    fn dir_entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = match std::fs::read_dir(dir) {
+            Ok(rd) => rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect(),
+            Err(_) => Vec::new(),
+        };
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn write_atomic_roundtrip_and_overwrite_without_residue() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("dup_baseline.txt");
+        write_atomic(&path, b"first\nver").expect("first write");
+        assert_eq!(std::fs::read(&path).expect("read back"), b"first\nver");
+        assert_eq!(
+            dir_entries(tmp.path()),
+            vec!["dup_baseline.txt".to_string()]
+        );
+        write_atomic(&path, b"second-version-longer\n").expect("overwrite");
+        assert_eq!(
+            std::fs::read(&path).expect("read back 2"),
+            b"second-version-longer\n"
+        );
+        write_atomic(&path, b"x").expect("short overwrite");
+        assert_eq!(std::fs::read(&path).expect("read back 3"), b"x");
+        assert_eq!(
+            dir_entries(tmp.path()),
+            vec!["dup_baseline.txt".to_string()],
+            "成功后不应残留临时文件"
+        );
+    }
+
+    #[test]
+    fn write_atomic_failure_cleans_temp_when_target_is_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let target = tmp.path().join("dup_baseline.txt");
+        std::fs::create_dir(&target).expect("create target dir");
+        let result = write_atomic(&target, b"payload");
+        assert!(result.is_err(), "rename 到目录应失败上抛");
+        assert!(target.is_dir(), "目标目录不应被改动");
+        assert_eq!(
+            dir_entries(tmp.path()),
+            vec!["dup_baseline.txt".to_string()],
+            "失败后不应残留临时文件"
         );
     }
 }

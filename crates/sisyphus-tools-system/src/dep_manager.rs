@@ -179,7 +179,31 @@ impl DependencyManager {
     }
 
     fn save_updated(&self, content: &str) -> ToolResult<String> {
-        std::fs::write(&self.manifest_path, content).map_err(sisyphus_tools_core::ToolError::Io)?;
+        let manifest = std::path::Path::new(&self.manifest_path);
+        let file_name = manifest
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Cargo.toml".to_string());
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| {
+                sisyphus_tools_core::ToolError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    e,
+                ))
+            })?
+            .as_nanos();
+        let tmp_name = format!("{file_name}.tmp-{}-{nanos}", std::process::id());
+        let tmp_path = match manifest.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(&tmp_name),
+            _ => std::path::PathBuf::from(&tmp_name),
+        };
+        if let Err(e) =
+            std::fs::write(&tmp_path, content).and_then(|()| std::fs::rename(&tmp_path, manifest))
+        {
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err(sisyphus_tools_core::ToolError::Io(e));
+        }
         Ok(self.manifest_path.clone())
     }
 
@@ -283,6 +307,25 @@ mod tests {
         let mut f = std::fs::File::create(&path).unwrap();
         write!(f, "{}", content).unwrap();
         (dir, path.to_string_lossy().to_string())
+    }
+
+    #[test]
+    fn test_save_updated_atomic_round_trip_and_overwrite() {
+        let (dir, path) = create_temp_cargo_toml("original\n");
+        let dm = DependencyManager::new(&path);
+
+        assert_eq!(dm.save_updated("first\n").unwrap(), path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "first\n");
+
+        assert_eq!(dm.save_updated("second\n").unwrap(), path);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second\n");
+
+        let leftover_tmp: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftover_tmp.is_empty(), "残留临时文件: {leftover_tmp:?}");
     }
 
     #[test]
