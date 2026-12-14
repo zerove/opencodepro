@@ -472,7 +472,9 @@ mod tests {
             .to_path_buf();
         loop {
             let candidate = dir.join("sisyphus-sandboxd");
-            if candidate.exists() {
+            // 必须要求普通文件：向上查找可能先命中 `target/debug/build/` 下的
+            // 同名构建副产物目录，误判为二进制会导致 Permission denied。
+            if candidate.is_file() {
                 return candidate;
             }
             assert!(
