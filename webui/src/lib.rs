@@ -1980,26 +1980,36 @@ mod tests {
         assert_eq!(session.updated_at.as_deref(), Some("2026-01-01T00:00:01Z"));
     }
 
-    #[tokio::test]
-    async fn test_htmx_exec_accepts_form_encoded_body() {
-        // htmx 提交的是 application/x-www-form-urlencoded（`hx-vals` 只是
-        // 追加参数），旧实现用 Json<T> 提取器 → 415。现改 Form<T>，断言
-        // 表单可进入到 handler 后因 bridge 不可达返回「错误」分支（而非 415）。
+    // 共享助手：以 form-urlencoded 构造 POST 请求并读回响应体。
+    // 沿用本文件 `test_state` 的助手风格（无 `test_` 前缀、返回具体值）；
+    // 状态码与片段断言留在各测试薄包装里，强度不降。
+    async fn post_form_and_read_body(uri: &str, form_body: &str) -> (StatusCode, String) {
         let router = app_with_token("http://localhost:8080".into(), None);
         let resp = router
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/htmx/exec")
+                    .uri(uri)
                     .header("content-type", "application/x-www-form-urlencoded")
-                    .body(Body::from("sop_id=sop1&goal=analyze"))
+                    .body(Body::from(form_body.to_string()))
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK);
+        let status = resp.status();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         let body = String::from_utf8(bytes.to_vec()).unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn test_htmx_exec_accepts_form_encoded_body() {
+        // htmx 提交的是 application/x-www-form-urlencoded（`hx-vals` 只是
+        // 追加参数），旧实现用 Json<T> 提取器 → 415。现改 Form<T>，断言
+        // 表单可进入到 handler 后因 bridge 不可达返回「错误」分支（而非 415）。
+        let (status, body) =
+            post_form_and_read_body("/htmx/exec", "sop_id=sop1&goal=analyze").await;
+        assert_eq!(status, StatusCode::OK);
         assert!(body.contains("exec-result"), "body: {body}");
     }
 
@@ -2023,22 +2033,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_htmx_skill_install_accepts_form_encoded_body() {
-        let router = app_with_token("http://localhost:8080".into(), None);
-        let resp = router
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/htmx/skills/install")
-                    .header("content-type", "application/x-www-form-urlencoded")
-                    .body(Body::from("skill_id=sk1"))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
         // bridge 不可达 → install_skill 报错 → handler 渲染错误分支（200）。
-        assert_eq!(resp.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
-        let body = String::from_utf8(bytes.to_vec()).unwrap();
+        let (status, body) = post_form_and_read_body("/htmx/skills/install", "skill_id=sk1").await;
+        assert_eq!(status, StatusCode::OK);
         assert!(body.contains("sk1"), "body: {body}");
     }
 

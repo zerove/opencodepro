@@ -369,13 +369,11 @@ mod tests {
 
     #[test]
     fn storage_path_is_file_yields_empty_without_panic() {
-        let dir = tempfile::tempdir().unwrap();
+        let (_dir, normal, file_path) = crate::test_support::storage_path_is_file_fixture();
         // (a) 正常目录：加载回空不 panic。
-        let ok_bm = ContinuousBenchmark::new(dir.path().join("normal").to_str().unwrap());
+        let ok_bm = ContinuousBenchmark::new(normal.to_str().unwrap());
         assert!(ok_bm.list_benchmarks().is_empty());
         // (b) 存储路径为已存在文件：create_dir_all 必失败，仍回空不 panic。
-        let file_path = dir.path().join("not_a_dir");
-        std::fs::write(&file_path, b"file").unwrap();
         let bm = ContinuousBenchmark::new(file_path.to_str().unwrap());
         assert!(bm.list_benchmarks().is_empty());
         assert!(ContinuousBenchmark::load_trends(&file_path).is_empty());

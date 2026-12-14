@@ -42,6 +42,21 @@ pub mod time;
 pub mod types;
 pub mod usage_scope;
 
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// 构造「正常子目录 + 已存在文件」夹具，供 benchmark/meta_learner 两侧
+    /// 同名测 `storage_path_is_file_yields_empty_without_panic` 共用（基线去重五）：
+    /// 两测仅被测类型与空断言入口不同，存储路径夹具逐行相同，故只抽夹具、断言留各测。
+    pub(crate) fn storage_path_is_file_fixture(
+    ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let normal = dir.path().join("normal");
+        let file_path = dir.path().join("not_a_dir");
+        std::fs::write(&file_path, b"file").unwrap();
+        (dir, normal, file_path)
+    }
+}
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 

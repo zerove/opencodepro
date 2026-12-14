@@ -29,10 +29,6 @@ crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient
 crates/sisyphus-tools-llm/src/provider.rs::test_google_gemini_provider_new
 crates/sisyphus-types/src/benchmark.rs::load_trends
-crates/sisyphus-types/src/benchmark.rs::storage_path_is_file_yields_empty_without_panic
 crates/sisyphus-types/src/meta_learner.rs::load_samples
-crates/sisyphus-types/src/meta_learner.rs::storage_path_is_file_yields_empty_without_panic
 evals/golden_sop/recall_benchmark.rs::jaccard_ranking
 evals/golden_sop/recall_opt_benchmark.rs::lexical_ranking
-webui/src/lib.rs::test_htmx_exec_accepts_form_encoded_body
-webui/src/lib.rs::test_htmx_skill_install_accepts_form_encoded_body

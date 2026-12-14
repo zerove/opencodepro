@@ -159,6 +159,10 @@ impl Config {
     ///
     /// 原子写：先写同目录临时文件再 `rename` 覆盖，避免崩溃留下半截
     /// 配置导致下次启动解析失败（见 crate 原子写模块）。
+    ///
+    /// 整写前取 [`crate::atomic_write::StorageLock`] 文件锁：串行化并发整写
+    /// 与外部工具写同一文件，避免后写者在不持锁时静默覆盖先写者的完整件。
+    /// 锁只罩住本次写，不罩读改写窗口（调用方若需读改写原子性须另行协调）。
     pub fn save_to_file(&self, path: &str) -> Result<(), TypesError> {
         let content = toml::to_string_pretty(self).map_err(|e| {
             TypesError::StateStoreError(format!("Config serialization failed: {e}"))
@@ -169,6 +173,18 @@ impl Config {
                 source,
             })?;
         }
+        // 锁守卫持有至写毕（作用域结束 Drop 删锁文件）。
+        // 错误映射沿用本函数既有惯例：一切落盘失败均收敛为 ConfigReadError，
+        // 故 ToolError::Io 透传其 io::Error、Timeout 等其余变体转 io::Error
+        // 承载原文，不新增对外错误变体。
+        let _lock = crate::atomic_write::StorageLock::acquire_default(std::path::Path::new(path))
+            .map_err(|e| TypesError::ConfigReadError {
+            path: path.into(),
+            source: match e {
+                crate::tool_error::ToolError::Io(source) => source,
+                other => std::io::Error::other(other),
+            },
+        })?;
         crate::atomic_write::write_atomic(std::path::Path::new(path), content.as_bytes()).map_err(
             |source| TypesError::ConfigReadError {
                 path: path.into(),
@@ -178,6 +194,9 @@ impl Config {
     }
 
     /// Load a configuration from a TOML file at `path`.
+    ///
+    /// 只读不取文件锁：写入方走原子写（临时文件 + rename），读者只能看到
+    /// 替换前或替换后的完整件，不会读到半截内容，故无需与写锁互斥。
     ///
     /// Returns [`TypesError::ConfigReadError`] if the file cannot be read and
     /// [`TypesError::ConfigParseError`] if the TOML is malformed. Callers
@@ -1160,6 +1179,16 @@ deviation_weight = 0.2
         assert!(leftovers.is_empty(), "不应残留临时文件：{leftovers:?}");
     }
 
+    fn assert_no_tmp_or_lock_residue(dir: &std::path::Path) {
+        assert_no_tmp_residue(dir);
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".lock"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留锁文件：{leftovers:?}");
+    }
+
     /// 保存后 `from_file` 往返应与原配置序列化等价，并无临时残留。
     /// Config 未派生 PartialEq，故比较两侧的 TOML 序列化文本；
     /// 字段取最小显式改动（auth_token），避免与 Default 的差异掩盖丢字段。
@@ -1217,5 +1246,39 @@ deviation_weight = 0.2
             toml::to_string_pretty(&config).unwrap()
         );
         assert_no_tmp_residue(path.parent().unwrap());
+    }
+
+    /// 两线程各持独立 Config 实例并发整写同一路径：全部应成功，落盘应为
+    /// 某一完整写入版本（可被 from_file 解析且 auth_token 为两者之一）。
+    /// 语义边界：后写者胜，不合并、不保证哪一方胜出；本锁只串行化整写临界区，
+    /// 不提供读改写原子性。锁守卫 Drop 后不应残留 .tmp-/.lock 文件。
+    #[test]
+    fn test_save_to_file_concurrent_whole_writes_complete_and_clean() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let path_str = path.to_str().expect("utf-8 path").to_string();
+
+        let mut handles = Vec::new();
+        for marker in ["writer-a", "writer-b"] {
+            let path_str = path_str.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut config = Config::default();
+                config.auth_token = marker.to_string();
+                for _ in 0..10 {
+                    config.save_to_file(&path_str).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let loaded = Config::from_file(&path_str).unwrap();
+        assert!(
+            loaded.auth_token == "writer-a" || loaded.auth_token == "writer-b",
+            "落盘应为某一完整写入版本，实得 auth_token={:?}",
+            loaded.auth_token
+        );
+        assert_no_tmp_or_lock_residue(dir.path());
     }
 }

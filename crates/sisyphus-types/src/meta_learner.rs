@@ -585,13 +585,11 @@ mod tests {
 
     #[test]
     fn storage_path_is_file_yields_empty_without_panic() {
-        let dir = tempfile::tempdir().unwrap();
+        let (_dir, normal, file_path) = crate::test_support::storage_path_is_file_fixture();
         // (a) 正常目录：加载回空不 panic。
-        let ok_ml = MetaLearner::new(dir.path().join("normal").to_str().unwrap());
+        let ok_ml = MetaLearner::new(normal.to_str().unwrap());
         assert!(ok_ml.all_samples().is_empty());
         // (b) 存储路径为已存在文件：create_dir_all 必失败，仍回空不 panic。
-        let file_path = dir.path().join("not_a_dir");
-        std::fs::write(&file_path, b"file").unwrap();
         let ml = MetaLearner::new(file_path.to_str().unwrap());
         assert!(ml.all_samples().is_empty());
         assert!(MetaLearner::load_samples(&file_path).is_empty());
