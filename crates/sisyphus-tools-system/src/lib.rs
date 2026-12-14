@@ -14,6 +14,18 @@ pub mod web;
 pub mod wisdom;
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    /// 构造「可读文件含 needle、不可读坏二进制」夹具，
+    /// 供 explore/file 两侧同名测共用（基线去重三）。
+    pub(crate) fn non_utf8_fixture() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        std::fs::write(dir.path().join("good.rs"), "fn needle() {}\n").unwrap();
+        std::fs::write(dir.path().join("bad.bin"), [0xffu8, 0xfe, 0x80, 0x81]).unwrap();
+        dir
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use crate::config_store::ConfigStore;
     use crate::permissions::PermissionChecker;

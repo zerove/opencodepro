@@ -31,6 +31,7 @@ fn save_json_file<T: Serialize>(
         None => parent.to_path_buf(),
     };
     let target_path = target_dir.join(file_name);
+    let _lock = crate::atomic_write::StorageLock::acquire_default(&target_path)?;
     let content = serde_json::to_string_pretty(value)
         .map_err(|e| ToolError::TodoError(format!("serialize {label}: {e}")))?;
     crate::atomic_write::write_atomic(&target_path, content.as_bytes()).map_err(ToolError::Io)
@@ -1052,5 +1053,47 @@ mod tests {
 
         let recent = log.recent(3);
         assert_eq!(recent.len(), 3);
+    }
+
+    #[test]
+    fn test_concurrent_save_same_file_whole_overwrite_intact() {
+        // save 为整对象覆盖（后写者胜），非追加：本测只断言两线程均 Ok、
+        // 落盘恒为某一完整写入版本、无 .tmp/.lock 残留，不假扮 append 不丢。
+        let tmp = tempfile::tempdir().expect("tempdir");
+        // save_json_file 的 path 取 parent 作目录根：用 <tmp>/dummy 落盘到 <tmp>/shared_sessions.json。
+        let anchor = tmp.path().join("dummy");
+        std::fs::write(&anchor, b"x").expect("seed anchor");
+        let mut handles = Vec::new();
+        for writer in 0..2 {
+            let path = anchor.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut reg = SharedSessionRegistry::new();
+                for i in 0..10 {
+                    reg.share(
+                        &format!("ses-w{writer}-{i}"),
+                        AccessLevel::Write,
+                        vec![],
+                        None,
+                    );
+                    reg.save(&path).expect("concurrent save");
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("writer thread");
+        }
+
+        let loaded = SharedSessionRegistry::load(&anchor).expect("load intact json");
+        assert!(
+            matches!(loaded.shares.len(), 10),
+            "整覆盖后写者胜，应为某一完整写入版本的 10 条，实际 {}",
+            loaded.shares.len()
+        );
+        let residue: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|n| n.contains(".tmp.") || n.contains(".tmp") || n.ends_with(".lock"))
+            .collect();
+        assert!(residue.is_empty(), "无临时/锁残留: {residue:?}");
     }
 }

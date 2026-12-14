@@ -548,9 +548,7 @@ mod tests {
 
     #[test]
     fn test_search_patterns_non_utf8_skipped_readable_still_matches() {
-        let dir = tempfile::tempdir().expect("create temp dir");
-        std::fs::write(dir.path().join("good.rs"), "fn needle() {}\n").unwrap();
-        std::fs::write(dir.path().join("bad.bin"), [0xffu8, 0xfe, 0x80, 0x81]).unwrap();
+        let dir = crate::test_support::non_utf8_fixture();
         let result = search_patterns(&["needle"], dir.path(), None, 0).unwrap();
         assert_eq!(result.total_matches, 1);
         assert!(result.matches[0].file.ends_with("good.rs"));

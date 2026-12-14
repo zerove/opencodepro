@@ -856,3 +856,106 @@ fn test_malformed_execute_params_return_transport_error_with_id() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+/// 关闭标准输入（EOF）后 daemon 必须干净退出（成功码）。
+///
+/// 确定性论证：main.rs 主循环在 `read_line` 返回 0 时 `break` 并以 `Ok(())`
+/// 结束进程（约 341..345 行、402..404 行），这是「收到退出事件」而非
+/// 「睡够时长后猜」。本测试先完成一次 ping 往返证明管道已通、daemon 已在
+/// 服务，随后 `drop(stdin)` 关闭写入端——EOF 是管道语义里确定的事件，
+/// daemon 下一次 `read_line` 必然读到 0。退出等待与既有
+/// `test_shutdown_notification` 同风格：`try_wait` 轮询、5 秒有界上限、
+/// 50ms 轮询间隔；轮询只是等待事件到达，不参与任何「应在 X 毫秒内完成」
+/// 的时序断言，最终断言的是退出状态本身。
+#[test]
+fn test_stdin_eof_exits_daemon_cleanly() {
+    let (mut child, mut stdout, mut stdin, _tmpdir) = spawn_sandboxd();
+
+    let response = send_request(&mut stdout, &mut stdin, &json_request(1, "ping", ""));
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("Invalid JSON response");
+    assert_eq!(parsed["id"], 1, "pre-EOF ping id: {response}");
+    assert_eq!(
+        parsed["result"]["pong"], true,
+        "pre-EOF ping pong: {response}"
+    );
+
+    drop(stdin);
+
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {
+                if start.elapsed() > Duration::from_secs(5) {
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            },
+            Err(e) => panic!("try_wait failed while awaiting EOF exit: {e}"),
+        }
+    };
+    let status = status.expect("daemon did not exit within 5s after stdin EOF");
+    assert!(
+        status.success(),
+        "EOF must be a graceful break + Ok() exit, got status {status}"
+    );
+}
+
+/// execute 撞墙钟上限回结构化错误后，daemon 继续服务下一请求。
+///
+/// 对齐 main.rs：execute 失败走 `Response::ExecuteError`，错误字段由
+/// `ToolExecutionError::new(tool_id, wire_kind, ..)` 构造（约 289..295 行），
+/// 回送后主循环下一轮继续 `read_line`（约 397..400 行只记录 handle 错误、
+/// 不退出循环）。因此「trap 后仍活着」是代码结构保证，不是时序猜测：
+/// 第一条响应到齐本身即证明循环已回到读行等待下一请求。
+///
+/// 触发方式复用既有夹具 `infinite_loop` + `fuel_limit=u64::MAX`（与墙钟正例
+/// 同法），断言 kind/tool_id/id/message 与该路径逐字对齐；随后同流发 ping
+/// 并断言 pong 与 id。零新增夹具、零 sleep。
+#[test]
+fn test_daemon_stays_alive_and_serves_next_request_after_wall_clock_trap() {
+    let (mut child, mut stdout, mut stdin, tmpdir) = spawn_sandboxd();
+    install_tool(&tmpdir, "infinite_loop");
+
+    let request = json_request(
+        2,
+        "execute",
+        r#"{"tool_id":"infinite_loop","args":[],"fuel_limit":18446744073709551615}"#,
+    );
+    let response = send_request(&mut stdout, &mut stdin, &request);
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("Invalid JSON response");
+    assert_eq!(
+        parsed["id"], 2,
+        "trap response must echo request id: {response}"
+    );
+    assert_eq!(
+        parsed["error"]["kind"], "wall_clock_exceeded",
+        "epoch trap must be categorised as wall clock: {response}"
+    );
+    assert_eq!(
+        parsed["error"]["tool_id"], "infinite_loop",
+        "failing tool id must cross the wire: {response}"
+    );
+    assert!(
+        parsed["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("wall-clock deadline exceeded"),
+        "message must attribute the stop to the wall-clock bound: {response}"
+    );
+    assert!(
+        parsed.get("result").is_none(),
+        "trapped execute must not report success: {response}"
+    );
+
+    let response = send_request(&mut stdout, &mut stdin, &json_request(3, "ping", ""));
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("Invalid JSON response");
+    assert_eq!(parsed["id"], 3, "post-trap ping id: {response}");
+    assert_eq!(
+        parsed["result"]["pong"], true,
+        "daemon must keep serving after a trapped execute: {response}"
+    );
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

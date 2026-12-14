@@ -606,4 +606,55 @@ mod tests {
             .collect();
         assert!(residue.is_empty(), "无临时残留: {residue:?}");
     }
+
+    // 本 crate 未启用 rt-multi-thread（且 StorageLock 的进程内守卫非 Send）：
+    // 用 std 线程各建一个单线程运行时并发 save，避免 spawn 的 Send 约束与 flavor 限制。
+    #[test]
+    fn test_concurrent_save_same_agent_no_lost_update() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let store = std::sync::Arc::new(FeedbackStore::new(tmp.path()));
+        let mut handles = Vec::new();
+        for task in 0..4 {
+            let store = store.clone();
+            handles.push(std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("runtime");
+                rt.block_on(async {
+                    for i in 0..5 {
+                        store
+                            .save_feedback(sample_feedback(
+                                "agent_concurrent",
+                                &format!("req-task{task}-{i}"),
+                                "out",
+                                "corr",
+                                vec![],
+                            ))
+                            .await
+                            .expect("concurrent save");
+                    }
+                });
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("writer thread");
+        }
+
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        let loaded = rt.block_on(store.load_all_for_agent("agent_concurrent")).expect("load all");
+        assert_eq!(loaded.len(), 20, "4 任务×5 条并发追加不得丢更新");
+        let mut requests: Vec<&str> = loaded.iter().map(|f| f.original_request.as_str()).collect();
+        requests.sort_unstable();
+        requests.dedup();
+        assert_eq!(requests.len(), 20, "不得重复或丢失: {requests:?}");
+
+        let residue: Vec<String> = std::fs::read_dir(tmp.path())
+            .expect("read_dir")
+            .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
+            .filter(|n| n.contains(".tmp.") || n.ends_with(".lock"))
+            .collect();
+        assert!(residue.is_empty(), "无临时/锁残留: {residue:?}");
+    }
 }

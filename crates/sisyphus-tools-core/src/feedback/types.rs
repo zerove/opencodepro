@@ -7,6 +7,68 @@ use tokio::fs;
 
 use crate::ToolResult;
 
+/// 锁内同步读：读整件并解析；缺件回空，坏 JSON 隔离后回空（与既有异步读同口径）。
+/// 同步实现是为了让文件锁只活在同步段内——若锁跨越 await，
+/// 保存侧未来状态不再满足发送（Send），会被上层任务装箱拒收。
+fn load_sync(path: &Path, agent_id: &str) -> ToolResult<Vec<Feedback>> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let content = std::fs::read_to_string(path)?;
+    match serde_json::from_str(&content) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            quarantine_sync(path, agent_id, &e.to_string());
+            Ok(Vec::new())
+        },
+    }
+}
+
+/// 锁内同步原子写：同目录临时文件写满后 rename 覆盖；与既有异步版同口径。
+fn atomic_write_sync(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("feedback.json");
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}-{nanos}", std::process::id()));
+    let write_result = (|| -> std::io::Result<()> {
+        std::fs::write(&tmp_path, contents)?;
+        match std::fs::rename(&tmp_path, path) {
+            Ok(()) => Ok(()),
+            Err(rename_err) if cfg!(target_os = "windows") => {
+                let _ = std::fs::remove_file(&tmp_path);
+                std::fs::write(path, contents).map_err(|_| rename_err)
+            },
+            Err(e) => Err(e),
+        }
+    })();
+    if write_result.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    write_result
+}
+
+/// 同步隔离：与异步版同名同口径，仅供锁内同步段使用。
+fn quarantine_sync(path: &Path, agent_id: &str, error: &str) {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let nanos =
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    let bak = parent.join(format!(
+        "{agent_id}.corrupt-{}-{nanos}.bak",
+        std::process::id()
+    ));
+    match std::fs::rename(path, &bak) {
+        Ok(()) => eprintln!(
+            "warn: feedback file for agent {agent_id} is corrupt: {error}; quarantined to {}",
+            bak.display()
+        ),
+        Err(e) => eprintln!(
+            "warn: feedback file for agent {agent_id} is corrupt: {error}; quarantine rename to {} failed: {e}",
+            bak.display()
+        ),
+    }
+}
+
 /// Feedback entry for an agent's response correction.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Feedback {
@@ -68,13 +130,15 @@ impl FeedbackStore {
         }
 
         let path = self.get_file_path(&feedback.agent_id);
-
-        let mut feedbacks = self.load_all_for_agent(&feedback.agent_id).await?;
+        // 整窗口（读→push→写）在同步段内持锁完成：读与写均为同步实现，
+        // 锁的生命周期不跨越任何 await 保存点，故本未来仍满足发送（Send）。
+        // 锁内同步退避阻塞当前线程（与会话/待办同步取锁惯例一致），
+        // 最长默认 5 秒后以超时错误上抛，不改错误类型。
+        let _lock = sisyphus_types::atomic_write::StorageLock::acquire_default(&path)?;
+        let mut feedbacks = load_sync(&path, &feedback.agent_id)?;
         feedbacks.push(feedback);
-
         let json = serde_json::to_string_pretty(&feedbacks).map_err(std::io::Error::other)?;
-
-        atomic_write(&path, json).await?;
+        atomic_write_sync(&path, json.as_bytes())?;
         Ok(())
     }
 
@@ -184,37 +248,4 @@ async fn quarantine_corrupt_file(path: &Path, agent_id: &str, error: &str) {
             bak.display()
         ),
     }
-}
-
-/// 原子写：同目录临时文件写满后 rename 覆盖目标，失败清理临时文件。
-///
-/// Windows 上目标被占用时 rename 可能失败（占用 / 已存在），降级为直写目标
-/// （与旧行为一致，不比改造前更差）。父目录须已存在（保持 `save_feedback`
-/// 现行为：调用方先建父目录）。
-async fn atomic_write<P: AsRef<Path>, C: AsRef<[u8]>>(path: P, contents: C) -> std::io::Result<()> {
-    let path = path.as_ref();
-    let contents = contents.as_ref();
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("feedback.json");
-    let nanos =
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
-    let tmp_path = parent.join(format!(".{file_name}.tmp.{}-{nanos}", std::process::id()));
-
-    let write_result = async {
-        fs::write(&tmp_path, contents).await?;
-        match fs::rename(&tmp_path, path).await {
-            Ok(()) => Ok(()),
-            Err(rename_err) if cfg!(target_os = "windows") => {
-                let _ = fs::remove_file(&tmp_path).await;
-                fs::write(path, contents).await.map_err(|_| rename_err)
-            },
-            Err(e) => Err(e),
-        }
-    }
-    .await;
-
-    if write_result.is_err() {
-        let _ = fs::remove_file(&tmp_path).await;
-    }
-    write_result
 }
