@@ -138,6 +138,7 @@ impl TodoStore {
 
 /// Todo add.
 pub fn todo_add(path: &Path, content: &str, priority: TodoPriority) -> ToolResult<TodoItem> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = TodoStore::load_strict(path)?;
     let id = format!("todo-{:x}", NEXT_ID.fetch_add(1, Ordering::SeqCst));
     let now = now_iso();
@@ -173,6 +174,7 @@ pub fn todo_update(
     status: Option<TodoStatus>,
     priority: Option<TodoPriority>,
 ) -> ToolResult<TodoItem> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = TodoStore::load_strict(path)?;
     let item = store
         .items
@@ -196,6 +198,7 @@ pub fn todo_update(
 
 /// Todo delete.
 pub fn todo_delete(path: &Path, id: &str) -> ToolResult<()> {
+    let _lock = crate::atomic_write::StorageLock::acquire_default(path)?;
     let mut store = TodoStore::load_strict(path)?;
     if store.items.remove(id).is_none() {
         return Err(ToolError::TodoError(format!("todo not found: {id}")));
@@ -433,6 +436,41 @@ mod tests {
             ToolError::TodoError(_)
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), corrupted);
+    }
+
+    #[test]
+    fn test_concurrent_todo_add_no_lost_updates() {
+        let (_d, path) = fresh_db();
+        std::thread::scope(|scope| {
+            for t in 0..2 {
+                let path_ref = &path;
+                scope.spawn(move || {
+                    for i in 0..20 {
+                        todo_add(
+                            path_ref,
+                            &format!("thread-{t}-item-{i}"),
+                            TodoPriority::Medium,
+                        )
+                        .expect("concurrent todo_add");
+                    }
+                });
+            }
+        });
+        let items = todo_list(&path, None).unwrap();
+        assert_eq!(items.len(), 40, "并发写入不得丢更新");
+        let mut ids: Vec<_> = items.iter().map(|i| i.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 40, "id 全唯一");
+        let lock_path = crate::atomic_write::StorageLock::lock_path_for(&path);
+        assert_eq!(
+            lock_path.file_name().unwrap().to_string_lossy(),
+            "todos.json.lock"
+        );
+        assert!(
+            !lock_path.exists(),
+            "todos.json.lock 不应残留: {lock_path:?}"
+        );
     }
 
     #[test]

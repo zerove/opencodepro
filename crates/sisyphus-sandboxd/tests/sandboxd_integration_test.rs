@@ -796,3 +796,63 @@ fn base64_simple_decode(input: &str) -> Vec<u8> {
     }
     out
 }
+
+/// 坏行（非 JSON）须被跳过且 daemon 存活：其后 ping 应为紧随的第一条响应。
+///
+/// 确定性：主循环解析失败直接 continue，不产生响应行、不依赖时序；
+/// 若坏行产生了伪响应，首行 id 断言会先红。
+#[test]
+fn test_malformed_json_line_is_skipped_and_daemon_stays_alive() {
+    let (mut child, mut stdout, mut stdin, _tmpdir) = spawn_sandboxd();
+    writeln!(stdin, "this is not json").expect("write malformed line");
+    stdin.flush().expect("flush malformed line");
+    let response = send_request(&mut stdout, &mut stdin, &json_request(99, "ping", ""));
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("Invalid JSON response");
+    assert_eq!(
+        parsed["id"], 99,
+        "first response after a bad line must be the ping: {response}"
+    );
+    assert_eq!(
+        parsed["result"]["pong"], true,
+        "daemon must survive a malformed line: {response}"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// 结构坏请求（execute 缺字段）须回带 id 的结构化 transport 错误而非挂起。
+///
+/// 确定性：反序列化失败路径同步回错，无时序/进程外依赖；
+/// kind 与 tool_id 按 main.rs 的 ExecuteError 构造逐字断言。
+#[test]
+fn test_malformed_execute_params_return_transport_error_with_id() {
+    let (mut child, mut stdout, mut stdin, _tmpdir) = spawn_sandboxd();
+    let request = json_request(55, "execute", r#"{"tool_id":"hello"}"#);
+    let response = send_request(&mut stdout, &mut stdin, &request);
+    let parsed: serde_json::Value = serde_json::from_str(&response).expect("Invalid JSON response");
+    assert_eq!(
+        parsed["id"], 55,
+        "error must carry the request id: {response}"
+    );
+    assert_eq!(
+        parsed["error"]["kind"], "transport",
+        "malformed params are transport errors: {response}"
+    );
+    assert_eq!(
+        parsed["error"]["tool_id"], "unknown",
+        "unparseable request has no tool: {response}"
+    );
+    assert!(
+        parsed["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Unknown method or malformed request"),
+        "message must name the malformed-request cause: {response}"
+    );
+    assert!(
+        parsed.get("result").is_none(),
+        "malformed execute must not report success: {response}"
+    );
+    let _ = child.kill();
+    let _ = child.wait();
+}

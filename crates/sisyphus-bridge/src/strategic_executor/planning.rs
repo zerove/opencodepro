@@ -7,44 +7,14 @@ pub(super) async fn replan(
     tool_id: &str,
     args: &[u8],
 ) -> Result<Vec<u8>, TypesError> {
-    let args_str = String::from_utf8_lossy(&args);
-    let v: serde_json::Value =
-        serde_json::from_str(&args_str).map_err(|e| TypesError::ToolExecutionError {
-            tool_id: tool_id.to_string(),
-            details: format!("Invalid JSON args: {e}"),
-        })?;
-
-    let project_id = v["project_id"]
-        .as_str()
-        .ok_or_else(|| TypesError::ToolExecutionError {
-            tool_id: tool_id.to_string(),
-            details: "Missing 'project_id' in arguments".to_string(),
-        })?
-        .to_string();
-
-    let manager = sisyphus_roadmap::RoadmapManager::new(
-        executor.state_store.clone(),
-        executor.sql_store.clone(),
-        executor.proposal_manager.clone(),
-    );
-    let strategist = sisyphus_roadmap::strategic_reflection::StrategicReflector::new(
-        executor.llm_client.clone(),
-    );
-    match strategist.reflect(&manager, &project_id).await {
-        Ok(reflection) => {
-            let output = serde_json::to_string_pretty(&reflection).map_err(|e| {
-                TypesError::ToolExecutionError {
-                    tool_id: tool_id.to_string(),
-                    details: format!("Failed to serialize: {e}"),
-                }
-            })?;
-            Ok(output.into_bytes())
-        },
-        Err(e) => Err(TypesError::ToolExecutionError {
-            tool_id: tool_id.to_string(),
-            details: format!("Replan reflection failed: {e}"),
-        }),
-    }
+    reflect_inner(
+        executor,
+        tool_id,
+        args,
+        "Replan reflection failed",
+        "Failed to serialize",
+    )
+    .await
 }
 
 pub(super) async fn auto_plan(
@@ -97,6 +67,23 @@ pub(super) async fn reflect(
     tool_id: &str,
     args: &[u8],
 ) -> Result<Vec<u8>, TypesError> {
+    reflect_inner(
+        executor,
+        tool_id,
+        args,
+        "Reflection failed",
+        "Failed to serialize reflection",
+    )
+    .await
+}
+
+async fn reflect_inner(
+    executor: &StrategicExecutor,
+    tool_id: &str,
+    args: &[u8],
+    err_prefix: &str,
+    ser_prefix: &str,
+) -> Result<Vec<u8>, TypesError> {
     let args_str = String::from_utf8_lossy(&args);
     let v: serde_json::Value =
         serde_json::from_str(&args_str).map_err(|e| TypesError::ToolExecutionError {
@@ -117,7 +104,6 @@ pub(super) async fn reflect(
         executor.sql_store.clone(),
         executor.proposal_manager.clone(),
     );
-
     let strategist = sisyphus_roadmap::strategic_reflection::StrategicReflector::new(
         executor.llm_client.clone(),
     );
@@ -126,14 +112,14 @@ pub(super) async fn reflect(
             let output = serde_json::to_string_pretty(&reflection).map_err(|e| {
                 TypesError::ToolExecutionError {
                     tool_id: tool_id.to_string(),
-                    details: format!("Failed to serialize reflection: {e}"),
+                    details: format!("{ser_prefix}: {e}"),
                 }
             })?;
             Ok(output.into_bytes())
         },
         Err(e) => Err(TypesError::ToolExecutionError {
             tool_id: tool_id.to_string(),
-            details: format!("Reflection failed: {e}"),
+            details: format!("{err_prefix}: {e}"),
         }),
     }
 }

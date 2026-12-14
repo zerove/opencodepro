@@ -3,10 +3,9 @@ use std::sync::{Arc, RwLock, Weak};
 
 use sisyphus_core::SisyphusKernel;
 use sisyphus_mem::MfsStore;
-use sisyphus_roadmap::{proposal_manager::ProposalManager, ProgressReport, RoadmapManager};
+use sisyphus_roadmap::proposal_manager::ProposalManager;
 use sisyphus_tools_llm::LlmClient;
 use sisyphus_types::{ToolExecutor, TypesError};
-use tracing::info;
 
 pub(crate) struct StrategicExecutor {
     kernel: Arc<RwLock<Option<Weak<SisyphusKernel>>>>,

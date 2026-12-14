@@ -76,3 +76,51 @@ async fn test_guest_trap_is_not_mislabelled_as_a_resource_limit() {
         "a guest fault must be reported as an execution failure, got: {text}"
     );
 }
+
+/// 不存在的产物必须明确报错为工具加载失败，且不得产生文件副作用。
+///
+/// 确定性：纯文件不存在路径，无时序、无网络；执行器指向 tempfile 唯一空目录，
+/// 工具文件确定缺失。kind 用类型化断言（sandbox_kind），不靠文案猜测。
+#[tokio::test]
+async fn test_missing_tool_is_tool_load_failed_without_side_effects() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let executor =
+        WasmToolExecutor::with_config(Some(dir.path().to_path_buf()), None).expect("executor");
+    let err = executor
+        .execute("definitely_missing_tool_xyz", vec![], 1000)
+        .await
+        .expect_err("a missing .wasm must not report success");
+    assert_eq!(
+        err.sandbox_kind(),
+        Some(sisyphus_types::SandboxErrorKind::ToolLoadFailed),
+        "missing artifact must be classified as tool load failure, got: {err}"
+    );
+    let text = err.to_string();
+    assert!(
+        text.contains("definitely_missing_tool_xyz"),
+        "error must name the missing tool, got: {text}"
+    );
+    assert!(
+        !dir.path().join("definitely_missing_tool_xyz.wasm").exists(),
+        "a failed load must not create the artifact file"
+    );
+}
+
+/// 重复执行隔离：同一执行器连续两次带不同参数执行 echo_args，
+/// 各自结果须互不串扰，且参数真值透传（非硬编码空入参）。
+///
+/// 确定性：echo_args 同步返回入参指针，无时序依赖。
+#[tokio::test]
+async fn test_repeated_execution_passes_distinct_args_without_crosstalk() {
+    let executor = test_executor();
+    let first = executor
+        .execute("echo_args", b"first-args".to_vec(), 100_000)
+        .await
+        .expect("first echo_args execution");
+    let second = executor
+        .execute("echo_args", b"second".to_vec(), 100_000)
+        .await
+        .expect("second echo_args execution");
+    assert_eq!(String::from_utf8(first).expect("utf8"), "first-args");
+    assert_eq!(String::from_utf8(second).expect("utf8"), "second");
+}
