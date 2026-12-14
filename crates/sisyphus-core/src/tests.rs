@@ -1367,8 +1367,12 @@ impl sisyphus_types::LlmClient for ScriptedLlmClient {
     }
 }
 
-#[tokio::test]
-async fn test_execute_goal_blocks_when_critical_flaws_persist() {
+/// 装配带持久 Critical 缺陷门禁替身的内核，并回传门禁替身与工具计数器的同一实例。
+async fn build_critical_flaw_kernel() -> (
+    SisyphusKernel,
+    Arc<CriticalFlawSimulator>,
+    Arc<CountingToolExecutor>,
+) {
     let state_store = Arc::new(
         sisyphus_mem::MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
             .await
@@ -1415,6 +1419,13 @@ async fn test_execute_goal_blocks_when_critical_flaws_persist() {
         }),
         Arc::new(sisyphus_tools_llm::DummyEmbeddingClient),
     );
+
+    (kernel, simulator, tool_executor)
+}
+
+#[tokio::test]
+async fn test_execute_goal_blocks_when_critical_flaws_persist() {
+    let (kernel, simulator, tool_executor) = build_critical_flaw_kernel().await;
 
     // 仿真持续报告 Critical 缺陷。重试耗尽后应阻断执行而非放行。
     let result = kernel
@@ -1442,53 +1453,7 @@ async fn test_execute_goal_blocks_when_critical_flaws_persist() {
 
 #[tokio::test]
 async fn test_execute_goal_streaming_blocks_when_critical_flaws_persist() {
-    // 与门禁测试相同的内核构造（CriticalFlawSimulator + ScriptedLlmClient）。
-    let state_store = Arc::new(
-        sisyphus_mem::MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
-            .await
-            .expect("in-memory MfsStore"),
-    );
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.expect("sqlite pool");
-    let tool_executor = Arc::new(CountingToolExecutor::default());
-    let simulator = Arc::new(CriticalFlawSimulator::default());
-
-    let intel = Arc::new(sisyphus_intel::SisyphusIntel::new(
-        Arc::new(sisyphus_intel::MonteCarloSimulator::new(1)),
-        simulator.clone(),
-        Arc::new(sisyphus_intel::StandardReflector),
-        Arc::new(sisyphus_intel::StandardEvolver::new()),
-    ));
-
-    let synthesizer: Arc<dyn sisyphus_intel::FlowSynthesizer> = Arc::new(
-        sisyphus_intel::GoalDrivenSynthesizer::new(tool_executor.clone()),
-    );
-
-    let llm: Arc<dyn sisyphus_types::LlmClient> = Arc::new(ScriptedLlmClient);
-
-    let kernel = SisyphusKernel::new(
-        state_store,
-        Arc::new(sisyphus_mem::SopSqlStore::new(pool.clone()).await.expect("sop store")),
-        Arc::new(sisyphus_mem::VectorMemoryStore::new(pool.clone()).await.expect("vector store")),
-        Arc::new(MockExperienceBank),
-        tool_executor.clone(),
-        Arc::new(sisyphus_tools_executor::executor::test_cmds::TestExecutor::new()),
-        intel,
-        llm.clone(),
-        llm,
-        Arc::new(sisyphus_tools_llm_tools::expert_reviewer::DefaultExpertReviewer),
-        synthesizer,
-        Arc::new(parking_lot::Mutex::new(sisyphus_types::MetaLearner::new(
-            ".omo/test_meta",
-        ))),
-        Arc::new(MockConsensus),
-        Arc::new({
-            let store =
-                sisyphus_mem::RoadmapSqlStore::new(pool.clone()).await.expect("roadmap store");
-            store.init_schema().await.expect("init roadmap schema");
-            store
-        }),
-        Arc::new(sisyphus_tools_llm::DummyEmbeddingClient),
-    );
+    let (kernel, simulator, tool_executor) = build_critical_flaw_kernel().await;
 
     // 流式入口必须与非流式共享同一仿真门禁：持久 Critical 缺陷应阻断。
     let result = kernel

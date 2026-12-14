@@ -426,13 +426,20 @@ async fn test_report_metrics() {
     assert_eq!(success_count, 1, "one task should succeed");
 }
 
-#[tokio::test]
-async fn test_unknown_agent_fails() {
+async fn run_single_failing_task(
+    agent_id: &str,
+    tool_id: &str,
+    goal_id: &str,
+    objective: &str,
+    expected_error_substr: &str,
+    failure_assert_msg: &str,
+    error_assert_msg_prefix: &str,
+) {
     let orch = make_orchestrator();
     let tasks = vec![TaskNode {
         id: "t1".into(),
-        agent_id: "nonexistent-agent".into(),
-        tool_id: "metis/analyse".into(),
+        agent_id: agent_id.into(),
+        tool_id: tool_id.into(),
         args: json!({}),
         depends_on: vec![],
         read_keys: vec![],
@@ -441,8 +448,8 @@ async fn test_unknown_agent_fails() {
     let report = orch
         .run(
             TeamGoal {
-                id: "bad-agent".into(),
-                objective: "Test unknown agent".into(),
+                id: goal_id.into(),
+                objective: objective.into(),
                 context: None,
             },
             tasks,
@@ -451,47 +458,42 @@ async fn test_unknown_agent_fails() {
         .unwrap();
 
     let failed: Vec<&TaskResult> = report.task_results.iter().filter(|r| !r.success).collect();
-    assert_eq!(failed.len(), 1, "task with unknown agent should fail");
+    assert_eq!(failed.len(), 1, "{}", failure_assert_msg);
     let err = failed[0].error.as_ref().unwrap();
     assert!(
-        err.contains("not registered"),
-        "error should mention not registered; got: {}",
+        err.contains(expected_error_substr),
+        "{}; got: {}",
+        error_assert_msg_prefix,
         err
     );
 }
 
 #[tokio::test]
-async fn test_tool_not_matching_agent_fails() {
-    let orch = make_orchestrator();
-    let tasks = vec![TaskNode {
-        id: "t1".into(),
-        agent_id: "metis".into(),
-        tool_id: "security/audit_code".into(),
-        args: json!({}),
-        depends_on: vec![],
-        read_keys: vec![],
-        write_keys: vec![],
-    }];
-    let report = orch
-        .run(
-            TeamGoal {
-                id: "tool-mismatch".into(),
-                objective: "Test tool mismatch".into(),
-                context: None,
-            },
-            tasks,
-        )
-        .await
-        .unwrap();
+async fn test_unknown_agent_fails() {
+    run_single_failing_task(
+        "nonexistent-agent",
+        "metis/analyse",
+        "bad-agent",
+        "Test unknown agent",
+        "not registered",
+        "task with unknown agent should fail",
+        "error should mention not registered",
+    )
+    .await;
+}
 
-    let failed: Vec<&TaskResult> = report.task_results.iter().filter(|r| !r.success).collect();
-    assert_eq!(failed.len(), 1, "mismatched tool should fail");
-    let err = failed[0].error.as_ref().unwrap();
-    assert!(
-        err.contains("does not support"),
-        "error should mention 'does not support'; got: {}",
-        err
-    );
+#[tokio::test]
+async fn test_tool_not_matching_agent_fails() {
+    run_single_failing_task(
+        "metis",
+        "security/audit_code",
+        "tool-mismatch",
+        "Test tool mismatch",
+        "does not support",
+        "mismatched tool should fail",
+        "error should mention 'does not support'",
+    )
+    .await;
 }
 
 #[tokio::test]

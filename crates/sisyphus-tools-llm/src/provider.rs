@@ -226,6 +226,19 @@ mod tests {
         assert_eq!(provider.model(), "gpt-4o-mini");
     }
 
+    fn assert_provider_new<P: LlmProvider>(
+        new: fn(ProviderConfig, Arc<SharedHttpClient>) -> Result<P, String>,
+        cfg: ProviderConfig,
+        expected_name: &str,
+        expected_kind: ProviderKind,
+        expected_model: &str,
+    ) {
+        let provider = new(cfg, test_http()).unwrap();
+        assert_eq!(provider.name(), expected_name);
+        assert_eq!(provider.kind(), expected_kind);
+        assert_eq!(provider.model(), expected_model);
+    }
+
     #[test]
     fn test_google_gemini_provider_new() {
         let cfg = ProviderConfig {
@@ -235,17 +248,18 @@ mod tests {
                 .into(),
             api_key: "env:GOOGLE_GENERATIVE_AI_API_KEY".into(),
             model: "gemini-2.0-flash".into(),
-            base_url: None,
             priority: 20,
-            enabled: true,
             max_tokens: Some(4096),
             temperature: Some(0.3),
-            headers: std::collections::HashMap::new(),
+            ..make_openai_config()
         };
-        let provider = GoogleGeminiProvider::new(cfg, test_http()).unwrap();
-        assert_eq!(provider.name(), "test-gemini");
-        assert_eq!(provider.kind(), ProviderKind::Google);
-        assert_eq!(provider.model(), "gemini-2.0-flash");
+        assert_provider_new(
+            GoogleGeminiProvider::new,
+            cfg,
+            "test-gemini",
+            ProviderKind::Google,
+            "gemini-2.0-flash",
+        );
     }
 
     #[test]
@@ -256,17 +270,18 @@ mod tests {
             endpoint: "https://api.anthropic.com/v1/messages".into(),
             api_key: "env:ANTHROPIC_API_KEY".into(),
             model: "claude-sonnet-4-20250514".into(),
-            base_url: None,
             priority: 5,
-            enabled: true,
             max_tokens: Some(8192),
             temperature: Some(0.2),
-            headers: std::collections::HashMap::new(),
+            ..make_openai_config()
         };
-        let provider = AnthropicProvider::new(cfg, test_http()).unwrap();
-        assert_eq!(provider.name(), "test-claude");
-        assert_eq!(provider.kind(), ProviderKind::Anthropic);
-        assert_eq!(provider.model(), "claude-sonnet-4-20250514");
+        assert_provider_new(
+            AnthropicProvider::new,
+            cfg,
+            "test-claude",
+            ProviderKind::Anthropic,
+            "claude-sonnet-4-20250514",
+        );
     }
 
     #[test]
@@ -341,14 +356,16 @@ mod tests {
         assert_eq!(deserialized.content, "Hello");
     }
 
-    #[tokio::test]
-    async fn test_chat_with_fallback_retries_transient() {
+    async fn assert_chat_with_fallback_retries_then_succeeds(
+        mock_name: &str,
+        error_to_return: ProviderError,
+    ) {
         let mut registry = ProviderRegistry::new();
         let mock = Arc::new(MockProvider {
-            name: "mock-transient".into(),
+            name: mock_name.into(),
             fail_until: 2,
             current_attempt: std::sync::atomic::AtomicUsize::new(0),
-            error_to_return: ProviderError::Transient("temporary failure".into()),
+            error_to_return,
             success_response: ProviderResponse {
                 content: "success".into(),
                 model: "mock-model".into(),
@@ -368,29 +385,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_chat_with_fallback_retries_rate_limited() {
-        let mut registry = ProviderRegistry::new();
-        let mock = Arc::new(MockProvider {
-            name: "mock-rate".into(),
-            fail_until: 2,
-            current_attempt: std::sync::atomic::AtomicUsize::new(0),
-            error_to_return: ProviderError::RateLimited("too many requests".into()),
-            success_response: ProviderResponse {
-                content: "success".into(),
-                model: "mock-model".into(),
-                input_tokens: None,
-                output_tokens: None,
-            },
-        });
-        registry.register(mock.clone());
+    async fn test_chat_with_fallback_retries_transient() {
+        assert_chat_with_fallback_retries_then_succeeds(
+            "mock-transient",
+            ProviderError::Transient("temporary failure".into()),
+        )
+        .await;
+    }
 
-        let res = registry.chat_with_fallback("sys", &[], false).await;
-        assert!(res.is_ok());
-        assert_eq!(res.unwrap().content, "success");
-        assert_eq!(
-            mock.current_attempt.load(std::sync::atomic::Ordering::SeqCst),
-            3
-        );
+    #[tokio::test]
+    async fn test_chat_with_fallback_retries_rate_limited() {
+        assert_chat_with_fallback_retries_then_succeeds(
+            "mock-rate",
+            ProviderError::RateLimited("too many requests".into()),
+        )
+        .await;
     }
 
     #[tokio::test]

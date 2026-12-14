@@ -627,58 +627,43 @@ mod tests {
         assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
     }
 
-    #[test]
-    fn failure_outcome_pins_try_clone_failure() {
+    fn assert_failure_outcome_pins(detail: &str, first_substring: &str, second_substring: &str) {
         let dir = TempDir::new().expect("tmpdir");
         let started = Instant::now();
-        let outcome = failure_outcome(
-            "echo hi",
-            dir.path(),
-            &started,
-            "无法复制日志句柄: synthetic-clone-error".to_string(),
-        );
+        let outcome = failure_outcome("echo hi", dir.path(), &started, detail.to_string());
         assert_eq!(outcome.status, VerifyStatus::Failed);
         assert_eq!(outcome.exit_code, None);
-        assert!(outcome.detail.contains("无法复制日志句柄"));
-        assert!(outcome.detail.contains("synthetic-clone-error"));
+        assert!(outcome.detail.contains(first_substring));
+        assert!(outcome.detail.contains(second_substring));
         assert_eq!(outcome.command.as_deref(), Some("echo hi"));
         assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn failure_outcome_pins_try_clone_failure() {
+        assert_failure_outcome_pins(
+            "无法复制日志句柄: synthetic-clone-error",
+            "无法复制日志句柄",
+            "synthetic-clone-error",
+        );
     }
 
     #[test]
     fn failure_outcome_pins_spawn_failure() {
-        let dir = TempDir::new().expect("tmpdir");
-        let started = Instant::now();
-        let outcome = failure_outcome(
-            "echo hi",
-            dir.path(),
-            &started,
-            "无法启动 sh: synthetic-spawn-error".to_string(),
+        assert_failure_outcome_pins(
+            "无法启动 sh: synthetic-spawn-error",
+            "无法启动 sh",
+            "synthetic-spawn-error",
         );
-        assert_eq!(outcome.status, VerifyStatus::Failed);
-        assert_eq!(outcome.exit_code, None);
-        assert!(outcome.detail.contains("无法启动 sh"));
-        assert!(outcome.detail.contains("synthetic-spawn-error"));
-        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
-        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
     }
 
     #[test]
     fn failure_outcome_pins_try_wait_failure() {
-        let dir = TempDir::new().expect("tmpdir");
-        let started = Instant::now();
-        let outcome = failure_outcome(
-            "echo hi",
-            dir.path(),
-            &started,
-            "等待验证进程失败: synthetic-wait-error".to_string(),
+        assert_failure_outcome_pins(
+            "等待验证进程失败: synthetic-wait-error",
+            "等待验证进程失败",
+            "synthetic-wait-error",
         );
-        assert_eq!(outcome.status, VerifyStatus::Failed);
-        assert_eq!(outcome.exit_code, None);
-        assert!(outcome.detail.contains("等待验证进程失败"));
-        assert!(outcome.detail.contains("synthetic-wait-error"));
-        assert_eq!(outcome.command.as_deref(), Some("echo hi"));
-        assert_eq!(outcome.workdir.as_deref(), Some(dir.path()));
     }
 
     #[test]
