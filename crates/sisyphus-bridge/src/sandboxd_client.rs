@@ -15,7 +15,7 @@ use sisyphus_types::{
 };
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tracing::{info, warn};
 
@@ -25,16 +25,21 @@ use tracing::{info, warn};
 /// materially above that is a wedged daemon rather than a slow one.
 const DAEMON_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-struct SandboxdConnection {
-    child: Child,
-    stdin: tokio::io::BufWriter<tokio::process::ChildStdin>,
-    stdout: BufReader<tokio::process::ChildStdout>,
+struct SandboxdConnection<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin> {
+    // `None` only for the in-memory fake transport used by tests, where there
+    // is no child process to wait on at shutdown. Production `spawn` is `Some`.
+    child: Option<Child>,
+    stdin: W,
+    stdout: R,
 }
 
 /// A `ToolExecutor` that delegates to an external `sisyphus-sandboxd` process
 /// via JSON-over-stdio IPC.
-pub struct SandboxdClient {
-    conn: Arc<tokio::sync::Mutex<SandboxdConnection>>,
+pub struct SandboxdClient<
+    W: AsyncWrite + Unpin + Send = tokio::io::BufWriter<tokio::process::ChildStdin>,
+    R: AsyncBufRead + Unpin + Send = BufReader<tokio::process::ChildStdout>,
+> {
+    conn: Arc<tokio::sync::Mutex<SandboxdConnection<W, R>>>,
     next_id: AtomicU64,
 }
 
@@ -58,7 +63,12 @@ fn spawn_failure_diagnostic(sandboxd_path: &str, err: &std::io::Error) -> String
     )
 }
 
-impl SandboxdClient {
+impl
+    SandboxdClient<
+        tokio::io::BufWriter<tokio::process::ChildStdin>,
+        BufReader<tokio::process::ChildStdout>,
+    >
+{
     /// Spawn the `sisyphus-sandboxd` child process and return a client handle.
     ///
     /// `sandboxd_path` — path to the binary, or `"sisyphus-sandboxd"` to search PATH.
@@ -95,7 +105,7 @@ impl SandboxdClient {
         })?;
 
         let conn = SandboxdConnection {
-            child,
+            child: Some(child),
             stdin: tokio::io::BufWriter::new(stdin),
             stdout: BufReader::new(stdout),
         };
@@ -112,6 +122,30 @@ impl SandboxdClient {
         }
 
         Ok(client)
+    }
+}
+
+impl<W, R> SandboxdClient<W, R>
+where
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
+{
+    /// 包内测试构造入口：以内存通道冒充守护进程管道，无真实子进程。
+    ///
+    /// 仅 `#[cfg(test)]`：生产代码不得绕过 `spawn`，否则会失去进程生命周期
+    /// 与启动即检查存活（`ping`）的诊断；公开接口（`spawn`/`ping`/`shutdown`/
+    /// `execute*`）签名与语义不变。选测试专属而非 `pub(crate)` 是为把假传输
+    /// 使用面压到本文件测试区，避免包内其他模块误用无进程连接。
+    #[cfg(test)]
+    fn from_fake_transport(writer: W, reader: R) -> Self {
+        Self {
+            conn: Arc::new(tokio::sync::Mutex::new(SandboxdConnection {
+                child: None,
+                stdin: writer,
+                stdout: reader,
+            })),
+            next_id: AtomicU64::new(1),
+        }
     }
 
     /// Send a ping request to verify the daemon is responsive.
@@ -167,7 +201,7 @@ impl SandboxdClient {
 
     async fn exchange(
         &self,
-        conn: &mut SandboxdConnection,
+        conn: &mut SandboxdConnection<W, R>,
         id: u64,
         request: &serde_json::Value,
         tool_id: &str,
@@ -240,7 +274,7 @@ impl SandboxdClient {
                     // Preserve the real tool id on the returned error, which is
                     // where a caller actually looks.
                     return Err(TypesError::ToolExecutionError {
-                        tool_id: tool_id.to_string(), // MUTATION: old behaviour
+                        tool_id: tool_id.to_string(), // 保留请求工具编号，不以传输名覆盖
                         details: structured.to_string(),
                     });
                 }
@@ -267,13 +301,19 @@ impl SandboxdClient {
         conn.stdin.write_all(b"\n").await.ok();
         conn.stdin.flush().await.ok();
 
-        // Wait for the child to exit (with timeout)
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), conn.child.wait()).await;
+        // Wait for the child to exit (with timeout). 假传输无子进程时跳过等待。
+        if let Some(child) = conn.child.as_mut() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
+        }
         Ok(())
     }
 }
 
-impl SandboxdClient {
+impl<W, R> SandboxdClient<W, R>
+where
+    W: AsyncWrite + Unpin + Send,
+    R: AsyncBufRead + Unpin + Send,
+{
     /// 执行并向解析真实燃料测量（P2-9）。旧版守护进程响应无
     /// `fuel_consumed` 字段时返回 None（向后兼容）。
     async fn execute_with_measurement(
@@ -331,7 +371,11 @@ impl SandboxdClient {
 }
 
 #[async_trait]
-impl ToolExecutor for SandboxdClient {
+impl<W, R> ToolExecutor for SandboxdClient<W, R>
+where
+    W: AsyncWrite + Unpin + Send + Sync,
+    R: AsyncBufRead + Unpin + Send + Sync,
+{
     async fn execute(
         &self,
         tool_id: &str,
@@ -671,5 +715,110 @@ mod tests {
         );
 
         block_on(client.shutdown()).expect("shutdown");
+    }
+
+    /// 假传输助手：用内存双向通道建客户端与假守护端配对，假端读一行请求、
+    /// 按请求 id 回写一行响应后退出。不 spawn 进程、不访网络、不落盘；
+    /// 客户端 30 秒请求超时仍为兜底。返回客户端与假端任务句柄。
+    async fn fake_transport_client<F>(
+        respond: F,
+    ) -> (
+        SandboxdClient<tokio::io::DuplexStream, tokio::io::BufReader<tokio::io::DuplexStream>>,
+        tokio::task::JoinHandle<()>,
+    )
+    where
+        F: FnOnce(u64) -> serde_json::Value + Send + 'static,
+    {
+        // 客户端写端 -> 假端读端；假端写端 -> 客户端读端。容量取 8 KiB 足一行。
+        let (client_writer, fake_reader) = tokio::io::duplex(8192);
+        let (fake_writer, client_reader) = tokio::io::duplex(8192);
+        let client = SandboxdClient::from_fake_transport(
+            client_writer,
+            tokio::io::BufReader::new(client_reader),
+        );
+        let handle = tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(fake_reader);
+            let mut writer = fake_writer;
+            let mut line = String::new();
+            if reader.read_line(&mut line).await.is_ok() && !line.trim().is_empty() {
+                let id: u64 = serde_json::from_str::<serde_json::Value>(line.trim())
+                    .ok()
+                    .and_then(|v| v.get("id").and_then(|i| i.as_u64()))
+                    .unwrap_or(0);
+                let payload = respond(id);
+                let text = format!("{payload}\n");
+                let _ = writer.write_all(text.as_bytes()).await;
+                let _ = writer.flush().await;
+            }
+        });
+        (client, handle)
+    }
+
+    /// 确定性复刻原忽略用例「错误须命名失败工具而非传输」的主张：结构化
+    /// 错误里的 `tool_id` 经客户端反序列化后不得被传输名覆盖。字段名
+    /// `tool_id/kind/message` 与线名 `tool_load_failed` 以共享类型的实际
+    /// 序列化形态为准（`sandbox_error.rs`）。用既有 `block_on` 助手与文件
+    /// 其余用例同风格（本文件无 `#[tokio::test]`）。
+    #[test]
+    fn error_names_requested_tool_over_fake_transport() {
+        let (client, handle) = block_on(fake_transport_client(|id| {
+            serde_json::json!({
+                "id": id,
+                "error": {
+                    "tool_id": "definitely_not_a_tool",
+                    "kind": "tool_load_failed",
+                    "message": "未知工具：definitely_not_a_tool",
+                },
+            })
+        }));
+
+        let err = block_on(client.execute("definitely_not_a_tool", vec![], 1000))
+            .expect_err("结构化错误必须被客户端表面化为错误");
+        let _ = block_on(handle);
+
+        let rendered = err.to_string();
+        assert!(
+            rendered.contains("definitely_not_a_tool"),
+            "the requested tool's id must appear in the error, got: {rendered}"
+        );
+        assert!(
+            !rendered.contains("Tool execution error for 'sandboxd'"),
+            "the transport's name must not stand in for the tool's, got: {rendered}"
+        );
+        assert!(
+            rendered.starts_with("Tool execution error for 'definitely_not_a_tool':"),
+            "外层错误编号须为请求工具名，got: {rendered}"
+        );
+        assert!(
+            rendered.contains("未知工具"),
+            "结构化错误的消息须原样保留在渲染文本中，got: {rendered}"
+        );
+    }
+
+    /// 回归对照：老守护端回纯字符串错误（无 `tool_id`）时，客户端回退编号
+    /// 仍为请求工具名（语义见交换读取循环的旧形态回退注释），不得退回传输名。
+    #[test]
+    fn legacy_string_error_falls_back_to_requested_tool_over_fake_transport() {
+        let (client, handle) = block_on(fake_transport_client(
+            |id| serde_json::json!({ "id": id, "error": "未知工具：definitely_not_a_tool" }),
+        ));
+
+        let err = block_on(client.execute("definitely_not_a_tool", vec![], 1000))
+            .expect_err("老形态字符串错误必须被客户端表面化为错误");
+        let _ = block_on(handle);
+
+        let rendered = err.to_string();
+        assert!(
+            rendered.starts_with("Tool execution error for 'definitely_not_a_tool':"),
+            "老形态回退编号须为请求工具名，got: {rendered}"
+        );
+        assert!(
+            !rendered.contains("Tool execution error for 'sandboxd'"),
+            "传输名不得冒充失败工具，got: {rendered}"
+        );
+        assert!(
+            rendered.contains("未知工具"),
+            "老形态错误消息须保留，got: {rendered}"
+        );
     }
 }

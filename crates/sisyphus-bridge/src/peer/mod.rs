@@ -17,6 +17,7 @@ pub mod discovery;
 pub(crate) mod event_codec;
 pub mod experience_sync;
 pub mod fallback;
+pub(crate) mod join_gate;
 pub mod manager;
 pub mod service;
 pub mod strategy_weights;
