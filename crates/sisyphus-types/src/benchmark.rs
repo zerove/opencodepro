@@ -169,8 +169,9 @@ impl ContinuousBenchmark {
     }
 
     fn save_trends(&self) -> ToolResult<()> {
-        std::fs::create_dir_all(&self.storage_path).map_err(crate::ToolError::Io)?;
         let file_path = self.storage_path.join("benchmarks.json");
+        let _lock = crate::atomic_write::StorageLock::acquire_default(&file_path)?;
+        std::fs::create_dir_all(&self.storage_path).map_err(crate::ToolError::Io)?;
         let content = serde_json::to_string_pretty(&self.trends)
             .map_err(|e| crate::ToolError::Generic(e.to_string()))?;
         crate::atomic_write::write_atomic(&file_path, content.as_bytes())
@@ -378,5 +379,39 @@ mod tests {
         let bm = ContinuousBenchmark::new(file_path.to_str().unwrap());
         assert!(bm.list_benchmarks().is_empty());
         assert!(ContinuousBenchmark::load_trends(&file_path).is_empty());
+    }
+
+    /// 双线程经同一实例（Arc<Mutex<_>> 共享，record_result 需 &mut）各写 20 条，
+    /// 锁串行化每次整文件保存（save_trends），最终重载应 40 条不丢。
+    /// 注：双独立实例各持内存态快照、锁内不重载，并发整写仍末写者胜——锁只串行化不合并，此为既有语义。
+    #[test]
+    fn concurrent_record_two_threads_each_20_no_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_string();
+        let bm = std::sync::Arc::new(std::sync::Mutex::new(ContinuousBenchmark::new(&path)));
+        let mut handles = Vec::new();
+        for tid in 0..2 {
+            let bm = std::sync::Arc::clone(&bm);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..20 {
+                    let run = BenchmarkRun {
+                        name: format!("t{tid}-{i}"),
+                        timestamp: 1,
+                        duration_secs: 1.0,
+                        success: true,
+                        metrics: serde_json::json!({}),
+                    };
+                    bm.lock().unwrap().record_result(run).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let reloaded = ContinuousBenchmark::new(&path);
+        let names = reloaded.list_benchmarks();
+        assert_eq!(names.len(), 40);
+        assert_eq!(reloaded.get_trend("t0-0", 10).len(), 1);
+        assert_eq!(reloaded.get_trend("t1-19", 10).len(), 1);
     }
 }

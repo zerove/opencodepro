@@ -1,5 +1,26 @@
 use super::*;
+use sisyphus_mem::MfsStore;
 use sisyphus_types::{GoalRef, Milestone, MilestoneStatus, Phase};
+use std::sync::Arc;
+
+pub(crate) async fn setup_manager_with_store() -> (RoadmapManager, Arc<MfsStore>) {
+    let store = Arc::new(
+        MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+            .await
+            .expect("Failed to create MfsStore"),
+    );
+    let sql_store = Arc::new(
+        sisyphus_mem::RoadmapSqlStore::new(store.pool().clone())
+            .await
+            .expect("Failed to create sql store"),
+    );
+    sql_store.init_schema().await.expect("Failed to init schema");
+    let proposal_manager = Arc::new(crate::proposal_manager::ProposalManager::new(store.clone()));
+    (
+        RoadmapManager::new(store.clone(), sql_store, proposal_manager),
+        store,
+    )
+}
 
 async fn setup_manager() -> RoadmapManager {
     let store = std::sync::Arc::new(

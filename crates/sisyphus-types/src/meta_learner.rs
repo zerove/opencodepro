@@ -293,8 +293,9 @@ impl MetaLearner {
     }
 
     fn save_samples(&self) -> ToolResult<()> {
-        std::fs::create_dir_all(&self.storage_path).map_err(ToolError::Io)?;
         let file_path = self.storage_path.join("samples.json");
+        let _lock = crate::atomic_write::StorageLock::acquire_default(&file_path)?;
+        std::fs::create_dir_all(&self.storage_path).map_err(ToolError::Io)?;
         let content = serde_json::to_string_pretty(&self.samples)
             .map_err(|e| ToolError::Generic(e.to_string()))?;
         crate::atomic_write::write_atomic(&file_path, content.as_bytes()).map_err(ToolError::Io)
@@ -302,8 +303,9 @@ impl MetaLearner {
 
     /// Save the latest learning insight to disk.
     pub fn save_insight(&self, insight: &LearningInsight) -> ToolResult<()> {
-        std::fs::create_dir_all(&self.storage_path).map_err(ToolError::Io)?;
         let file_path = self.storage_path.join("insight.json");
+        let _lock = crate::atomic_write::StorageLock::acquire_default(&file_path)?;
+        std::fs::create_dir_all(&self.storage_path).map_err(ToolError::Io)?;
         let content =
             serde_json::to_string_pretty(insight).map_err(|e| ToolError::Generic(e.to_string()))?;
         crate::atomic_write::write_atomic(&file_path, content.as_bytes()).map_err(ToolError::Io)
@@ -593,5 +595,32 @@ mod tests {
         let ml = MetaLearner::new(file_path.to_str().unwrap());
         assert!(ml.all_samples().is_empty());
         assert!(MetaLearner::load_samples(&file_path).is_empty());
+    }
+
+    /// 双线程经同一实例（Arc<Mutex<_>> 共享，record_outcome 需 &mut）各写 20 条，
+    /// 锁串行化每次整文件保存，最终重载应 40 条不丢。
+    /// 注：双独立实例各持内存态快照、锁内不重载，并发整写仍末写者胜——锁只串行化不合并，此为既有语义。
+    #[test]
+    fn concurrent_record_two_threads_each_20_no_loss() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap().to_string();
+        let ml = std::sync::Arc::new(std::sync::Mutex::new(MetaLearner::new(&path)));
+        let mut handles = Vec::new();
+        for tid in 0..2 {
+            let ml = std::sync::Arc::clone(&ml);
+            handles.push(std::thread::spawn(move || {
+                for i in 0..20 {
+                    ml.lock()
+                        .unwrap()
+                        .record_outcome(sample(&format!("t{tid}-{i}"), true, json!({})))
+                        .unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let reloaded = MetaLearner::new(&path);
+        assert_eq!(reloaded.all_samples().len(), 40);
     }
 }
