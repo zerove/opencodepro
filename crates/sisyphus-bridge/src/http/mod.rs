@@ -5,10 +5,12 @@
 //! - `handlers`：基础处理器（认知映射、技能、工作区、目标执行、路线图、会话）
 //! - `handlers_ext`：扩展处理器（技能市场/对等注册表、工具执行、混沌工程、插件）
 //! - `sse_handlers`：Server-Sent Events 实时流式端点
+//! - `sse_event`：SSE 事件类型定义
 
 pub(crate) mod handlers;
 pub(crate) mod handlers_ext;
 pub(crate) mod handlers_platform;
+pub(crate) mod sse_event;
 pub(crate) mod sse_handlers;
 pub(crate) mod sse_replay;
 pub mod types;

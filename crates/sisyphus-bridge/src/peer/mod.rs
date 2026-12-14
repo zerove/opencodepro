@@ -14,6 +14,7 @@
 pub mod anti_entropy;
 pub mod control_plane;
 pub mod discovery;
+pub(crate) mod event_codec;
 pub mod experience_sync;
 pub mod fallback;
 pub mod manager;
