@@ -162,28 +162,22 @@ impl Config {
     ///
     /// 整写前取 [`crate::atomic_write::StorageLock`] 文件锁：串行化并发整写
     /// 与外部工具写同一文件，避免后写者在不持锁时静默覆盖先写者的完整件。
-    /// 锁只罩住本次写，不罩读改写窗口（调用方若需读改写原子性须另行协调）。
+    /// 锁只罩住本次写，不罩读改写窗口（需要读改写原子性的调用方须改走 [`Self::update_file`]）。
     pub fn save_to_file(&self, path: &str) -> Result<(), TypesError> {
+        Self::ensure_parent_dir(path)?;
+        // 锁守卫持有至写毕（作用域结束 Drop 删锁文件）。
+        let _lock = Self::acquire_config_lock(path)?;
+        self.save_to_file_unlocked(path)
+    }
+
+    /// 无锁原子写：只做序列化 + 同目录临时文件 rename，不取文件锁、不建父目录。
+    ///
+    /// 调用方必须已持有覆盖 `path` 的 [`crate::atomic_write::StorageLock`] 且父目录已存在，
+    /// 否则并发整写可能互相覆盖。供 [`Self::save_to_file`] 与锁内读改写入口
+    /// [`Self::update_file`] 复用；锁内切勿回头调 `save_to_file`（会二次取同一锁自死）。
+    fn save_to_file_unlocked(&self, path: &str) -> Result<(), TypesError> {
         let content = toml::to_string_pretty(self).map_err(|e| {
             TypesError::StateStoreError(format!("Config serialization failed: {e}"))
-        })?;
-        if let Some(parent) = std::path::Path::new(path).parent() {
-            std::fs::create_dir_all(parent).map_err(|source| TypesError::ConfigReadError {
-                path: path.into(),
-                source,
-            })?;
-        }
-        // 锁守卫持有至写毕（作用域结束 Drop 删锁文件）。
-        // 错误映射沿用本函数既有惯例：一切落盘失败均收敛为 ConfigReadError，
-        // 故 ToolError::Io 透传其 io::Error、Timeout 等其余变体转 io::Error
-        // 承载原文，不新增对外错误变体。
-        let _lock = crate::atomic_write::StorageLock::acquire_default(std::path::Path::new(path))
-            .map_err(|e| TypesError::ConfigReadError {
-            path: path.into(),
-            source: match e {
-                crate::tool_error::ToolError::Io(source) => source,
-                other => std::io::Error::other(other),
-            },
         })?;
         crate::atomic_write::write_atomic(std::path::Path::new(path), content.as_bytes()).map_err(
             |source| TypesError::ConfigReadError {
@@ -191,6 +185,99 @@ impl Config {
                 source,
             },
         )
+    }
+
+    fn ensure_parent_dir(path: &str) -> Result<(), TypesError> {
+        if let Some(parent) = std::path::Path::new(path).parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(|source| TypesError::ConfigReadError {
+                    path: path.into(),
+                    source,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 取覆盖 `path` 的存储锁，错误映射沿用 `save_to_file` 既有惯例：落盘失败收敛为
+    /// `ConfigReadError`，`ToolError::Io` 透传其 io::Error，其余变体转 io::Error 承载原文。
+    fn acquire_config_lock(path: &str) -> Result<crate::atomic_write::StorageLock, TypesError> {
+        crate::atomic_write::StorageLock::acquire_default(std::path::Path::new(path)).map_err(|e| {
+            TypesError::ConfigReadError {
+                path: path.into(),
+                source: match e {
+                    crate::tool_error::ToolError::Io(source) => source,
+                    other => std::io::Error::other(other),
+                },
+            }
+        })
+    }
+
+    /// 锁内读改写（严格版）：建父目录 → 取文件锁 → 读现有配置 → `mutate` 改 →
+    /// `before_write`（在锁内、落盘前执行，如写前备份）→ 无锁原子写 → 释放锁。
+    ///
+    /// 读口径与 [`Self::from_file`] 一致：文件缺失走默认配置，解析/读取失败整批上抛且不写。
+    /// `mutate` 返回错误时不落盘，原文件原样保留。整个窗口都在同一把文件锁内，跨进程并发
+    /// 读改写因此串行化，后写者不会拿旧快照静默覆盖先写者的新增条目。
+    /// 两闭包均在锁内执行：不得再调 [`Self::save_to_file`]（会二次取同锁自死），
+    /// 也应避免长时间阻塞或回调进同一文件的其他读改写入口。
+    pub fn update_file<F, B>(path: &str, mutate: F, before_write: B) -> Result<(), TypesError>
+    where
+        F: FnOnce(&mut Config) -> Result<(), TypesError>,
+        B: FnOnce(&std::path::Path) -> Result<(), TypesError>,
+    {
+        Self::update_file_inner(
+            path,
+            None::<fn(&TypesError) -> Config>,
+            mutate,
+            before_write,
+        )
+    }
+
+    /// 锁内读改写（读失败回退版）：语义同 [`Self::update_file`]，但文件存在却读取/解析失败时
+    /// 改走 `on_read_error` 给出的起始配置（调用方通常在此打出告警并返回默认配置）而非整批失败。
+    /// 文件缺失时仍静默走默认配置，不触发 `on_read_error`。
+    pub fn update_file_with_read_fallback<F, B>(
+        path: &str,
+        on_read_error: impl FnOnce(&TypesError) -> Config,
+        mutate: F,
+        before_write: B,
+    ) -> Result<(), TypesError>
+    where
+        F: FnOnce(&mut Config) -> Result<(), TypesError>,
+        B: FnOnce(&std::path::Path) -> Result<(), TypesError>,
+    {
+        Self::update_file_inner(path, Some(on_read_error), mutate, before_write)
+    }
+
+    fn update_file_inner<F, B>(
+        path: &str,
+        on_read_error: Option<impl FnOnce(&TypesError) -> Config>,
+        mutate: F,
+        before_write: B,
+    ) -> Result<(), TypesError>
+    where
+        F: FnOnce(&mut Config) -> Result<(), TypesError>,
+        B: FnOnce(&std::path::Path) -> Result<(), TypesError>,
+    {
+        Self::ensure_parent_dir(path)?;
+        let _lock = Self::acquire_config_lock(path)?;
+        let mut config = match Self::from_file(path) {
+            Ok(config) => config,
+            Err(ref e @ TypesError::ConfigReadError { ref source, .. })
+                if source.kind() == std::io::ErrorKind::NotFound =>
+            {
+                let _ = e;
+                Config::default()
+            },
+            Err(error) => match on_read_error {
+                Some(fallback) => fallback(&error),
+                None => return Err(error),
+            },
+        };
+        mutate(&mut config)?;
+        before_write(std::path::Path::new(path))?;
+        config.save_to_file_unlocked(path)
     }
 
     /// Load a configuration from a TOML file at `path`.
@@ -1279,6 +1366,87 @@ deviation_weight = 0.2
             "落盘应为某一完整写入版本，实得 auth_token={:?}",
             loaded.auth_token
         );
+        assert_no_tmp_or_lock_residue(dir.path());
+    }
+
+    // ── update_file 锁内读改写 ─────────────────────────────────────
+
+    /// 两线程各以独立 `update_file` 闭包向同一路径追加不同条目（各 5 次）：
+    /// 每次读改写都在同一把文件锁内串行化，最终两方条目应全部保留。
+    /// 这是真读改写不丢断言：旧的「读快照→改→整写」在并发下会后写者胜、丢先写者条目。
+    /// 条目落在 `stdio_servers`（按前缀键的映射）。
+    #[test]
+    fn test_update_file_concurrent_read_modify_write_preserves_both_sides() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let path_str = path.to_str().expect("utf-8 path").to_string();
+        // 起始件：默认配置落盘，双方首次读改写都从同一基线出发。
+        Config::default().save_to_file(&path_str).unwrap();
+
+        let mut handles = Vec::new();
+        for prefix in ["side-a", "side-b"] {
+            let path_str = path_str.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..5 {
+                    let key = format!("{prefix}-{i}");
+                    Config::update_file(
+                        &path_str,
+                        |cfg| {
+                            cfg.mcp.stdio_servers.insert(key.clone(), format!("cmd-{key}"));
+                            Ok(())
+                        },
+                        |_p| Ok(()),
+                    )
+                    .unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let loaded = Config::from_file(&path_str).unwrap();
+        for prefix in ["side-a", "side-b"] {
+            for i in 0..5 {
+                let key = format!("{prefix}-{i}");
+                assert_eq!(
+                    loaded.mcp.stdio_servers.get(&key).map(String::as_str),
+                    Some(format!("cmd-{key}").as_str()),
+                    "并发读改写不应丢条目：{key}"
+                );
+            }
+        }
+        assert_eq!(loaded.mcp.stdio_servers.len(), 10, "应恰有两方各 5 条");
+        assert_no_tmp_or_lock_residue(dir.path());
+    }
+
+    /// 闭包返回业务错误时应不落盘：原文件内容逐字节不变，且无 `.tmp-`/`.lock` 残留。
+    #[test]
+    fn test_update_file_mutate_error_leaves_file_unchanged_and_no_residue() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let path_str = path.to_str().expect("utf-8 path").to_string();
+        let mut seed = Config::default();
+        seed.auth_token = "seed-token".to_string();
+        seed.save_to_file(&path_str).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+
+        let err = Config::update_file(
+            &path_str,
+            |cfg| {
+                cfg.auth_token = "should-not-persist".to_string();
+                Err(TypesError::InternalError("业务拒绝".to_string()))
+            },
+            |_p| Ok(()),
+        )
+        .expect_err("闭包错误必须整批上抛");
+        assert!(
+            err.to_string().contains("业务拒绝"),
+            "应透传闭包错误原文：{err}"
+        );
+
+        let after = fs::read_to_string(&path).unwrap();
+        assert_eq!(after, before, "闭包返错时文件内容必须逐字节不变");
         assert_no_tmp_or_lock_residue(dir.path());
     }
 }

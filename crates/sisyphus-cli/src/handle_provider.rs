@@ -4,7 +4,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use anyhow::Result;
-use sisyphus_types::{Config, ProviderConfig, ProviderKind};
+use sisyphus_types::{Config, ProviderConfig, ProviderKind, TypesError};
 
 use crate::commands::ProviderCommands;
 
@@ -530,10 +530,19 @@ async fn login(_config: &Config, config_path: Option<&Path>, mut input: LoginInp
 
     // 5) 写配置（upsert + 备份）
     let path = resolve_config_path(config_path);
-    let mut cfg = load_for_write(&path)?;
-    let replaced = upsert_provider(&mut cfg, provider.clone());
-    backup_config(&path)?;
-    cfg.save_to_file(&path.to_string_lossy())?;
+    // 锁内读改写：备份在同一把锁内、落盘前执行（`before_write`），备份对象仍是旧文件；
+    // 备份失败经 InternalError 透传原文，外层映射时逐字还原（见 map_update_error）。
+    let path_str = path.to_string_lossy().into_owned();
+    let mut replaced = false;
+    Config::update_file(
+        &path_str,
+        |cfg| {
+            replaced = upsert_provider(cfg, provider.clone());
+            Ok(())
+        },
+        |p| backup_config(p).map_err(|e| TypesError::InternalError(format!("{e}"))),
+    )
+    .map_err(|e| map_update_error(&path, e))?;
     harden_permissions_if_inline_key(&path, &provider);
 
     println!(
@@ -551,19 +560,44 @@ fn remove(config_path: Option<&Path>, name: &str) -> Result<()> {
     if !path.exists() {
         anyhow::bail!("配置文件不存在：{}", path.display());
     }
-    let mut cfg = load_for_write(&path)?;
-    let before = cfg.llm.providers.len();
-    cfg.llm.providers.retain(|p| p.name != name);
-    if cfg.llm.providers.len() == before {
-        anyhow::bail!(
-            "未找到 provider '{name}'（现有：{}）",
-            cfg.llm.providers.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
-        );
-    }
-    backup_config(&path)?;
-    cfg.save_to_file(&path.to_string_lossy())?;
+    let path_str = path.to_string_lossy().into_owned();
+    let name_owned = name.to_string();
+    Config::update_file(
+        &path_str,
+        |cfg| {
+            let before = cfg.llm.providers.len();
+            cfg.llm.providers.retain(|p| p.name != name_owned);
+            if cfg.llm.providers.len() == before {
+                return Err(TypesError::InternalError(format!(
+                    "未找到 provider '{name_owned}'（现有：{}）",
+                    cfg.llm
+                        .providers
+                        .iter()
+                        .map(|p| p.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            Ok(())
+        },
+        |p| backup_config(p).map_err(|e| TypesError::InternalError(format!("{e}"))),
+    )
+    .map_err(|e| map_update_error(&path, e))?;
     println!("Removed provider '{name}' from {}", path.display());
     Ok(())
+}
+
+/// `Config::update_file` 错误 → anyhow 映射：闭包业务错误与备份错误以
+/// `TypesError::InternalError` 承载原文且逐字还原；读解析失败沿用旧 `load_for_write`
+/// 的“读取配置失败”前缀；其余（落盘/加锁）沿用旧 `save_to_file?` 的 Display 原样。
+fn map_update_error(path: &Path, err: TypesError) -> anyhow::Error {
+    match err {
+        TypesError::InternalError(message) => anyhow::anyhow!(message),
+        TypesError::ConfigParseError { .. } => {
+            anyhow::anyhow!("读取配置失败 {}: {err}", path.display())
+        },
+        other => anyhow::anyhow!("{other}"),
+    }
 }
 
 /// 解析要写入的配置文件路径。
@@ -577,14 +611,6 @@ fn resolve_config_path(explicit: Option<&Path>) -> PathBuf {
         .iter()
         .find(|p| Path::new(p).exists())
         .map_or_else(|| PathBuf::from("sisyphus.toml"), PathBuf::from)
-}
-
-fn load_for_write(path: &Path) -> Result<Config> {
-    if !path.exists() {
-        return Ok(Config::default());
-    }
-    Config::from_file(&path.to_string_lossy())
-        .map_err(|e| anyhow::anyhow!("读取配置失败 {}: {e}", path.display()))
 }
 
 /// 写入前备份原文件（`<path>.bak`）。

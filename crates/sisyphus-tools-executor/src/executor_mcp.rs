@@ -244,6 +244,26 @@ mod tests {
         ]
     }
 
+    async fn execute_text_once_and_assert_content(tool: &str, response_text: &str, expected: &str) {
+        let mut responses = mock_initialized_responses();
+        responses.push(
+            json!({
+                "jsonrpc": "2.0", "id": 3,
+                "result": {
+                    "content": [{ "type": "text", "text": response_text }],
+                    "isError": false
+                }
+            })
+            .to_string(),
+        );
+
+        let transport = MockMcpTransport::new(responses);
+        let ex = MCPToolExecutor::from_transport(Box::new(transport)).await.unwrap();
+        let result = ex.execute(tool, vec![], 0).await.unwrap();
+        let v: Value = serde_json::from_slice(&result).unwrap();
+        assert_eq!(v["content"], expected);
+    }
+
     #[tokio::test]
     async fn test_mcp_executor_basic_call() {
         let mut responses = mock_initialized_responses();
@@ -269,23 +289,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_mcp_executor_empty_args() {
-        let mut responses = mock_initialized_responses();
-        responses.push(
-            json!({
-                "jsonrpc": "2.0", "id": 3,
-                "result": {
-                    "content": [{ "type": "text", "text": "done" }],
-                    "isError": false
-                }
-            })
-            .to_string(),
-        );
-
-        let transport = MockMcpTransport::new(responses);
-        let ex = MCPToolExecutor::from_transport(Box::new(transport)).await.unwrap();
-        let result = ex.execute("ping", vec![], 0).await.unwrap();
-        let v: Value = serde_json::from_slice(&result).unwrap();
-        assert_eq!(v["content"], "done");
+        execute_text_once_and_assert_content("ping", "done", "done").await;
     }
 
     #[tokio::test]
@@ -393,20 +397,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_mcp_executor_unmapped_tool_passes_through() {
-        let mut responses = mock_initialized_responses();
-        responses.push(
-            json!({
-                "jsonrpc": "2.0", "id": 3,
-                "result": { "content": [{ "type": "text", "text": "direct" }], "isError": false }
-            })
-            .to_string(),
-        );
-
-        let transport = MockMcpTransport::new(responses);
-        let ex = MCPToolExecutor::from_transport(Box::new(transport)).await.unwrap();
-        let result = ex.execute("direct_tool", vec![], 0).await.unwrap();
-        let v: Value = serde_json::from_slice(&result).unwrap();
-        assert_eq!(v["content"], "direct");
+        execute_text_once_and_assert_content("direct_tool", "direct", "direct").await;
     }
 
     #[tokio::test]

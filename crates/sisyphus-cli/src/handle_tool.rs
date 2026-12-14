@@ -26,23 +26,19 @@ pub(crate) fn handle_tool(
                 .unwrap_or_else(|| PathBuf::from("sisyphus.toml"))
             });
 
-            let mut cfg = if config_path.exists() {
-                let path_str = config_path.to_string_lossy();
-                match sisyphus_types::Config::from_file(&path_str) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        eprintln!("Warning: failed to load config: {e}, using defaults");
-                        sisyphus_types::Config::default()
-                    },
-                }
-            } else {
-                sisyphus_types::Config::default()
-            };
-
-            cfg.mcp.stdio_servers.insert(prefix.clone(), command_str.clone());
-
-            let path_str = config_path.to_string_lossy().to_string();
-            cfg.save_to_file(&path_str)?;
+            let path_str = config_path.to_string_lossy().into_owned();
+            sisyphus_types::Config::update_file_with_read_fallback(
+                &path_str,
+                |e| {
+                    eprintln!("Warning: failed to load config: {e}, using defaults");
+                    sisyphus_types::Config::default()
+                },
+                |cfg| {
+                    cfg.mcp.stdio_servers.insert(prefix.clone(), command_str.clone());
+                    Ok(())
+                },
+                |_p| Ok(()),
+            )?;
 
             println!("Registered MCP tool '{}' -> {}", prefix, command_str);
             println!("Config saved to: {}", config_path.display());

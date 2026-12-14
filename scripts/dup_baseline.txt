@@ -20,10 +20,6 @@ crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_tool_not_matchi
 crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_unknown_agent_fails
 crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_errors
 crates/sisyphus-tools-build/src/build/rust_tests.rs::test_extract_diags_with_ansi_colors
-crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_empty_args
-crates/sisyphus-tools-executor/src/executor_mcp.rs::test_mcp_executor_unmapped_tool_passes_through
-crates/sisyphus-tools-llm/src/http_client.rs::retry_policy_env_var_parses_correctly
-crates/sisyphus-tools-llm/src/http_client.rs::tls_roots_env_var_parses_correctly
 crates/sisyphus-tools-llm/src/provider.rs::test_anthropic_provider_new
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_rate_limited
 crates/sisyphus-tools-llm/src/provider.rs::test_chat_with_fallback_retries_transient

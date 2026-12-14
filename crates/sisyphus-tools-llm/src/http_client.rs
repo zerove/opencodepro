@@ -480,38 +480,39 @@ mod tests {
         assert_eq!(cfg.tls_roots, TlsRoots::Webpki);
     }
 
+    /// 共享助手：逐个设置一个环境变量后调用 `from_env()` 并断言提取字段。
+    ///
+    /// 前提：调用方已持有 `ENV_LOCK`（串行化本二进制的 env 访问），
+    /// 本助手不自行持锁，避免嵌套。每个用例用独立的 `EnvVarGuard`
+    /// 作用域，drop 时恢复上一值，逐测清理、无跨测共享状态。
+    fn assert_env_var_parses<T: std::fmt::Debug + PartialEq>(
+        cases: &[(&'static str, &'static str, T)],
+        extract: impl Fn(&SharedHttpClientConfig) -> T,
+    ) {
+        for &(key, value, ref expected) in cases {
+            // SAFETY: 调用方已持有 ENV_LOCK，本二进制内 env 访问已串行化。
+            let _g = unsafe { sisyphus_types::env_guard::EnvVarGuard::set(key, value) };
+            let cfg = SharedHttpClientConfig::from_env();
+            assert_eq!(
+                extract(&cfg),
+                *expected,
+                "{key}={value:?} 应解析为 {expected:?}"
+            );
+        }
+    }
+
     #[test]
     fn tls_roots_env_var_parses_correctly() {
         let _guard = ENV_LOCK.lock().unwrap();
-        // webpki (default)
-        {
-            // SAFETY: ENV_LOCK 已串行化本二进制的 env 访问。
-            let _g = unsafe {
-                sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_TLS_ROOTS", "webpki")
-            };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.tls_roots, TlsRoots::Webpki);
-        }
-
-        // native
-        {
-            // SAFETY: 同上。
-            let _g = unsafe {
-                sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_TLS_ROOTS", "native")
-            };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.tls_roots, TlsRoots::NativeCerts);
-        }
-
-        // 未知值回退到 webpki
-        {
-            // SAFETY: 同上。
-            let _g = unsafe {
-                sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_TLS_ROOTS", "garbage")
-            };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.tls_roots, TlsRoots::Webpki);
-        }
+        assert_env_var_parses(
+            &[
+                ("SISYPHUS_HTTP_TLS_ROOTS", "webpki", TlsRoots::Webpki),
+                ("SISYPHUS_HTTP_TLS_ROOTS", "native", TlsRoots::NativeCerts),
+                // 未知值回退到 webpki
+                ("SISYPHUS_HTTP_TLS_ROOTS", "garbage", TlsRoots::Webpki),
+            ],
+            |cfg| cfg.tls_roots,
+        );
     }
 
     #[test]
@@ -536,34 +537,16 @@ mod tests {
     #[test]
     fn retry_policy_env_var_parses_correctly() {
         let _guard = ENV_LOCK.lock().unwrap();
-        // 未知值回退到 Disabled
-        {
-            // SAFETY: ENV_LOCK 已串行化本二进制的 env 访问。
-            let _g = unsafe {
-                sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_RETRY", "garbage")
-            };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.retry, RetryPolicy::Disabled);
-        }
-
-        // one_shot
-        {
-            // SAFETY: 同上。
-            let _g = unsafe {
-                sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_RETRY", "one_shot")
-            };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.retry, RetryPolicy::OneShot);
-        }
-
-        // 别名 1
-        {
-            // SAFETY: 同上。
-            let _g =
-                unsafe { sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_RETRY", "1") };
-            let cfg = SharedHttpClientConfig::from_env();
-            assert_eq!(cfg.retry, RetryPolicy::OneShot);
-        }
+        assert_env_var_parses(
+            &[
+                // 未知值回退到 Disabled
+                ("SISYPHUS_HTTP_RETRY", "garbage", RetryPolicy::Disabled),
+                ("SISYPHUS_HTTP_RETRY", "one_shot", RetryPolicy::OneShot),
+                // 别名 1
+                ("SISYPHUS_HTTP_RETRY", "1", RetryPolicy::OneShot),
+            ],
+            |cfg| cfg.retry,
+        );
     }
 
     #[tokio::test]
