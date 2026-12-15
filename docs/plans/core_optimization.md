@@ -29,6 +29,8 @@
 
 ### 3.1 模块一：`sisyphus-core` 细粒度并发 DAG 状态机
 
+未落地，见 §4 状态。
+
 #### A. 核心数据结构重构
 - **节点状态隔离**：将每个 DAG 节点的执行状态（`NodeState`：Pending / Running / Completed / Failed）独立封装，并使用 `AtomicU8` 或独立 `tokio::sync::watch` 通道进行状态广播。
 - **无锁入度追踪**：利用 `AtomicUsize` 维护每个节点的未完成前置依赖数（In-degree），当节点完成时通过原子 `fetch_sub` 递减，当入度降为 0 时直接推入无锁任务就绪队列（`crossbeam::queue::SegQueue`），无需加锁遍历整个 DAG。
@@ -46,6 +48,8 @@ pub struct DagNode {
 
 ### 3.2 模块二：`sisyphus-mem` 增量快照与 WAL 机制
 
+未落地，见 §4 状态。
+
 #### A. 增量日志设计
 - **Delta Log Entry**：每一次 DAG 节点状态变更、内存资产更新均记录一条轻量级 Delta 记录（`Timestamp`, `NodeId`, `FieldOp`, `Payload`）。
 - **后台异步刷盘（Async Flusher）**：Delta 记录追加到内存环形缓冲区，由后台 tokio 任务批量异步刷入磁盘 WAL 文件。
@@ -57,11 +61,8 @@ pub struct DagNode {
 
 ## 4. 实施路线图
 
-1. **Phase 1：指标埋点与基准测试**
-   - 完善 `sisyphus-core` 和 `sisyphus-mem` 的 criterion benchmark，测定高并发 DAG 调度和全量持久化的耗时基线。
-2. **Phase 2：`sisyphus-core` 原子化重构**
-   - 引入 `AtomicUsize` 入度管理与 `SegQueue` 就绪队列，替换全局锁调度。
-3. **Phase 3：`sisyphus-mem` 增量持久化实现**
-   - 实现 WAL 记录追加与异步刷盘，支持崩溃恢复。
-4. **Phase 4：集成验证与性能压测**
-   - 运行全套集成测试与高并发压测，验证吞吐量提升与内存抖动降低效果。
+### 状态说明（纠正于 2026-12-15）
+
+- 本方案 Phase 2（`AtomicUsize`/`SegQueue` 原子化重构）与 Phase 3（WAL 增量持久化）未落地。依据：全仓 `SegQueue` 零命中（源码命中仅本文档自身）；原假增量快照（`take_incremental_snapshot` 名为增量、实为全表读取且 `restore_snapshot` 不读其 delta）已删，见 `crates/sisyphus-mem/src/store.rs` 历史。
+- Phase 1（指标埋点与基准测试）与 Phase 4（全套压测）同样不在本方案落地范围内，其基线状态以实跑为准另行登记。
+- §1 痛点分析与 §2 设计目标保留，为问题陈述，不代表已实现。

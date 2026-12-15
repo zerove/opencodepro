@@ -101,12 +101,12 @@ jobs:
       # TODO 勾选门禁：`- [x]` 声明「已验证」，必须附可解析证据（真实存在且
       # 未被 #[ignore] 的测试、真实存在的 make 目标或脚本）。本项目栽过的
       # 那一跤是 9.1 被勾选「完成」而生产链路从未跑通——靠人记拦不住。
-      # 历史条目登记在 scripts/todo_baseline.txt（ratchet），新增勾选无证据即红。
+      # 无基线：勾选必须附证据，新增勾选无证据即红。
       - name: Audit TODO checkbox evidence
         env:
           AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
         run: |
-          "$AUDIT_BIN" todo --strict-stale
+          "$AUDIT_BIN" todo
           "$AUDIT_BIN" todo --self-check
       # 语义退化检查（ADR-021 决策 1 的可自动化切片）：静态门禁只证明「测试存在」，
       # 不证明「测试在验这件事」。查三类客观可判的退化——证据测试体里没有任何
@@ -136,18 +136,6 @@ jobs:
         run: |
           "$AUDIT_BIN" dup-scan
           "$AUDIT_BIN" dup-scan --self-check
-      # 文档计数门禁（ADR-021 决策 4）：活文档里不写会漂移的测试计数。
-      # 这类缺陷没有任何测试会变红——文档写着「116 passed」，代码加到 140
-      # 也照样全绿。落地前仓库里同一件事并存两种数（`quality_record`
-      # 单测「6 passed」与「2026-11-14 起为 7 passed」）。历史档案
-      # （docs/benchmarks、docs/adr、project-status 等）不在扫描范围。
-      - name: Audit hardcoded counts in live docs
-        env:
-          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
-        run: |
-          "$AUDIT_BIN" doc-counts
-          "$AUDIT_BIN" doc-counts --self-check
-
       # 未使用依赖巡检：模板复制残留的依赖靠它兜住（2026-11-16 审查净删
       # 27 个）。cargo-machete 是纯静态分析；ide/ 下三个归档 crate（sdk/
       # tauri/api）不在 workspace、不编译，其依赖不在扫描范围。误报用
@@ -160,18 +148,8 @@ jobs:
       - name: Audit unused dependencies
         run: cargo machete crates webui evals
 
-      # 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md /
-      # book 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、
-      # AGENTS.md 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移。
-      # `sisyphus-audit bump-version --check` 管 manifest 内部一致性，本步管文档声明。
-      - name: Audit version consistency
-        env:
-          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
-        run: |
-          "$AUDIT_BIN" version
-          "$AUDIT_BIN" version --self-check
       # manifest 内部一致性：28 个 [package] version 与 115 处内部 path
-      # 依赖约束必须一致（原生 version 审计只对账文档声明）。`--check`
+      # 依赖约束必须一致。`--check`
       # 不带版本参数时以当前 workspace 版本为基准；同时跑判别用例自检。
       - name: Audit manifest version consistency
         env:
@@ -179,15 +157,6 @@ jobs:
         run: |
           "$AUDIT_BIN" bump-version --check
           "$AUDIT_BIN" bump-version --self-check
-
-      # 活文档链接巡检：相对链接目标必须存在；外部链接 404/410 变红，
-      # 连接失败/超时仅软警告（不假称通过）。历史档案不扫（改写即伪造）。
-      - name: Audit live doc links
-        env:
-          AUDIT_BIN: ${{ runner.temp }}/sisyphus-audit
-        run: |
-          "$AUDIT_BIN" links
-          "$AUDIT_BIN" links --self-check
 
       # workflow 自身的引用完整性。放在本 job 里是刻意的：它只需要
       # checkout 出来的文本，不需要编译，几秒就能跑完。

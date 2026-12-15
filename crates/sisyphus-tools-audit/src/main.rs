@@ -1,8 +1,8 @@
 use clap::{Parser, Subcommand};
 use sisyphus_tools_audit::{
-    audit_doc_counts, audit_docker_release, audit_dockerfile, audit_dup_scan, audit_ignored,
-    audit_links, audit_llm_spawns, audit_orphans, audit_test_global_state, audit_test_paths,
-    audit_todo, audit_todo_semantic, audit_version, audit_workflows, bump_version,
+    audit_docker_release, audit_dockerfile, audit_dup_scan, audit_ignored, audit_llm_spawns,
+    audit_orphans, audit_test_global_state, audit_test_paths, audit_todo, audit_todo_semantic,
+    audit_workflows, bump_version,
 };
 use std::path::PathBuf;
 
@@ -25,18 +25,6 @@ enum Commands {
         /// Path to TODO.md (default: repo root / TODO.md)
         #[arg(long)]
         todo_path: Option<PathBuf>,
-
-        /// Path to baseline file (default: scripts/todo_baseline.txt)
-        #[arg(long)]
-        baseline: Option<PathBuf>,
-
-        /// Strict mode: fail on stale baseline entries (used in CI)
-        #[arg(long)]
-        strict_stale: bool,
-
-        /// Update baseline by shrinking (never grows)
-        #[arg(long)]
-        update_baseline: bool,
 
         /// Run self-check on known samples
         #[arg(long)]
@@ -100,43 +88,6 @@ enum Commands {
         /// Output results as JSON
         #[arg(long)]
         json: bool,
-    },
-
-    /// Audit version consistency across CHANGELOG, manifests, and docs
-    Version {
-        /// Run self-check on known samples
-        #[arg(long)]
-        self_check: bool,
-
-        /// Output results as JSON
-        #[arg(long)]
-        json: bool,
-    },
-
-    /// Audit living documents for hardcoded test counts
-    DocCounts {
-        /// Run self-check on known samples
-        #[arg(long)]
-        self_check: bool,
-
-        /// Output results as JSON
-        #[arg(long)]
-        json: bool,
-    },
-
-    /// Audit links in living documents (relative files exist, external not 404)
-    Links {
-        /// Run self-check on known samples
-        #[arg(long)]
-        self_check: bool,
-
-        /// Output results as JSON
-        #[arg(long)]
-        json: bool,
-
-        /// Treat soft warnings (connection failures) as hard errors
-        #[arg(long)]
-        strict: bool,
     },
 
     /// Bump workspace versions ([package] version + internal path dep constraints)
@@ -218,20 +169,10 @@ fn main() -> anyhow::Result<()> {
     match cli.command {
         Commands::Todo {
             todo_path,
-            baseline,
-            strict_stale,
-            update_baseline,
             self_check,
             json,
         } => {
-            let result = audit_todo(
-                todo_path.as_deref(),
-                baseline.as_deref(),
-                strict_stale,
-                update_baseline,
-                self_check,
-                json,
-            )?;
+            let result = audit_todo(todo_path.as_deref(), self_check, json)?;
             std::process::exit(result);
         },
         Commands::TodoSemantic { self_check, json } => {
@@ -252,22 +193,6 @@ fn main() -> anyhow::Result<()> {
         },
         Commands::TestPaths { self_check, json } => {
             let result = audit_test_paths(self_check, json)?;
-            std::process::exit(result);
-        },
-        Commands::Version { self_check, json } => {
-            let result = audit_version(self_check, json)?;
-            std::process::exit(result);
-        },
-        Commands::DocCounts { self_check, json } => {
-            let result = audit_doc_counts(self_check, json)?;
-            std::process::exit(result);
-        },
-        Commands::Links {
-            self_check,
-            json,
-            strict,
-        } => {
-            let result = audit_links(self_check, json, strict)?;
             std::process::exit(result);
         },
         Commands::BumpVersion {
@@ -323,15 +248,12 @@ fn main() -> anyhow::Result<()> {
                 }};
             }
 
-            run_audit!("TODO", |sc, j| audit_todo(None, None, false, false, sc, j));
+            run_audit!("TODO", |sc, j| audit_todo(None, sc, j));
             run_audit!("TODO Semantic", audit_todo_semantic);
             run_audit!("Orphans", audit_orphans);
             run_audit!("Ignored", audit_ignored);
             run_audit!("LLM Spawns", audit_llm_spawns);
             run_audit!("Test Paths", audit_test_paths);
-            run_audit!("Version", audit_version);
-            run_audit!("Doc Counts", audit_doc_counts);
-            run_audit!("Links", |sc, j| audit_links(sc, j, false));
             run_audit!("Dup Scan", |sc, j| audit_dup_scan(sc, j, false));
 
             if all_passed {

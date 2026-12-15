@@ -40,7 +40,7 @@ Sisyphus 以 Rust 工作区组织，包含 **28 个成员**：`crates/` 下的 *
 | sisyphus-tools-session | 会话与待办管理 | types |
 | sisyphus-tools-executor | 任务执行与委托 | types, llm |
 | sisyphus-tools-scm | SCM（git/GitHub）操作 | types |
-| sisyphus-tools-audit | 治理审计（`sisyphus-audit`：todo / llm-spawns / test-paths / version / doc-counts / links） | 无（独立） |
+| sisyphus-tools-audit | 治理审计（`sisyphus-audit`：todo / llm-spawns / test-paths） | 无（独立） |
 
 ## 沙箱层
 

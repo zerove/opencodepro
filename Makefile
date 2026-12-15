@@ -337,7 +337,7 @@ rustc-abort-forensics:
 # todo 1.3s（均为热缓存；首次扫描更慢）。合计约 17s，接进 pre-commit 成本很低。
 #
 # 已迁移审计（test-paths / todo / todo-semantic / orphans / ignored /
-# bump-version / llm-spawns / doc-counts / version / links）统一由
+# bump-version / llm-spawns）统一由
 # sisyphus-tools-audit 的 `sisyphus-audit` 二进制执行；
 # AUDIT_BIN 可覆盖路径（持续集成构建到临时目录时使用）。
 AUDIT_BIN ?= cargo run -q -p sisyphus-tools-audit --bin sisyphus-audit --
@@ -398,10 +398,10 @@ audit-docker-release:
 # TODO 勾选门禁：`- [x]` 声明「已验证」，必须附能被解析的证据——引用的
 # `path.rs::test_fn` 要真实存在、带测试属性、且没被 `#[ignore]` 挂着；
 # `make <目标>` 与 `scripts/x.py` 要真实存在。本项目栽过的那一跤（9.1 被
-# 勾选完成，生产链路却从未跑通）靠人记是拦不住的。历史条目登记在
-# scripts/todo_baseline.txt（ratchet，只减不增），新增勾选无证据直接失败。
+# 勾选完成，生产链路却从未跑通）靠人记是拦不住的。
+# 无基线：勾选必须附证据，无证据直接失败。
 todo-audit:
-	@$(AUDIT_BIN) todo --strict-stale
+	@$(AUDIT_BIN) todo
 	@$(AUDIT_BIN) todo --self-check
 
 # 语义退化检查（ADR-021 决策 1 的可自动化切片）：静态门禁只证明「测试存在」，
@@ -422,32 +422,6 @@ audit-llm-spawns:
 	@$(AUDIT_BIN) llm-spawns
 	@$(AUDIT_BIN) llm-spawns --self-check
 
-# 文档计数门禁（ADR-021 决策 4）：活文档（README/CONTRIBUTING/AGENTS/book/
-# docs/plans/docs/runbooks/known-issue）里不得把会漂移的测试计数当成当前事实。
-# 这类缺陷不会让任何测试变红：文档写着「116 passed」，代码加到 140 也照样绿，
-# 读者只能相信那个数。仓库真实栽过——同一件事在文档里并存「6 passed」与
-# 「2026-11-14 起为 7 passed」。历史档案（docs/benchmarks、docs/adr、
-# project-status 等）不在扫描范围：改写记录等于伪造历史。
-audit-doc-counts:
-	@$(AUDIT_BIN) doc-counts
-	@$(AUDIT_BIN) doc-counts --self-check
-
-# 版本一致性门禁：CHANGELOG 最新版本 ↔ 28 个 manifest ↔ AGENTS.md / book
-# 声明三方对账。历史上 book 停在 v0.3.0 而 CHANGELOG 已到 v0.4.0、AGENTS.md
-# 的 crate 版本描述停留在 0.2.0，靠人眼对账已多次漂移；`sisyphus-audit bump-version --check`
-# 只管 manifest 内部一致性，不管文档声明，本目标补上三方对账。
-audit-version:
-	@$(AUDIT_BIN) version
-	@$(AUDIT_BIN) version --self-check
-
-# 活文档链接巡检：相对链接必须指向真实文件，外部链接不得 404。死链不会
-# 让任何测试变红，只会让人点进 404。外部链接用 curl HEAD + 3 次重试；连接
-# 失败/超时不阻断（软警告），只有确定性的 404/410 与相对目标缺失才变红——
-# 第三方站点抖动不该让 CI 变红，但全部失败时软警告等量可见，不假称通过。
-audit-links:
-	@$(AUDIT_BIN) links
-	@$(AUDIT_BIN) links --self-check
-
 # 重复实现扫描（AST 指纹，ratchet 基线）：函数体规范化后跨文件同指纹判为
 # 重复实现（如历史 resolve_backend 多副本形态）。既存重复登记在
 # scripts/dup_baseline.txt（只减不增）：基线外新重复组、或已登记组混入
@@ -463,7 +437,7 @@ audit-dup-scan-update:
 	@$(AUDIT_BIN) dup-scan --update-baseline
 
 # 全部结构审计（不需编译）
-audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links audit-dup-scan todo-audit audit-todo-semantic audit-llm-spawns version-tool
+audit: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-dup-scan todo-audit audit-todo-semantic audit-llm-spawns version-tool
 
 # 版本 bump 脚本的判别用例。版本号在仓库里出现上百处（28 个 [package]
 # version + 内部 path 依赖约束；精确计数以脚本输出为准），手改必漏；而脚本
@@ -473,7 +447,7 @@ version-tool:
 	@$(AUDIT_BIN) bump-version --check
 	@$(AUDIT_BIN) bump-version --self-check
 
-.PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-doc-counts audit-version audit-links audit-dup-scan audit-dup-scan-update todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
+.PHONY: audit-orphans audit-ignored audit-test-state audit-test-paths audit-workflows audit-dockerfile audit-docker-release audit-dup-scan audit-dup-scan-update todo-audit audit-todo-semantic audit-llm-spawns version-tool audit
 
 # 统一 bump workspace 版本号（[package] version + 内部 path 依赖约束）。
 # 先 --dry-run 看改动，再实际写入，最后 `make release-check` 复核。

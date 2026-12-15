@@ -3,7 +3,7 @@
 /// TODO 勾选门禁审计：
 /// 1. 每个 `- [x]` 条目引用的证据必须可解析（真实存在、带测试属性、未 #[ignore]）；
 /// 2. 新增勾选项必须附证据或显式豁免；
-/// 3. 基线 ratchet：只减不增。
+/// 3. 无基线严格模式：无证据勾选一律报错。
 ///
 /// 对应 Python 版本的以下功能：
 ///   - `ITEM_RE`, `HEADING_RE`, `TEST_REF_RE`, `MAKE_REF_RE`, `SCRIPT_REF_RE`, `EXEMPT_RE`
@@ -52,8 +52,6 @@ pub struct AuditResult {
     pub stats: AuditStats,
     pub problems: Vec<AuditProblem>,
     pub invalid_evidence: Vec<AuditProblem>,
-    pub stale: Vec<String>,
-    pub checked_texts: HashSet<String>,
 }
 
 /// 统计信息
@@ -63,7 +61,6 @@ pub struct AuditStats {
     pub open: usize,
     pub verified: usize,
     pub exempt: usize,
-    pub grandfathered: usize,
 }
 
 /// 审计问题
@@ -112,11 +109,6 @@ lazy_static::lazy_static! {
     static ref FN_RE_COMPILED: Regex = regex_or_never(FN_RE);
     static ref MAKE_TARGET_RE_COMPILED: Regex = regex_or_never(MAKE_TARGET_RE);
     static ref PHONY_RE_COMPILED: Regex = regex_or_never(PHONY_RE);
-}
-
-/// 规范化文本：折叠空白
-fn normalize(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// 截断字符串到指定长度（用于显示，单位为字节，但必须落在字符边界上）。
@@ -192,38 +184,6 @@ pub fn extract_evidence(text: &str) -> Evidence {
         .and_then(|cap| cap.get(1).map(|m| m.as_str().trim().to_string()));
 
     Evidence { items, exemption }
-}
-
-/// 加载基线文件（每行一个条目，忽略空行和注释）
-pub fn load_baseline(path: &Path) -> AnyResult<BTreeSet<String>> {
-    let mut entries = BTreeSet::new();
-    if !path.exists() {
-        return Ok(entries);
-    }
-    let content = match std::fs::read_to_string(path) {
-        Ok(content) => content,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => {
-            eprintln!(
-                "警告：读取基线文件失败 {}: {e}，本次按空集处理",
-                path.display()
-            );
-            String::new()
-        },
-    };
-    for line in content.lines() {
-        let s = line.trim();
-        if s.is_empty() || s.starts_with('#') {
-            continue;
-        }
-        entries.insert(s.to_string());
-    }
-    Ok(entries)
-}
-
-/// 返回违反「只减不增」的条目（new 中多于 old 的）
-fn ratchet_violations(old: &BTreeSet<String>, new: &BTreeSet<String>) -> Vec<String> {
-    new.difference(old).cloned().collect()
 }
 
 /// Rust 源码索引：按文件名 -> 路径列表，按函数名 -> 元信息列表
@@ -533,26 +493,18 @@ pub fn makefile_targets(root: &Path) -> HashSet<String> {
 }
 
 /// 审计 TODO.md，返回结果。
-pub fn audit(
-    root: &Path,
-    todo_name: Option<&str>,
-    baseline_name: Option<&str>,
-) -> AnyResult<AuditResult> {
+pub fn audit(root: &Path, todo_name: Option<&str>) -> AnyResult<AuditResult> {
     let todo_name = todo_name.unwrap_or("TODO.md");
-    let baseline_name = baseline_name.unwrap_or("scripts/todo_baseline.txt");
     let todo_path = root.join(todo_name);
-    let baseline_path = root.join(baseline_name);
 
     let items = parse_todo(&todo_path)?;
     let targets = makefile_targets(root);
     let index = build_index(root)?;
     let ignored_harnesses = ignored_test_harnesses(root);
-    let baseline = load_baseline(&baseline_path)?;
 
     let mut problems: Vec<AuditProblem> = Vec::new();
     let mut invalid_evidence: Vec<AuditProblem> = Vec::new();
     let mut stats = AuditStats::default();
-    let mut checked_texts: HashSet<String> = HashSet::new();
 
     for item in &items {
         if !item.checked {
@@ -560,8 +512,6 @@ pub fn audit(
             continue;
         }
         stats.checked += 1;
-        let normalized = normalize(&item.text);
-        checked_texts.insert(normalized.clone());
         let evidence = extract_evidence(&item.text);
         let allow_ignored_inline = item.text.contains("--ignored");
 
@@ -618,83 +568,28 @@ pub fn audit(
             continue;
         }
 
-        if baseline.contains(&normalized) {
-            stats.grandfathered += 1;
-            continue;
-        }
-
         problems.push(AuditProblem {
             item: item.clone(),
             errors: vec!["已勾选但没有任何可验证证据：请附 `tests/foo.rs::test_name`".to_string()],
         });
     }
 
-    let stale_set: std::collections::BTreeSet<String> = checked_texts.iter().cloned().collect();
-    let mut stale: Vec<String> = baseline.difference(&stale_set).cloned().collect();
-    stale.sort();
-
     Ok(AuditResult {
         stats,
         problems,
         invalid_evidence,
-        stale,
-        checked_texts,
     })
-}
-
-/// 原子写文本：先在目标同目录写临时文件（进程号加纳秒唯一名），写满后
-/// `rename` 覆盖目标；任一步失败都清理临时文件并上抛错误，目标不被写半截。
-fn write_text_atomically(dest: &Path, text: &str) -> AnyResult<()> {
-    use std::io::Write as _;
-
-    let parent = match dest.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let file_name = dest
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "file".to_string());
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_path = parent.join(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
-
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp_path)?;
-        file.write_all(text.as_bytes())?;
-        file.flush()
-    })();
-    if let Err(e) = write_result {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(e).context(format!("原子写临时文件失败: {}", tmp_path.display()));
-    }
-    if let Err(e) = std::fs::rename(&tmp_path, dest) {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(e).context(format!("原子写目标失败: {}", dest.display()));
-    }
-    Ok(())
 }
 
 /// CLI 入口点：对应 `sisyphus-audit todo` 子命令。
 ///
 /// 返回退出码：0=通过，1=有问题，2=自检失败。
-pub fn audit_todo(
-    todo_path: Option<&Path>,
-    baseline_path: Option<&Path>,
-    strict_stale: bool,
-    update_baseline: bool,
-    self_check: bool,
-    json: bool,
-) -> AnyResult<i32> {
+pub fn audit_todo(todo_path: Option<&Path>, self_check: bool, json: bool) -> AnyResult<i32> {
     let root = std::env::var("AUDIT_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
 
     let todo_name = todo_path.and_then(|p| p.to_str()).unwrap_or("TODO.md");
-    let baseline_name =
-        baseline_path.and_then(|p| p.to_str()).unwrap_or("scripts/todo_baseline.txt");
 
     if self_check {
         let failures = self_check_inner()?;
@@ -707,61 +602,10 @@ pub fn audit_todo(
             }
             Ok(2)
         }
-    } else if update_baseline {
-        let result = audit(&root, Some("TODO.md"), Some("scripts/todo_baseline.txt"))?;
-        if !result.invalid_evidence.is_empty() {
-            eprintln!("❌ 存在无法解析的证据，先修掉再更新基线：");
-            for p in &result.invalid_evidence {
-                let item = &p.item;
-                eprintln!("  TODO.md:{}: {}", item.line, truncate(&item.text, 80));
-                for e in &p.errors {
-                    eprintln!("      {e}");
-                }
-            }
-            return Ok(1);
-        }
-
-        let mut entries: Vec<String> = result.checked_texts.into_iter().collect();
-        entries.sort();
-
-        let baseline = load_baseline(&root.join("scripts/todo_baseline.txt"))?;
-        let added = ratchet_violations(&baseline, &entries.iter().cloned().collect());
-        if !added.is_empty() {
-            eprintln!("❌ ratchet 违规：以下条目是**新增**的无证据勾选，不能登记进基线：");
-            for a in &added {
-                eprintln!("   {a}");
-            }
-            eprintln!(
-                "\n给它们补可验证证据（path.rs::test / make target / scripts/x.py），\
-                或写（无测试：理由）。基线只允许缩小。"
-            );
-            return Ok(1);
-        }
-
-        let header = "\
-# TODO 勾选门禁的历史豁免（sisyphus-audit todo）\n\
-#\n\
-# 落地门禁之前就已勾选、且没有可验证证据的条目。它们不证明任何事，\n\
-# 只是「不追溯」，避免为了过门禁而编造证据。只减不增：新增条目必须\n\
-# 附真实测试名 / make 目标 / 脚本，或写明（无测试：理由）。\n\
-# 重新生成：sisyphus-audit todo --update-baseline\n";
-        let previous = baseline.len();
-        let mut new_baseline: Vec<String> = entries.clone();
-        new_baseline.sort();
-        let new_baseline_text = header.to_string() + "\n" + &new_baseline.join("\n") + "\n";
-        write_text_atomically(&root.join("scripts/todo_baseline.txt"), &new_baseline_text)?;
-        println!(
-            "✅ 已登记 {} 条历史豁免 → scripts/todo_baseline.txt（较上次 {} 条减少 {} 条）",
-            new_baseline.len(),
-            previous,
-            previous.saturating_sub(new_baseline.len())
-        );
-        Ok(0)
     } else {
-        let result = audit(&root, Some(todo_name), Some(baseline_name))?;
+        let result = audit(&root, Some(todo_name))?;
         let stats = result.stats;
         let problems = result.problems;
-        let stale = result.stale;
 
         if json {
             use serde_json::json;
@@ -771,7 +615,6 @@ pub fn audit_todo(
                     "open": stats.open,
                     "verified": stats.verified,
                     "exempt": stats.exempt,
-                    "grandfathered": stats.grandfathered,
                 },
                 "problems": problems
                     .into_iter()
@@ -782,7 +625,6 @@ pub fn audit_todo(
                         "errors": p.errors,
                     }))
                     .collect::<Vec<_>>(),
-                "stale_baseline": stale,
             });
             println!("{}", serde_json::to_string_pretty(&json_output)?);
             return Ok(0);
@@ -790,24 +632,9 @@ pub fn audit_todo(
 
         // 非 JSON 输出：人类可读格式
         println!(
-            "TODO 勾选门禁：{} 条勾选 / {} 条未勾选（可验证 {}、显式豁免 {}、历史基线 {}）",
-            stats.checked, stats.open, stats.verified, stats.exempt, stats.grandfathered
+            "TODO 勾选门禁：{} 条勾选 / {} 条未勾选（可验证 {}、显式豁免 {}）",
+            stats.checked, stats.open, stats.verified, stats.exempt
         );
-        if !stale.is_empty() {
-            let msg = format!(
-                "基线中 {} 条已无对应勾选项（条目被删除或改写过）",
-                stale.len()
-            );
-            if strict_stale {
-                eprintln!("❌ {msg}");
-                for s in &stale {
-                    eprintln!("   {s}");
-                }
-                eprintln!("运行 `sisyphus-audit todo --update-baseline` 缩小基线（只允许减少）。");
-                return Ok(1);
-            }
-            println!("ℹ️  {msg}，可运行 `sisyphus-audit todo --update-baseline` 重新登记");
-        }
 
         if problems.is_empty() {
             println!("✅ 所有勾选项的证据均成立");
@@ -902,17 +729,13 @@ fn test_internal_ok() {},
         ",
     )?;
 
-    let mut run_failures: Vec<String> = Vec::new();
-    let run = |todo: &str, baseline: &str, run_failures: &mut Vec<String>| -> AuditResult {
+    let run_failures: Vec<String> = Vec::new();
+    let run = |todo: &str, run_failures: &mut Vec<String>| -> AuditResult {
         if let Err(e) = std::fs::write(root.join("TODO.md"), todo) {
             run_failures.push(format!("写入测试 TODO 失败: {e}"));
             return AuditResult::default();
         }
-        if let Err(e) = std::fs::write(root.join("scripts").join("todo_baseline.txt"), baseline) {
-            run_failures.push(format!("写入测试基线失败: {e}"));
-            return AuditResult::default();
-        }
-        match audit(root, None, None) {
+        match audit(root, None) {
             Ok(result) => result,
             Err(e) => {
                 run_failures.push(format!("审计测试仓库失败: {e}"));
@@ -922,25 +745,24 @@ fn test_internal_ok() {},
     };
 
     fn expect_clean(
-        run: &dyn Fn(&str, &str, &mut Vec<String>) -> AuditResult,
+        run: &dyn Fn(&str, &mut Vec<String>) -> AuditResult,
         failures: &mut Vec<String>,
         label: &str,
         todo: &str,
-        baseline: &str,
     ) {
-        let r = run(todo, baseline, failures);
+        let r = run(todo, failures);
         if !r.problems.is_empty() {
             failures.push(format!("{label}: 被误判 {:?}", r.problems));
         }
     }
 
     fn expect_blocked(
-        run: &dyn Fn(&str, &str, &mut Vec<String>) -> AuditResult,
+        run: &dyn Fn(&str, &mut Vec<String>) -> AuditResult,
         failures: &mut Vec<String>,
         label: &str,
         todo: &str,
     ) {
-        let r = run(todo, "", failures);
+        let r = run(todo, failures);
         if r.problems.is_empty() {
             failures.push(format!("{label}: 未拦下"));
         }
@@ -951,14 +773,12 @@ fn test_internal_ok() {},
         &mut failures,
         "有效测试引用",
         "- [x] 有测试 `crates/a/tests/foo.rs::real_test`\n",
-        "",
     );
     expect_clean(
         &run,
         &mut failures,
         "跨行属性",
         "- [x] 多行属性 `foo.rs::multiline_attr_test`\n",
-        "",
     );
     expect_blocked(
         &run,
@@ -989,14 +809,12 @@ fn test_internal_ok() {},
         &mut failures,
         "接入 --ignored job 的测试",
         "- [x] harness `foo.rs::ignored_by_harness`\n",
-        "",
     );
     expect_clean(
         &run,
         &mut failures,
         "make 与 script 证据",
         "- [x] 门禁 `make good-target` 与 `scripts/ok.py --self-check`\n",
-        "",
     );
     expect_blocked(
         &run,
@@ -1010,19 +828,17 @@ fn test_internal_ok() {},
         "无证据的新条目",
         "- [x] 光秃秃的勾选\n",
     );
-    expect_clean(
+    expect_blocked(
         &run,
         &mut failures,
-        "基线豁免",
+        "基线豁免已删除：光秃秃勾选",
         "- [x] 光秃秃的勾选\n",
-        "光秃秃的勾选\n",
     );
     expect_clean(
         &run,
         &mut failures,
         "显式豁免",
         "- [x] 纯文档（无测试：只改 markdown）\n",
-        "",
     );
     expect_blocked(
         &run,
@@ -1035,14 +851,12 @@ fn test_internal_ok() {},
         &mut failures,
         "未勾选条目不校验",
         "- [ ] 未来测试 `foo.rs::future_test`\n",
-        "",
     );
     expect_clean(
         &run,
         &mut failures,
         "src 内 test_ 前缀",
         "- [x] 有测试 `crates/a/src/lib.rs::test_internal_ok`\n",
-        "",
     );
     expect_blocked(
         &run,
@@ -1055,33 +869,7 @@ fn test_internal_ok() {},
         &mut failures,
         "文件级回归测试（tests/ 内非 test_ 前缀）",
         "- [x] 有回归 `crates/a/tests/foo.rs::regression_sequence_resumes`\n",
-        "",
     );
-
-    let r = run(
-        "- [x] 有测试 `foo.rs::real_test`\n",
-        "已经删掉的条目\n",
-        &mut run_failures,
-    );
-    if r.stale.is_empty() {
-        failures.push("失效基线条目未被报告".to_string());
-    }
-
-    // ratchet 强制：--update-baseline 只能缩小
-    let violations = ratchet_violations(
-        &BTreeSet::from(["a".to_string(), "b".to_string()]),
-        &BTreeSet::from(["b".to_string(), "c".to_string()]),
-    );
-    if violations != vec!["c".to_string()] {
-        failures.push("ratchet 未拦下新增豁免".to_string());
-    }
-    let violations = ratchet_violations(
-        &BTreeSet::from(["a".to_string(), "b".to_string()]),
-        &BTreeSet::from(["a".to_string()]),
-    );
-    if !violations.is_empty() {
-        failures.push("ratchet 误拦缩小基线".to_string());
-    }
 
     failures.extend(run_failures);
     Ok(failures)
@@ -1090,57 +878,6 @@ fn test_internal_ok() {},
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn assert_no_tmp_residue(dir: &Path) {
-        for entry in std::fs::read_dir(dir).expect("读取目录失败") {
-            let entry = entry.expect("读取目录条目失败");
-            let name = entry.file_name().to_string_lossy().into_owned();
-            assert!(!name.contains(".tmp-"), "残留临时文件: {name}");
-        }
-    }
-
-    #[test]
-    fn atomic_write_roundtrip_and_overwrite_leaves_no_tmp_residue() {
-        let tmp = tempfile::tempdir().expect("创建临时目录失败");
-        let root = tmp.path();
-        let scripts = root.join("scripts");
-        std::fs::create_dir_all(&scripts).expect("创建 scripts 目录失败");
-        let dest = scripts.join("todo_baseline.txt");
-
-        write_text_atomically(&dest, "第一版基线\n").expect("首次原子写失败");
-        assert_eq!(
-            std::fs::read_to_string(&dest).expect("读取首次写入结果失败"),
-            "第一版基线\n"
-        );
-        assert_no_tmp_residue(&scripts);
-
-        write_text_atomically(&dest, "第二版基线\n条目\n").expect("覆盖原子写失败");
-        assert_eq!(
-            std::fs::read_to_string(&dest).expect("读取覆盖写入结果失败"),
-            "第二版基线\n条目\n"
-        );
-        assert_no_tmp_residue(&scripts);
-    }
-
-    #[test]
-    fn atomic_write_failure_cleans_tmp_and_preserves_dest() {
-        let tmp = tempfile::tempdir().expect("创建临时目录失败");
-        let root = tmp.path();
-        let scripts = root.join("scripts");
-        std::fs::create_dir_all(&scripts).expect("创建 scripts 目录失败");
-
-        // 目标是既存目录：临时文件可写、rename 必失败，须清理且保留既存目标。
-        let dest_dir = scripts.join("todo_baseline.txt");
-        std::fs::create_dir_all(&dest_dir).expect("创建目标目录失败");
-        assert!(write_text_atomically(&dest_dir, "不应落盘\n").is_err());
-        assert!(dest_dir.is_dir(), "失败后目标目录应原样保留");
-        assert_no_tmp_residue(&scripts);
-
-        // 父目录不存在：临时文件建不出来，错误上抛且无残留。
-        let missing_dest = root.join("不存在目录").join("todo_baseline.txt");
-        assert!(write_text_atomically(&missing_dest, "不应落盘\n").is_err());
-        assert_no_tmp_residue(root);
-    }
 
     #[test]
     fn parse_todo_missing_and_unreadable_return_empty_without_panic() {
@@ -1169,24 +906,5 @@ mod tests {
         assert_eq!(items[0].text, "已完成事项");
         assert_eq!(items[0].heading, "章节");
         assert!(!items[1].checked);
-    }
-
-    #[test]
-    fn load_baseline_missing_existing_and_unreadable() {
-        let tmp = tempfile::tempdir().expect("创建临时目录失败");
-        let root = tmp.path();
-        // 缺失：空集。
-        let missing = root.join("不存在-baseline.txt");
-        assert!(load_baseline(&missing).expect("缺失基线应回空集").is_empty());
-        // 存在：正常读（忽略空行与注释）。
-        let baseline = root.join("todo_baseline.txt");
-        std::fs::write(&baseline, "# 注释\n条目一\n\n条目二\n").expect("写入基线失败");
-        let entries = load_baseline(&baseline).expect("正常基线读取失败");
-        assert_eq!(entries.len(), 2);
-        assert!(entries.contains("条目一") && entries.contains("条目二"));
-        // 目录冒充：非 NotFound，回空集不 panic。
-        let dir_as_baseline = root.join("假-baseline.txt");
-        std::fs::create_dir_all(&dir_as_baseline).expect("创建冒充目录失败");
-        assert!(load_baseline(&dir_as_baseline).expect("不可读基线应回空集").is_empty());
     }
 }
