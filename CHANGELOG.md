@@ -56,6 +56,7 @@
 ## [Unreleased]
 
 ### Changed
+- **WebUI 拆分十子模块（结构性第十二批，2026-12-15）**：`webui/src/lib.rs`（2344 行）拆为 `webui/src/{state,types,pages,htmx,streams,metrics,api,bridge,router,test_support}.rs`，行为不变。`state` 承载 `AppState` 与 `MetricsCollector`，`types` 收敛全部 API 与 bridge 契约 DTO（含集群只读视图，`api.rs` 内重复块已删除），`pages` 承载整页 HTML 处理器，`htmx` 承载局部片段，`streams` 承载 SSE 与 WebSocket，`metrics` 承载 Prometheus 端点，`api` 承载 JSON API，`bridge` 承载 bridge 客户端辅助（含 DAG 布局与 SVG 渲染），`router` 承载认证中间件与路由组装，`test_support` 收敛共享测试构造；门面以 `pub use` 保持 `app`/`app_with_token`/`app_with_config`/`AppState`/`MetricsCollector` 的 crate 根路径不变。过程中补回切分时落入区间外的 `fetch_cluster_status`/`fetch_control_lease` 并归位错置于 router 测试段的混沌概率用例。验证：`justrust check -p sisyphus-webui`、全目标 clippy、`justrust test -p sisyphus-webui`（32 通过，与拆前一致）、`make ci-quick`、`make check-all` 均全绿；测试标记数拆分前后同为 32（webui 文件集），重复扫描无新增。
 - **SSE 处理器拆分三子模块（结构性第十一批，2026-12-15）**：`crates/sisyphus-bridge/src/http/sse_handlers.rs`（2089 行）拆为 `sse_handlers/{mod,core,broadcast,ops,test_support}.rs`，行为不变。`core` 承载 SSE 流端点、查询参数与过滤语义，`broadcast` 承载发布端点与团队事件转发，`ops` 承载 Prometheus 指标与健康检查，`test_support` 收敛原测试内共享的 `make_test_state` 与 `custom_with_goal`，门面以 `pub use` 保持 `crate::http::sse_handlers::*` 公开路径不变。验证：`justrust check -p sisyphus-bridge`、bridge 全目标 clippy、`justrust test -p sisyphus-bridge --lib sse_handlers`（46 通过，与拆前一致）、`make ci-quick`、`make check-all`、bridge 重型专项 `cargo test -p sisyphus-bridge --no-default-features --lib`（226 通过 / 6 ignored）均全绿；测试标记数拆分前后同为 6184（stash 对比实测），`make audit-dup-scan` 无未登记重复。
 
 ### Added
