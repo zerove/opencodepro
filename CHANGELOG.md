@@ -55,6 +55,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **SSE 处理器拆分三子模块（结构性第十一批，2026-12-15）**：`crates/sisyphus-bridge/src/http/sse_handlers.rs`（2089 行）拆为 `sse_handlers/{mod,core,broadcast,ops,test_support}.rs`，行为不变。`core` 承载 SSE 流端点、查询参数与过滤语义，`broadcast` 承载发布端点与团队事件转发，`ops` 承载 Prometheus 指标与健康检查，`test_support` 收敛原测试内共享的 `make_test_state` 与 `custom_with_goal`，门面以 `pub use` 保持 `crate::http::sse_handlers::*` 公开路径不变。验证：`justrust check -p sisyphus-bridge`、bridge 全目标 clippy、`justrust test -p sisyphus-bridge --lib sse_handlers`（46 通过，与拆前一致）、`make ci-quick`、`make check-all`、bridge 重型专项 `cargo test -p sisyphus-bridge --no-default-features --lib`（226 通过 / 6 ignored）均全绿；测试标记数拆分前后同为 6184（stash 对比实测），`make audit-dup-scan` 无未登记重复。
+
 ### Added
 - **集群 3 节点验证与编排模板**（2026-11-22）：新增 `test_three_node_experience_sync_converges`、`test_three_node_partition_recovery_catches_up`（bridge in-process 3 节点收敛/分区恢复）；新增 `docker-compose.cluster.yml`；`SISYPHUS_CLUSTER_PEERS` 环境变量支持（逗号分隔静态 peer 列表）。
 - **ADR-022 认知循环 v3 问题陈述**（2026-11-22，2026-12-10 追加分阶段决策）：记录 P1-P5（预算分配、反思结构、经验/SOP 语义统一、演进归因、长会话压缩）与约束/候选方向；现已接受经验库词法融合的生产路径与阶段成本可观测的先行顺序，SOP 节点 embedding 编码器、阶段自适应配额及 P2/P4/P5 完整方案保持暂缓，详见 ADR-022 分阶段决策节。
