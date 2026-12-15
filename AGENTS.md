@@ -3,6 +3,8 @@
 **最近更新:** 2026-11-18（初次生成 2026-08-10）
 **技术栈:** Rust 工作区 (28 成员 = crates/ 下 26 个 crate + webui + evals), async (tokio), gRPC (tonic), TUI (ratatui)
 
+> **门禁口径唯一来源**：同目录 `CONSTRAINTS.md`（数字与命令以该文件为准）；流程正本为 `DEVELOPMENT_STANDARD.md` 六步闭环，与全局分级配合见 CONSTRAINTS 第 6 节。
+
 ## 概述
 
 认知引擎的 Rust 实现。核心是 DAG-based 认知循环（predict → execute → reflect → evolve），通过 gRPC bridge 暴露服务，TUI 作为主要客户端。
