@@ -264,8 +264,8 @@ mod cognitive_map_payload_tests {
 }
 
 mod execution_event_tx_tests {
-    use super::super::*;
     use sisyphus_types::ExecutionEvent;
+    use tokio::sync::mpsc;
 
     /// 当前 `execute_goal_handler` / `execute_composite_handler` 的写法：
     /// 只取 `unbounded_channel()` 的 sender，receiver 立即被丢弃。
