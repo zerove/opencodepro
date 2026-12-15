@@ -91,21 +91,6 @@ impl MockSynthesizedGraph {
     }
 }
 
-/// 计算 Jaccard 相似度：|A ∩ B| / |A ∪ B|。空集相似度定义为 1.0。
-#[allow(dead_code)]
-fn jaccard<T: Eq + std::hash::Hash>(a: &HashSet<T>, b: &HashSet<T>) -> f64 {
-    if a.is_empty() && b.is_empty() {
-        return 1.0;
-    }
-    let intersection = a.intersection(b).count();
-    let union = a.union(b).count();
-    if union == 0 {
-        1.0
-    } else {
-        intersection as f64 / union as f64
-    }
-}
-
 #[derive(Debug, Serialize)]
 struct ExecCaseResult {
     id: String,
@@ -366,30 +351,5 @@ mod tests {
             // 链式：edges[i] = (i, i+1) -> edges[i+1] = (i+1, i+2) 必须共享 i+1
             assert_eq!(w[0].1, w[1].0, "non-chained edges: {w:?}");
         }
-    }
-
-    #[test]
-    fn jaccard_equal_sets_is_one() {
-        let mut a = HashSet::new();
-        a.insert(1);
-        a.insert(2);
-        let b = a.clone();
-        assert_eq!(jaccard(&a, &b), 1.0);
-    }
-
-    #[test]
-    fn jaccard_disjoint_is_zero() {
-        let mut a = HashSet::new();
-        a.insert(1);
-        let mut b = HashSet::new();
-        b.insert(2);
-        assert_eq!(jaccard(&a, &b), 0.0);
-    }
-
-    #[test]
-    fn jaccard_empty_is_one() {
-        let a: HashSet<i32> = HashSet::new();
-        let b = HashSet::new();
-        assert_eq!(jaccard(&a, &b), 1.0);
     }
 }

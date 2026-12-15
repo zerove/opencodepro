@@ -21,7 +21,7 @@ ct-core-min = "test -p sisyphus-core --lib --no-default-features"
 ct-tools   = "test -p sisyphus-tools-core -p sisyphus-tools-llm -p sisyphus-tools-scm -p sisyphus-tools-build -p sisyphus-tools-system -p sisyphus-tools-mcp -p sisyphus-tools-llm-tools -p sisyphus-tools-session -p sisyphus-tools-executor -p sisyphus-tools-agent"
 
 # ── 全 workspace 检查/测试（排除 3 个 wasmtime 依赖 crate）
-#     sisyphus-bridge、sisyphus-sandbox、sisyphus-tests 需单独编译
+#     sisyphus-bridge、sisyphus-sandbox、sisyphus-sandboxd、sisyphus-tests 属四重型、按 CONSTRAINTS.md 单独跑，default-members 含 sisyphus-tests 仅决定 cargo 无参默认范围，不改变此排除
 check-all  = "check --workspace --exclude sisyphus-bridge --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests"
 build-all  = "build --workspace --exclude sisyphus-bridge --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests"
 # `-j 1` 不是保险：本机 19.5 GiB 下默认并行链接多个测试二进制会 OOM

@@ -523,22 +523,6 @@ test-bridge-dedicated: $(BRIDGE_DEPS)
 test-control-plane-dedicated:
 	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-bridge --no-default-features --lib quorum_tests -- --ignored --test-threads=1 --nocapture $(if $(FILTER),$(FILTER),)
 
-# ADR-019：生成控制面 mTLS 测试 PKI（rcgen；仅测试用途）
-# 例：make gen-control-plane-test-certs ARGS="--out ./control-plane-certs --node node-1 --node node-2"
-.PHONY: gen-control-plane-test-certs
-gen-control-plane-test-certs:
-	cargo run -p sisyphus-bridge --no-default-features --example gen_control_plane_test_certs -- $(ARGS)
-
-# ADR-019：控制面 mTLS 证据采集流水线（loopback；需本机 bridge 运行，不替代专用 runner 真实网络证据）
-.PHONY: evidence-control-plane-tls
-evidence-control-plane-tls:
-	scripts/run-control-plane-tls-evidence.sh --out ./control-plane-certs --node node-1 --node node-2 --node node-3
-
-# ADR-019：控制面 mTLS N=3 证据采集流水线（loopback / 多节点）
-.PHONY: evidence-control-plane-tls-n3
-evidence-control-plane-tls-n3:
-	scripts/run-control-plane-tls-evidence-n3.sh --out ./control-plane-certs-n3 --node node-1 --node node-2 --node node-3
-
 test-cli-handlers:
 	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-cli --lib
 

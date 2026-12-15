@@ -17,7 +17,7 @@ gRPC bridge service exposing the Sisyphus cognitive engine to external clients (
 ## CONVENTIONS
 - Default address `[::1]:50051`; `Config.bridge_address` overrides
 - Production entry point (CLI connects via bridge, never directly to LLM)
-- Bridge tests excluded from CI workspace (OOM); add `#[ignore = "requires dedicated runner"]`
+- 新增专用用例须注明真实前置，本地可跑者不得保留 ignore
 
 ## COMMANDS
 ```bash

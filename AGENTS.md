@@ -176,7 +176,8 @@ make scan-flaky-sandboxd # sandboxd 集成测试重复扫描（12 个用例，�
 - **`cargo test-all` 不等于完整 workspace 验收**：该 alias 显式
   `--exclude sisyphus-bridge --exclude sisyphus-sandbox --exclude
   sisyphus-sandboxd --exclude sisyphus-tests`（见 `.cargo/config.toml`），
-  这 4 个重型 crate 默认不参与。需单独跑：
+  这 4 个重型 crate 默认不参与。sisyphus-tests 属四重型、按 CONSTRAINTS 单独跑，
+  `default-members` 含它仅决定 cargo 无参默认范围，不改变此排除。需单独跑：
   `cargo test -p sisyphus-tests -p sisyphus-sandbox -p sisyphus-sandboxd -p sisyphus-bridge`
 - Bridge 默认绑定 `[::1]:50051`，有 IPv6→IPv4 自动回退
 - **cargo 的产物名是 target 名（`[[bin]] name`），不是包名**：
