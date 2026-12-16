@@ -134,10 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Cluster peer protocol (TODO 8.3.1 Phase B) ───────────────────────
     // 必须在桥接构造之前完成：内核的经验库要拿到 peer 管理器才能把本地
     // 新增经验广播出去，而内核由 MySisyphusBridge::new 内部构造。
-    let (cluster_runtime, cluster_server_tls): (
-        Option<sisyphus_bridge::bridge_service::ClusterRuntime>,
-        Option<tonic::transport::ServerTlsConfig>,
-    ) = {
+    let cluster_runtime: Option<sisyphus_bridge::bridge_service::ClusterRuntime> = {
         use sisyphus_bridge::peer::PeerManager;
 
         let cfg = match shared_config.read() {
@@ -149,7 +146,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 static_peers = cfg.peers.len(),
                 "Cluster peer protocol disabled (set [cluster].enabled = true to enable)"
             );
-            (None, None)
+            None
         } else {
             let derived = std::env::var("SISYPHUS_CLUSTER_NODE_ID")
                 .ok()
@@ -162,102 +159,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             let peer_ttl = std::time::Duration::from_secs(cfg.peer_ttl_secs);
             let manager = std::sync::Arc::new(PeerManager::new(self_node_id.clone(), peer_ttl));
-            let tls_material = sisyphus_bridge::peer::load_control_plane_tls(&cfg.control_plane);
-            let control_plane_tls_wired = tls_material.wired;
-            if cfg.control_plane.tls_enabled && !tls_material.wired {
-                tracing::error!(
-                    note = %tls_material.note,
-                    "cluster.control_plane.tls_enabled=true but TLS material not wired; refusing to arm control plane (fail-closed)"
-                );
-            }
-            // ADR-019：SubmitControlLease/ProposeControl 鉴权策略（fail-closed）。
-            let auth_mode_ok = match cfg.control_plane.submit_auth_mode.as_str() {
-                "none" => true,
-                "mtls_subject_allowlist" => {
-                    if !cfg.control_plane.tls_enabled || !tls_material.wired {
-                        if cfg.control_plane.enabled {
-                            tracing::error!(
-                                "mtls_subject_allowlist requires wired mTLS; refusing to arm control plane (fail-closed)"
-                            );
-                        }
-                        false
-                    } else if cfg.control_plane.allowed_submit_subjects.is_empty() {
-                        if cfg.control_plane.enabled {
-                            tracing::error!(
-                                "mtls_subject_allowlist requires non-empty allowed_submit_subjects; refusing to arm control plane (fail-closed)"
-                            );
-                        }
-                        false
-                    } else {
-                        true
-                    }
-                },
-                other => {
-                    if cfg.control_plane.enabled {
-                        tracing::error!(mode = %other, "unknown cluster.control_plane.submit_auth_mode; refusing to arm control plane (fail-closed)");
-                    }
-                    false
-                },
-            };
-            let tls_ok = !cfg.control_plane.tls_enabled || tls_material.wired;
-            let control_plane_effectively_armed =
-                cfg.control_plane.enabled && tls_ok && auth_mode_ok;
-            let (control_plane_state, control_plane_coordinator) =
-                if control_plane_effectively_armed {
-                    use sisyphus_bridge::peer::control_plane::{
-                        ControlPlaneCoordinator, ControlPlaneState,
-                    };
-                    if cfg.control_plane.tls_enabled && tls_material.wired {
-                        tracing::warn!(
-                            note = %tls_material.note,
-                            submit_auth_mode = %cfg.control_plane.submit_auth_mode,
-                            "cluster.control_plane mTLS wired (transport); submit_auth_mode={} (controlled environments only, requires ADR-019 dedicated-runner evidence).",
-                            cfg.control_plane.submit_auth_mode
-                        );
-                    } else {
-                        tracing::warn!(
-                        "cluster.control_plane.enabled=true (no TLS/auth enforcement): ADR-019 gate on; production multi-node quorum requires full admission criteria (resolver/member-change/chaos/rollback/TLS/auth evidence)."
-                    );
-                    }
-                    let state = std::sync::Arc::new(ControlPlaneState::new());
-                    let coord =
-                        std::sync::Arc::new(ControlPlaneCoordinator::with_timeouts_and_tls(
-                            manager.clone(),
-                            state.clone(),
-                            std::time::Duration::from_millis(
-                                cfg.control_plane.propose_timeout_ms.max(1),
-                            ),
-                            std::time::Duration::from_millis(
-                                cfg.control_plane.connect_timeout_ms.max(1),
-                            ),
-                            tls_material.client.clone(),
-                        ));
-                    (Some(state), Some(coord))
-                } else {
-                    (None, None)
-                };
             info!(
                 node_id = %self_node_id,
                 cluster = %cfg.cluster_name,
                 peer_ttl_secs = cfg.peer_ttl_secs,
                 static_peers = cfg.peers.len(),
-                control_plane = cfg.control_plane.enabled,
-                control_plane_tls_wired,
-                control_plane_armed = control_plane_state.is_some(),
                 "Cluster peer protocol enabled (peer manager created before kernel)"
             );
-            let server_tls = tls_material.server.clone();
-            (
-                Some(sisyphus_bridge::bridge_service::ClusterRuntime {
-                    peer_manager: manager,
-                    node_id: self_node_id,
-                    cluster_config: cfg,
-                    control_plane_tls_wired,
-                    control_plane_state,
-                    control_plane_coordinator,
-                }),
-                server_tls,
-            )
+            Some(sisyphus_bridge::bridge_service::ClusterRuntime {
+                peer_manager: manager,
+                node_id: self_node_id,
+                cluster_config: cfg,
+            })
         }
     };
 
@@ -363,20 +276,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Start gRPC server ───────────────────────────────────────────────
     // T4.4：鉴权 + trace id 注入（组合拦截器）。
     let auth_interceptor = sisyphus_bridge::trace::AuthTraceInterceptor::new(auth_token);
-    let mut server_builder = tonic::transport::Server::builder();
-    if let Some(tls) = cluster_server_tls {
-        server_builder = server_builder.tls_config(tls).map_err(|e| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                format!("cluster control plane TLS server config failed (fail-closed): {e}"),
-            )
-        })?;
-        info!("gRPC server TLS enabled (cluster control plane mTLS material; applies to shared gRPC port)");
-    }
-    let mut grpc_server = server_builder.add_service(SisyphusBridgeServer::with_interceptor(
-        (*bridge).clone(),
-        auth_interceptor,
-    ));
+    let mut grpc_server = tonic::transport::Server::builder().add_service(
+        SisyphusBridgeServer::with_interceptor((*bridge).clone(), auth_interceptor),
+    );
 
     // Try IPv6 (::1) first; fall back to IPv4 (127.0.0.1) on systems without IPv6 loopback
     let grpc_listener = match tokio::net::TcpListener::bind(grpc_addr).await {
@@ -410,40 +312,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(c) => c.cluster.clone(),
             Err(_) => sisyphus_types::ClusterConfig::default(),
         };
-        // ADR-010：service 挂上经验库；ADR-019：复用 runtime 装配的控制面 state/coordinator（避免双份状态）。
+        // ADR-010：service 挂上经验库（控制面已删除，不再装配协调器）。
         let experience_bank = bridge.experience_bank().clone();
-        let control_plane_service_enabled = cfg.control_plane.enabled
-            && runtime.control_plane_state.is_some()
-            && runtime.control_plane_coordinator.is_some();
-        let service = (if let (Some(cp), Some(coord)) = (
-            runtime.control_plane_state.clone(),
-            runtime.control_plane_coordinator.clone(),
-        ) {
-            ClusterServiceImpl::with_control_plane_coordinator_and_bounds(
-                runtime.peer_manager.clone(),
-                Some(experience_bank.clone()),
-                cp,
-                coord,
-                control_plane_service_enabled,
-                cfg.control_plane.lease_ttl_min_secs,
-                cfg.control_plane.lease_ttl_max_secs,
-            )
-        } else if let Some(cp) = runtime.control_plane_state.clone() {
-            ClusterServiceImpl::with_control_plane(
-                runtime.peer_manager.clone(),
-                Some(experience_bank.clone()),
-                cp,
-                control_plane_service_enabled,
-            )
-        } else {
-            ClusterServiceImpl::with_experience_bank(
-                runtime.peer_manager.clone(),
-                experience_bank.clone(),
-            )
-        })
-        .with_control_plane_auth(
-            cfg.control_plane.submit_auth_mode.clone(),
-            cfg.control_plane.allowed_submit_subjects.clone(),
+        let service = ClusterServiceImpl::with_experience_bank(
+            runtime.peer_manager.clone(),
+            experience_bank.clone(),
         );
         grpc_server = grpc_server.add_service(
             sisyphus_bridge_api::cluster_proto::cluster_server::ClusterServer::new(service),

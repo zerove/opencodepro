@@ -33,33 +33,13 @@ use sisyphus_tools_session::skill::SkillLoader;
 use sisyphus_types::{Config, ExecutorRouter, PluginManagerTrait, ToolExecutor};
 
 use super::{ClusterRuntime, McpServerCatalog, MySisyphusBridge};
-use crate::consensus::ClusterConsensus;
+use crate::consensus::LocalConsensus;
 use crate::strategic_executor::StrategicExecutor;
 use crate::tools::{register_builtin_tools, register_strategic_tools};
 use sisyphus_intel::MetaLearningSynthesizer;
 use tracing::{info, warn};
 
 impl MySisyphusBridge {
-    /// ADR-019：多数派租约协调器（`cluster.control_plane.enabled` 且装配就绪时可用）。
-    /// A=gRPC/内部路径使用；未启用/未就绪时返回 `None`。
-    pub fn control_plane_coordinator(
-        &self,
-    ) -> Option<&Arc<crate::peer::control_plane::ControlPlaneCoordinator>> {
-        self.control_plane_coordinator.as_ref()
-    }
-
-    /// ADR-019：控制面租约状态（门禁装配时可用）。
-    pub fn control_plane_state(
-        &self,
-    ) -> Option<&Arc<crate::peer::control_plane::ControlPlaneState>> {
-        self.control_plane_state.as_ref()
-    }
-
-    /// ADR-019：控制面 TLS/mTLS 是否实际装配。
-    pub fn control_plane_tls_wired(&self) -> bool {
-        self.control_plane_tls_wired
-    }
-
     /// New.
     ///
     /// `cluster` 传入集群运行时（peer 管理器 + 本节点 ID）时，内核的经验库
@@ -535,10 +515,7 @@ impl MySisyphusBridge {
             simulator.clone(),
         ));
 
-        let consensus = Arc::new(ClusterConsensus::new(
-            "node-1".to_string(),
-            vec![], // In production, this would be loaded from config
-        ));
+        let consensus = Arc::new(LocalConsensus);
 
         // 复用上方按 provider 配置构造的嵌入客户端（kernel 当前未消费
         // 该参数，但签名上应传入配置一致的实例而非无条件 Dummy）。
@@ -714,21 +691,9 @@ impl MySisyphusBridge {
             (config.chaos.enabled, config.chaos.default_fault_probability)
         };
 
-        let (
-            peer_manager,
-            cluster_config,
-            control_plane_coordinator,
-            control_plane_state,
-            control_plane_tls_wired,
-        ) = match cluster.as_ref() {
-            Some(rt) => (
-                Some(rt.peer_manager.clone()),
-                rt.cluster_config.clone(),
-                rt.control_plane_coordinator.clone(),
-                rt.control_plane_state.clone(),
-                rt.control_plane_tls_wired,
-            ),
-            None => (None, config_snapshot.cluster.clone(), None, None, false),
+        let (peer_manager, cluster_config) = match cluster.as_ref() {
+            Some(rt) => (Some(rt.peer_manager.clone()), rt.cluster_config.clone()),
+            None => (None, config_snapshot.cluster.clone()),
         };
 
         let bridge = MySisyphusBridge {
@@ -773,9 +738,6 @@ impl MySisyphusBridge {
             strategy_weights,
             peer_manager,
             cluster_config,
-            control_plane_coordinator,
-            control_plane_state,
-            control_plane_tls_wired,
             mcp_catalog: Arc::new(mcp_catalog),
             mcp_executors: Arc::new(mcp_executors),
         };

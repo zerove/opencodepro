@@ -662,88 +662,6 @@ impl DevConfig {
 
 // ── ClusterConfig (TODO 8.3.1) ─────────────────────────────────────────────
 
-/// 控制面（强一致操作）门禁配置（ADR-019，条件触发）。
-///
-/// 默认 `enabled = false`：不启用任何强一致控制面提交路径。即使启用，也仅在满足
-/// ADR-019 准入条件（proposer 装配、故障模型、验证矩阵、回滚）后才可产生实际效果；
-/// 未满足 ADR-019 准入条件前，启用不应被解释为“控制面可用”。
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ClusterControlPlaneConfig {
-    /// 是否启用控制面门禁（默认 false）。
-    #[serde(default)]
-    pub enabled: bool,
-    /// 多数派协调总超时（毫秒）。超时视为不确定，**不判定成功**。
-    #[serde(default = "default_control_plane_propose_timeout_ms")]
-    pub propose_timeout_ms: u64,
-    /// 单次对端连接超时（毫秒）。默认跟随 `propose_timeout_ms` 的安全下限。
-    #[serde(default = "default_control_plane_connect_timeout_ms")]
-    pub connect_timeout_ms: u64,
-    /// 租约 TTL 下限（秒，v1 bounds）。
-    #[serde(default = "default_control_plane_lease_ttl_min_secs")]
-    pub lease_ttl_min_secs: u64,
-    /// 租约 TTL 上限（秒，v1 bounds）。
-    #[serde(default = "default_control_plane_lease_ttl_max_secs")]
-    pub lease_ttl_max_secs: u64,
-    /// TLS/mTLS 接线开关（ADR-019）。`tls_enabled=true` 时 bridge 启动加载 PEM
-    /// （CA + 节点身份 cert/key + `tls_domain_name`），并应用于**共享 gRPC 端口**的
-    /// server TLS 与 coordinator/proposer 的 client mTLS；加载失败/不完整 **fail-closed
-    /// 拒绝装配**。生产启用仍需真实证书与专用 runner 证据。
-    #[serde(default)]
-    pub tls_enabled: bool,
-    #[serde(default)]
-    pub tls_ca_cert_path: String,
-    #[serde(default)]
-    pub tls_client_cert_path: String,
-    #[serde(default)]
-    pub tls_client_key_path: String,
-    #[serde(default)]
-    pub tls_domain_name: String,
-    /// `SubmitControlLease`/`ProposeControl` 鉴权模式：`none`/`mtls_subject_allowlist`（默认 `none`）。
-    /// `mtls_subject_allowlist` 基于 peer 证书 subject（`DNS:`/`URI:`/`CN:`/裸值）**fail-closed**
-    /// 校验；装配要求 wired mTLS + 非空 `allowed_submit_subjects`。未知模式装配时拒绝。
-    #[serde(default = "default_control_plane_submit_auth_mode")]
-    pub submit_auth_mode: String,
-    /// 允许提交控制面写入的主体列表（`mtls_subject_allowlist` 模式必填）。
-    /// 条目格式：`DNS:<name>` / `URI:<uri>` / `CN:<value>` / 裸值（匹配 CN 或 SAN）。
-    #[serde(default)]
-    pub allowed_submit_subjects: Vec<String>,
-}
-
-fn default_control_plane_propose_timeout_ms() -> u64 {
-    2000
-}
-fn default_control_plane_connect_timeout_ms() -> u64 {
-    1000
-}
-fn default_control_plane_lease_ttl_min_secs() -> u64 {
-    1
-}
-fn default_control_plane_lease_ttl_max_secs() -> u64 {
-    3600
-}
-fn default_control_plane_submit_auth_mode() -> String {
-    "none".to_string()
-}
-
-impl Default for ClusterControlPlaneConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            propose_timeout_ms: default_control_plane_propose_timeout_ms(),
-            connect_timeout_ms: default_control_plane_connect_timeout_ms(),
-            lease_ttl_min_secs: default_control_plane_lease_ttl_min_secs(),
-            lease_ttl_max_secs: default_control_plane_lease_ttl_max_secs(),
-            tls_enabled: false,
-            tls_ca_cert_path: String::new(),
-            tls_client_cert_path: String::new(),
-            tls_client_key_path: String::new(),
-            tls_domain_name: String::new(),
-            submit_auth_mode: default_control_plane_submit_auth_mode(),
-            allowed_submit_subjects: Vec::new(),
-        }
-    }
-}
-
 /// Cluster peer protocol configuration (ADR-009 § 1).
 ///
 /// 默认 `enabled = false` 保持单机行为不变；启用后启动 mDNS discovery +
@@ -799,10 +717,6 @@ pub struct ClusterConfig {
     /// [`crate::strategy_weights::select_strategy`]。
     #[serde(default)]
     pub strategy_selection: crate::strategy_weights::StrategySelectionConfig,
-
-    /// 控制面门禁（ADR-019）。默认关闭；未满足准入条件时不得启用生产提交路径。
-    #[serde(default)]
-    pub control_plane: ClusterControlPlaneConfig,
 }
 
 fn default_cluster_name() -> String {
@@ -838,7 +752,6 @@ impl Default for ClusterConfig {
             strategy_sync_interval_secs: default_strategy_sync_interval_secs(),
             federated: crate::experience::FederatedAggregatorConfig::default(),
             strategy_selection: crate::strategy_weights::StrategySelectionConfig::default(),
-            control_plane: ClusterControlPlaneConfig::default(),
         }
     }
 }

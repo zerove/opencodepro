@@ -366,25 +366,6 @@ quality = clamp(
 被拒绝的经验会记 `warn` 日志并携带 `quality` / `min_quality_score`，不会静默丢弃。
 参数在启动时装配，热重载不改变已启动的同步处理器。
 
-### `[cluster.control_plane]` 字段（ADR-019，条件触发）
-
-强一致控制面门禁。**默认关闭**；未满足 ADR-019 准入条件（语义/分工、proposer 装配、
-故障模型、可观测、验证矩阵、回滚、专用运行器证据）时不得启用生产提交路径。
-`enabled=true` 不代表控制面生产可用；v1 语义为多数派 ack + `request_id` 幂等 +
-fencing/TTL，**超时/不确定=错误，不判定成功**（非 Raft 线性一致）。
-
-| 字段 | 环境变量 | 类型 | 默认 |
-|------|----------|------|------|
-| `enabled` | `SISYPHUS_CLUSTER_CONTROL_PLANE_ENABLED` | bool | **false** |
-| `propose_timeout_ms` | `SISYPHUS_CLUSTER_CONTROL_PLANE_PROPOSE_TIMEOUT_MS` | u64（毫秒） | 2000 |
-| `connect_timeout_ms` | `SISYPHUS_CLUSTER_CONTROL_PLANE_CONNECT_TIMEOUT_MS` | u64（毫秒） | 1000 |
-| `lease_ttl_min_secs` | `SISYPHUS_CLUSTER_CONTROL_PLANE_LEASE_TTL_MIN_SECS` | u64（秒） | 1 |
-| `lease_ttl_max_secs` | `SISYPHUS_CLUSTER_CONTROL_PLANE_LEASE_TTL_MAX_SECS` | u64（秒） | 3600 |
-| `tls_enabled` | `SISYPHUS_CLUSTER_CONTROL_PLANE_TLS_ENABLED` | bool | **false**（tonic TLS 已接线；启用时加载 PEM，失败/不完整 **fail-closed 拒绝装配**；wired 时影响共享 gRPC 端口） |
-| `tls_ca_cert_path` / `tls_client_cert_path` / `tls_client_key_path` / `tls_domain_name` | 对应 `SISYPHUS_CLUSTER_CONTROL_PLANE_TLS_*` | string | 空（PEM 路径/域名；节点身份用于 server+client mTLS） |
-| `submit_auth_mode` | `SISYPHUS_CLUSTER_CONTROL_PLANE_SUBMIT_AUTH_MODE` | string（`none`/`mtls_subject_allowlist`） | `none`；`mtls_subject_allowlist` 基于 peer 证书 subject（`DNS:`/`URI:`/`CN:`/裸值）**fail-closed** 校验，装配要求 wired mTLS + 非空 allowlist |
-| `allowed_submit_subjects` | — | string[] | `[]`（allowlist 模式必填；空则拒绝装配/拒绝请求） |
-
 ### `[dev]` 字段
 
 开发闭环（`sisyphus dev` / TUI `/dev`）默认客观验收闸门配置。CLI 显式参数与 TUI UI 输入优先于此处默认值；环境变量通过 `apply_env_overrides()` 覆盖同名字段。

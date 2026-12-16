@@ -1,4 +1,4 @@
-//! 集群状态与控制面租约只读处理器。
+//! 集群状态与（已删除的）控制面租约只读处理器。
 
 use super::super::types::*;
 use axum::{
@@ -8,74 +8,25 @@ use axum::{
     Json,
 };
 
-/// ADR-019 只读：查询控制面租约（不改变状态）。与 gRPC `GetControlLease` 语义对齐。
+/// 控制面已删除：租约只读查询恒返回 DISABLED 空状态（不编造分布式语义）。
 pub(crate) async fn cluster_control_lease_get_handler(
-    State(state): State<RestApiState>,
+    State(_state): State<RestApiState>,
     Path(key): Path<String>,
 ) -> impl IntoResponse {
-    let enabled = state.bridge.cluster_config().control_plane.enabled;
-    if !enabled {
-        return (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "found": false,
-                "key": key,
-                "owner": "",
-                "generation": 0,
-                "expires_at_unix_ms": 0,
-                "last_request_id": "",
-                "status_code": "DISABLED",
-                "status_message": "cluster.control_plane.enabled is false (ADR-019 gate)",
-            })),
-        )
-            .into_response();
-    }
-    match state.bridge.control_plane_state() {
-        Some(cp) => match cp.get(&key) {
-            Some(lease) => (
-                StatusCode::OK,
-                Json(serde_json::json!({
-                    "found": true,
-                    "key": lease.key,
-                    "owner": lease.owner,
-                    "generation": lease.generation,
-                    "expires_at_unix_ms": lease.expires_at_unix_ms,
-                    "last_request_id": lease.last_request_id,
-                    "status_code": "OK",
-                    "status_message": "",
-                })),
-            )
-                .into_response(),
-            None => (
-                StatusCode::OK,
-                Json(serde_json::json!({
-                    "found": false,
-                    "key": key,
-                    "owner": "",
-                    "generation": 0,
-                    "expires_at_unix_ms": 0,
-                    "last_request_id": "",
-                    "status_code": "NOT_FOUND",
-                    "status_message": "lease not found or expired",
-                })),
-            )
-                .into_response(),
-        },
-        None => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "found": false,
-                "key": key,
-                "owner": "",
-                "generation": 0,
-                "expires_at_unix_ms": 0,
-                "last_request_id": "",
-                "status_code": "UNAVAILABLE",
-                "status_message": "control plane state not configured",
-            })),
-        )
-            .into_response(),
-    }
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "found": false,
+            "key": key,
+            "owner": "",
+            "generation": 0,
+            "expires_at_unix_ms": 0,
+            "last_request_id": "",
+            "status_code": "DISABLED",
+            "status_message": "control plane removed (single-node)",
+        })),
+    )
+        .into_response()
 }
 
 pub(crate) async fn cluster_status_handler(State(state): State<RestApiState>) -> impl IntoResponse {
@@ -137,7 +88,7 @@ pub(crate) async fn cluster_status_handler(State(state): State<RestApiState>) ->
         ),
     };
 
-    // Consensus trait view（async）；生产装配为字典序 leader / proposer 可能为 None。
+    // Consensus trait view（async）；单机装配为 LocalConsensus（恒为 leader）。
     let consensus_leader = state.bridge.consensus.get_leader().await;
     let consensus_is_leader = state.bridge.consensus.is_leader().await;
 
@@ -150,52 +101,24 @@ pub(crate) async fn cluster_status_handler(State(state): State<RestApiState>) ->
             "join_timeout_secs": cluster_cfg.join_timeout_secs,
             "strategy_sync_interval_secs": cluster_cfg.strategy_sync_interval_secs,
             "static_peers": cluster_cfg.peers,
-            "control_plane_enabled": cluster_cfg.control_plane.enabled,
-            "control_plane": {
-                "enabled": cluster_cfg.control_plane.enabled,
-                "propose_timeout_ms": cluster_cfg.control_plane.propose_timeout_ms,
-                "connect_timeout_ms": cluster_cfg.control_plane.connect_timeout_ms,
-                "lease_ttl_min_secs": cluster_cfg.control_plane.lease_ttl_min_secs,
-                "lease_ttl_max_secs": cluster_cfg.control_plane.lease_ttl_max_secs,
+            "control_plane_enabled": false,
+        },
+        // 控制面已删除：恒呈未装配空状态（不编造分布式语义）。
+        "control_plane": serde_json::json!({
+            "configured": false,
+            "coordinator_configured": false,
+            "security": {
+                "tls_enabled_config": false,
+                "tls_wired": false,
+                "submit_auth_mode_config": "none",
+                "submit_auth_enforced": false,
+                "app_layer_submit_auth_enforced": false,
+                "effective_armed": false,
+                "allowed_submit_subjects_count": 0,
+                "note": "control plane removed (single-node)",
             },
-        },
-        "control_plane": match state.bridge.control_plane_state() {
-            Some(s) => {
-                let mode = &cluster_cfg.control_plane.submit_auth_mode;
-                let tls_wired = state.bridge.control_plane_tls_wired();
-                let app_enforced = mode == "mtls_subject_allowlist" && tls_wired;
-                serde_json::json!({
-                    "configured": true,
-                    "coordinator_configured": state.bridge.control_plane_coordinator().is_some(),
-                    "security": {
-                        "tls_enabled_config": cluster_cfg.control_plane.tls_enabled,
-                        "tls_wired": tls_wired,
-                        "submit_auth_mode_config": mode,
-                        "submit_auth_enforced": app_enforced,
-                        "app_layer_submit_auth_enforced": app_enforced,
-                        "effective_armed": true,
-                        "allowed_submit_subjects_count": cluster_cfg.control_plane.allowed_submit_subjects.len(),
-                        "note": "ADR-019: tls_wired/effective_armed reflect runtime. mtls_subject_allowlist enforces peer cert subject (DNS/URI/CN, fail-closed) when armed+wired; requires correct allowlist+real certs+dedicated-runner evidence. REST 写入/调度器未接入.",
-                    },
-                    "stats": s.stats_snapshot(),
-                })
-            }
-            None => serde_json::json!({
-                "configured": false,
-                "coordinator_configured": false,
-                "security": {
-                    "tls_enabled_config": cluster_cfg.control_plane.tls_enabled,
-                    "tls_wired": state.bridge.control_plane_tls_wired(),
-                    "submit_auth_mode_config": cluster_cfg.control_plane.submit_auth_mode,
-                    "submit_auth_enforced": false,
-                    "app_layer_submit_auth_enforced": false,
-                    "effective_armed": false,
-                    "allowed_submit_subjects_count": cluster_cfg.control_plane.allowed_submit_subjects.len(),
-                    "note": "ADR-019: control plane not armed (disabled or fail-closed). mtls_subject_allowlist requires wired mTLS + non-empty allowed_submit_subjects; unknown modes refuse. Production requires evidence.",
-                },
-                "stats": null,
-            }),
-        },
+            "stats": null,
+        }),
         "peer_manager": peer_view,
         "consensus": {
             "leader_id": consensus_leader,

@@ -3,7 +3,7 @@
 //! 设计要点：
 //! - 纯函数 `decide_cluster_event` + 状态 `apply_event`：可独立测试
 //! - Peer 列表用 `parking_lot::RwLock<BTreeMap>` 保护（按 node_id 排序，便于确定 leader）
-//! - Leader = 字典序最小的 node_id（与现有 `ClusterConsensus` 一致）
+//! - Leader = 字典序最小的 node_id（与已删除的旧 `ClusterConsensus` 选举规则一致）
 //! - 事件通过 `tokio::sync::broadcast` 广播给订阅者
 //!
 //! ClusterEvent 与 sisyphus.cluster.ClusterEvent (proto) 1:1 对应，

@@ -6,8 +6,8 @@
 //!
 //! ## 为什么用 `StateProposal` 而不是 `Consensus::propose`
 //!
-//! `ClusterConsensus::propose` 只有在注入了 `PeerProposer` 时才真正发送，
-//! 生产装配里 `ClusterConsensus::new("node-1", vec![])` 的 proposer 是 `None`，
+//! `Consensus::propose`（旧 `ClusterConsensus`，控制面删除后已移除）只有在注入了
+//! peer proposer 时才真正发送，旧生产装配的 proposer 是 `None`，
 //! 于是 `propose()` 只写一行日志。用它会得到一个「代码看着在同步、日志看着在
 //! 同步、数据永远不到」的路径。
 //!

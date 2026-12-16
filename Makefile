@@ -511,17 +511,11 @@ smoke-bridge-record:
 #
 #   注意：`--include-ignored` 对 `--test bridge_integration_test` 是空操作——
 #   该文件已无 `#[ignore]`（335/378 行只是注释在讲历史）。真正需要专用运行器
-#   的是 lib 里的 6 条：sandboxd_client 的 3 条（要拉起本地 sandboxd 进程）
-#   与 peer/control_plane 的 3 条（ADR-019 要真实端口与时序）。所以这里跑
-#   `--lib`；控制面那 3 条另有更窄的 `test-control-plane-dedicated`。
+#   的是 lib 里的 sandboxd_client 的 3 条（要拉起本地 sandboxd 进程）。
+#   所以这里跑 `--lib`。
 
 test-bridge-dedicated: $(BRIDGE_DEPS)
 	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-bridge --no-default-features --lib -- --include-ignored --test-threads=1 $(if $(FILTER),$(FILTER) --exact,)
-
-# ADR-019 控制面专用运行器矩阵（in-process gRPC + 本地端口/时序；见 docs/benchmarks/control-plane-dedicated-runner-evidence-*.md）
-.PHONY: test-control-plane-dedicated
-test-control-plane-dedicated:
-	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-bridge --no-default-features --lib quorum_tests -- --ignored --test-threads=1 --nocapture $(if $(FILTER),$(FILTER),)
 
 test-cli-handlers:
 	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-cli --lib

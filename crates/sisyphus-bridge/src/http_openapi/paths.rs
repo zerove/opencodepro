@@ -829,7 +829,7 @@ pub(super) fn paths_chunk_3() -> serde_json::Value {
             "/api/cluster/status": {
                 "get": {
                     "summary": "Get cluster coordination status",
-                    "description": "Read-only snapshot of cluster coordination state: config (enabled/name/peer TTL/strategy sync interval, control plane config), peer manager view (self/leader/size, state_proposal_broadcasts, experience_sync counters incl. reject breakdown), control_plane runtime stats, consensus trait view (leader/is_leader), and peer list with last_seen age. Does not change propagation, merge, or decision paths.",
+                    "description": "Read-only snapshot of cluster coordination state: config (enabled/name/peer TTL/strategy sync interval; control plane removed, always unconfigured), peer manager view (self/leader/size, state_proposal_broadcasts, experience_sync counters incl. reject breakdown), control_plane empty status, consensus trait view (leader/is_leader), and peer list with last_seen age. Does not change propagation, merge, or decision paths.",
                     "operationId": "getClusterStatus",
                     "responses": {
                         "200": {"description": "Cluster coordination status", "content": {"application/json": {"schema": {"type": "object", "description": "enabled, cluster_name, config, control_plane, peer_manager (incl. experience_sync), consensus, peers"}}}},
@@ -840,8 +840,8 @@ pub(super) fn paths_chunk_3() -> serde_json::Value {
             },
             "/api/cluster/control/leases/{key}": {
                 "get": {
-                    "summary": "Get control-plane lease (ADR-019, read-only)",
-                    "description": "Read-only lease query aligned with gRPC GetControlLease. Does not change state. Returns status_code OK/NOT_FOUND/DISABLED/UNAVAILABLE; DISABLED when cluster.control_plane.enabled=false. Used for uncertain submission verification (retry with same request_id, then query).",
+                    "summary": "Get control-plane lease (removed; read-only, always DISABLED)",
+                    "description": "Control plane removed (single-node). Read-only lease query always returns status_code DISABLED with empty fields; does not change state.",
                     "operationId": "getControlLease",
                     "parameters": [{"name": "key", "in": "path", "required": true, "schema": {"type": "string"}}],
                     "responses": {

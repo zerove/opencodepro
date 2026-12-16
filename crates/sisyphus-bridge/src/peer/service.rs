@@ -11,15 +11,13 @@
 use crate::peer::anti_entropy;
 use crate::peer::manager::{PeerInfo, PeerManager};
 use sisyphus_bridge_api::cluster_proto::{
-    cluster_server::Cluster, ClusterEvent as ProtoEvent, ControlLeaseResponse,
-    ControlProposeRequest, ControlProposeResponse, GetControlLeaseRequest, GetControlLeaseResponse,
-    JoinRequest, JoinResponse, PeerInfo as ProtoPeerInfo,
+    cluster_server::Cluster, ClusterEvent as ProtoEvent, JoinRequest, JoinResponse,
+    PeerInfo as ProtoPeerInfo,
 };
 use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio_stream::{wrappers::UnboundedReceiverStream, Stream, StreamExt};
-use tonic::transport::server::{TcpConnectInfo, TlsConnectInfo};
 use tonic::{Request, Response, Status};
 
 pub use crate::peer::join_gate::JoinGateHandle;
@@ -89,19 +87,6 @@ pub struct ClusterServiceImpl {
     /// 存在理由与 `sync_requests_seen` 相同：它把「对端拉我」与「我拉对端」区分
     /// 开，测试才能断言反向拉取真的在跑，而不是只看数据是否到位。
     outbound_sync_requests: Arc<std::sync::atomic::AtomicU64>,
-    /// ADR-019：控制面状态（租约/幂等）。`None` = 未装配（拒绝控制提案）。
-    control_plane: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-    /// ADR-019：控制面门禁（默认 false）。与 `ClusterConfig.control_plane.enabled` 对齐。
-    control_plane_enabled: bool,
-    /// ADR-019：租约多数派协调器（用于 `SubmitControlLease`）。
-    control_plane_coordinator: Option<Arc<crate::peer::control_plane::ControlPlaneCoordinator>>,
-    /// ADR-019：租约 TTL bounds（v1，来自 `[cluster.control_plane]` 配置）。
-    lease_ttl_min_secs: u64,
-    lease_ttl_max_secs: u64,
-    /// ADR-019：控制面鉴权模式（`none`/`mtls_subject_allowlist`）。
-    control_plane_auth_mode: String,
-    /// ADR-019：`mtls_subject_allowlist` 允许主体。
-    control_plane_allowed_subjects: Vec<String>,
 }
 
 impl ClusterServiceImpl {
@@ -123,52 +108,6 @@ impl ClusterServiceImpl {
         manager: Arc<PeerManager>,
         experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
     ) -> Self {
-        Self::with_gate_and_control(manager, experience_bank, None, false)
-    }
-
-    fn with_gate_and_control(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-        control_plane_enabled: bool,
-    ) -> Self {
-        Self::with_gate_control_and_coordinator(
-            manager,
-            experience_bank,
-            control_plane,
-            control_plane_enabled,
-            None,
-        )
-    }
-
-    fn with_gate_control_and_coordinator(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-        control_plane_enabled: bool,
-        control_plane_coordinator: Option<Arc<crate::peer::control_plane::ControlPlaneCoordinator>>,
-    ) -> Self {
-        Self::with_gate_control_coordinator_and_bounds(
-            manager,
-            experience_bank,
-            control_plane,
-            control_plane_enabled,
-            control_plane_coordinator,
-            1,
-            3600,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn with_gate_control_coordinator_and_bounds(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-        control_plane_enabled: bool,
-        control_plane_coordinator: Option<Arc<crate::peer::control_plane::ControlPlaneCoordinator>>,
-        lease_ttl_min_secs: u64,
-        lease_ttl_max_secs: u64,
-    ) -> Self {
         // ADR-013：生产路径闸门恒开，因此 Join 不受任何额外延迟影响。
         Self {
             manager,
@@ -183,70 +122,7 @@ impl ClusterServiceImpl {
             // 生产构造不启用断流钩子：每条消息都不该为测试设施付费。
             break_hook_enabled: false,
             outbound_sync_requests: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            control_plane,
-            control_plane_enabled,
-            control_plane_coordinator,
-            lease_ttl_min_secs,
-            lease_ttl_max_secs,
-            control_plane_auth_mode: "none".to_string(),
-            control_plane_allowed_subjects: Vec::new(),
         }
-    }
-
-    /// ADR-019：装配控制面（门禁 + 状态）。默认仍应保持 `enabled=false` 除非显式配置且满足准入条件。
-    pub fn with_control_plane(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Arc<crate::peer::control_plane::ControlPlaneState>,
-        control_plane_enabled: bool,
-    ) -> Self {
-        Self::with_gate_control_and_coordinator(
-            manager,
-            experience_bank,
-            Some(control_plane),
-            control_plane_enabled,
-            None,
-        )
-    }
-
-    /// ADR-019：装配控制面 + 租约协调器（`SubmitControlLease` 多数派提交入口）。
-    pub fn with_control_plane_coordinator(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Arc<crate::peer::control_plane::ControlPlaneState>,
-        coordinator: Arc<crate::peer::control_plane::ControlPlaneCoordinator>,
-        control_plane_enabled: bool,
-    ) -> Self {
-        Self::with_control_plane_coordinator_and_bounds(
-            manager,
-            experience_bank,
-            control_plane,
-            coordinator,
-            control_plane_enabled,
-            1,
-            3600,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn with_control_plane_coordinator_and_bounds(
-        manager: Arc<PeerManager>,
-        experience_bank: Option<Arc<sisyphus_mem::experience_bank::VectorExperienceBank>>,
-        control_plane: Arc<crate::peer::control_plane::ControlPlaneState>,
-        coordinator: Arc<crate::peer::control_plane::ControlPlaneCoordinator>,
-        control_plane_enabled: bool,
-        lease_ttl_min_secs: u64,
-        lease_ttl_max_secs: u64,
-    ) -> Self {
-        Self::with_gate_control_coordinator_and_bounds(
-            manager,
-            experience_bank,
-            Some(control_plane),
-            control_plane_enabled,
-            Some(coordinator),
-            lease_ttl_min_secs,
-            lease_ttl_max_secs,
-        )
     }
 
     /// ADR-013：构造一个**闸门关闭**的服务（Join 会一直挂起）。
@@ -275,13 +151,6 @@ impl ClusterServiceImpl {
             // 只有测试构造启用断流钩子。
             break_hook_enabled: true,
             outbound_sync_requests: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            control_plane: None,
-            control_plane_enabled: false,
-            control_plane_coordinator: None,
-            lease_ttl_min_secs: 1,
-            lease_ttl_max_secs: 3600,
-            control_plane_auth_mode: "none".to_string(),
-            control_plane_allowed_subjects: Vec::new(),
         };
         let handle = JoinGateHandle::new(
             Arc::clone(&service.join_admit),
@@ -313,62 +182,6 @@ impl ClusterServiceImpl {
     /// 悄悄回退了——而功能测试不会发现，因为断流能力本来就是测试在用。
     pub fn break_hook_enabled(&self) -> bool {
         self.break_hook_enabled
-    }
-    /// ADR-019：配置控制面鉴权（builder；保持构造签名兼容）。
-    pub fn with_control_plane_auth(
-        mut self,
-        mode: impl Into<String>,
-        allowed_subjects: Vec<String>,
-    ) -> Self {
-        self.control_plane_auth_mode = mode.into();
-        self.control_plane_allowed_subjects = allowed_subjects;
-        self
-    }
-
-    /// ADR-019：mTLS peer subject allowlist（fail-closed）。
-    fn enforce_control_plane_auth<T>(&self, request: &Request<T>) -> Result<(), Status> {
-        match self.control_plane_auth_mode.as_str() {
-            "none" => Ok(()),
-            "mtls_subject_allowlist" => {
-                let tls = request.extensions().get::<TlsConnectInfo<TcpConnectInfo>>();
-                let Some(tls) = tls else {
-                    tracing::warn!(
-                        "control plane auth: mtls_subject_allowlist but no TLS peer info (fail-closed)"
-                    );
-                    return Err(Status::permission_denied(
-                        "mtls_subject_allowlist: missing TLS peer info (ADR-019 fail-closed)",
-                    ));
-                };
-                let Some(certs) = tls.peer_certs() else {
-                    tracing::warn!(
-                        "control plane auth: mtls_subject_allowlist but no peer certs (fail-closed)"
-                    );
-                    return Err(Status::permission_denied(
-                        "mtls_subject_allowlist: missing peer certificate (ADR-019 fail-closed)",
-                    ));
-                };
-                let ders: Vec<Vec<u8>> = certs.iter().map(|c| c.as_ref().to_vec()).collect();
-                if crate::peer::tls::verify_peer_subject_allowlist(
-                    &ders,
-                    &self.control_plane_allowed_subjects,
-                ) {
-                    Ok(())
-                } else {
-                    tracing::warn!(
-                        "control plane auth: peer subject not in allowed_submit_subjects (fail-closed)"
-                    );
-                    Err(Status::permission_denied(
-                        "mtls_subject_allowlist: peer subject not allowed (ADR-019 fail-closed)",
-                    ))
-                }
-            },
-            other => {
-                tracing::error!(mode = %other, "control plane auth: unknown mode (fail-closed)");
-                Err(Status::permission_denied(
-                    "control plane auth: unknown mode (fail-closed)",
-                ))
-            },
-        }
     }
 }
 
@@ -628,172 +441,6 @@ impl Cluster for ClusterServiceImpl {
             Box::pin(raw.map(Ok))
         };
         Ok(Response::new(pinned))
-    }
-    async fn propose_control(
-        &self,
-        request: Request<ControlProposeRequest>,
-    ) -> Result<Response<ControlProposeResponse>, Status> {
-        // ADR-019 fail-closed：`none` 放行；`mtls_subject_allowlist` 校验 peer 证书主体；
-        // 其余未知模式一律拒绝（不得因绕过 main.rs 装配检查而静默放行）。
-        self.enforce_control_plane_auth(&request)?;
-        let req = request.into_inner();
-        if !self.control_plane_enabled {
-            if let Some(s) = &self.control_plane {
-                s.record_disabled();
-            }
-            return Ok(Response::new(ControlProposeResponse {
-                accepted: false,
-                applied_generation: 0,
-                current_generation: 0,
-                error_code: "DISABLED".to_string(),
-                error_message: "cluster.control_plane.enabled is false (ADR-019 gate)".to_string(),
-                idempotent_replay: false,
-            }));
-        }
-        let Some(state) = &self.control_plane else {
-            return Ok(Response::new(ControlProposeResponse {
-                accepted: false,
-                applied_generation: 0,
-                current_generation: 0,
-                error_code: "UNAVAILABLE".to_string(),
-                error_message: "control plane state not configured".to_string(),
-                idempotent_replay: false,
-            }));
-        };
-        let d = state.apply(
-            &req.request_id,
-            &req.key,
-            &req.operation,
-            &req.payload_json,
-            req.expected_generation,
-            self.lease_ttl_min_secs,
-            self.lease_ttl_max_secs,
-        );
-        Ok(Response::new(ControlProposeResponse {
-            accepted: d.accepted,
-            applied_generation: d.applied_generation,
-            current_generation: d.current_generation,
-            error_code: d.error_code,
-            error_message: d.error_message,
-            idempotent_replay: d.idempotent_replay,
-        }))
-    }
-
-    async fn submit_control_lease(
-        &self,
-        request: Request<ControlProposeRequest>,
-    ) -> Result<Response<ControlLeaseResponse>, Status> {
-        // ADR-019 fail-closed：`none` 放行；`mtls_subject_allowlist` 校验 peer 证书主体；
-        // 其余未知模式一律拒绝（不得因绕过 main.rs 装配检查而静默放行）。
-        self.enforce_control_plane_auth(&request)?;
-        let req = request.into_inner();
-        if !self.control_plane_enabled {
-            if let Some(s) = &self.control_plane {
-                s.record_disabled();
-            }
-            return Ok(Response::new(ControlLeaseResponse {
-                accepted: false,
-                applied_generation: 0,
-                current_generation: 0,
-                error_code: "DISABLED".to_string(),
-                error_message: "cluster.control_plane.enabled is false (ADR-019 gate)".to_string(),
-                idempotent_replay: false,
-                accepts: 0,
-                cluster_size: 0,
-                uncertain: false,
-            }));
-        }
-        let Some(coord) = &self.control_plane_coordinator else {
-            if let Some(s) = &self.control_plane {
-                s.record_unavailable();
-            }
-            return Ok(Response::new(ControlLeaseResponse {
-                accepted: false,
-                applied_generation: 0,
-                current_generation: 0,
-                error_code: "UNAVAILABLE".to_string(),
-                error_message: "control plane coordinator not configured".to_string(),
-                idempotent_replay: false,
-                accepts: 0,
-                cluster_size: 0,
-                uncertain: false,
-            }));
-        };
-        let out = coord
-            .propose_lease(
-                &req.request_id,
-                &req.key,
-                &req.operation,
-                &req.payload_json,
-                req.expected_generation,
-                self.lease_ttl_min_secs,
-                self.lease_ttl_max_secs,
-            )
-            .await;
-        Ok(Response::new(ControlLeaseResponse {
-            accepted: out.decision.accepted,
-            applied_generation: out.decision.applied_generation,
-            current_generation: out.decision.current_generation,
-            error_code: out.decision.error_code,
-            error_message: out.decision.error_message,
-            idempotent_replay: out.decision.idempotent_replay,
-            accepts: out.accepts as u32,
-            cluster_size: out.cluster_size as u32,
-            uncertain: out.uncertain,
-        }))
-    }
-
-    async fn get_control_lease(
-        &self,
-        request: Request<GetControlLeaseRequest>,
-    ) -> Result<Response<GetControlLeaseResponse>, Status> {
-        let req = request.into_inner();
-        if !self.control_plane_enabled {
-            return Ok(Response::new(GetControlLeaseResponse {
-                found: false,
-                key: req.key,
-                owner: String::new(),
-                generation: 0,
-                expires_at_unix_ms: 0,
-                last_request_id: String::new(),
-                status_code: "DISABLED".to_string(),
-                status_message: "cluster.control_plane.enabled is false (ADR-019 gate)".to_string(),
-            }));
-        }
-        let Some(state) = &self.control_plane else {
-            return Ok(Response::new(GetControlLeaseResponse {
-                found: false,
-                key: req.key,
-                owner: String::new(),
-                generation: 0,
-                expires_at_unix_ms: 0,
-                last_request_id: String::new(),
-                status_code: "UNAVAILABLE".to_string(),
-                status_message: "control plane state not configured".to_string(),
-            }));
-        };
-        match state.get(&req.key) {
-            Some(lease) => Ok(Response::new(GetControlLeaseResponse {
-                found: true,
-                key: lease.key,
-                owner: lease.owner,
-                generation: lease.generation,
-                expires_at_unix_ms: lease.expires_at_unix_ms,
-                last_request_id: lease.last_request_id,
-                status_code: "OK".to_string(),
-                status_message: String::new(),
-            })),
-            None => Ok(Response::new(GetControlLeaseResponse {
-                found: false,
-                key: req.key,
-                owner: String::new(),
-                generation: 0,
-                expires_at_unix_ms: 0,
-                last_request_id: String::new(),
-                status_code: "NOT_FOUND".to_string(),
-                status_message: "lease not found or expired".to_string(),
-            })),
-        }
     }
 }
 

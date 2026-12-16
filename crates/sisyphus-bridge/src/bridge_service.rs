@@ -85,11 +85,6 @@ pub struct MySisyphusBridge {
     pub(crate) peer_manager: Option<Arc<crate::peer::PeerManager>>,
     /// 集群配置快照（只读，用于状态端点）。
     pub(crate) cluster_config: sisyphus_types::ClusterConfig,
-    /// ADR-019：控制面协调器（门禁装配时可用；A=gRPC/内部路径）。
-    pub(crate) control_plane_coordinator:
-        Option<Arc<crate::peer::control_plane::ControlPlaneCoordinator>>,
-    pub(crate) control_plane_state: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-    pub(crate) control_plane_tls_wired: bool,
     /// MCP 服务器 resources/prompts 快照（启动时采集，按 server prefix 聚合）。
     pub(crate) mcp_catalog: Arc<Vec<McpServerCatalog>>,
     /// MCP 执行器按 prefix 索引（用于按需 resources/read、prompts/get 代理）。
@@ -130,9 +125,6 @@ impl Clone for MySisyphusBridge {
             strategy_weights: self.strategy_weights.clone(),
             peer_manager: self.peer_manager.clone(),
             cluster_config: self.cluster_config.clone(),
-            control_plane_coordinator: self.control_plane_coordinator.clone(),
-            control_plane_state: self.control_plane_state.clone(),
-            control_plane_tls_wired: self.control_plane_tls_wired,
             mcp_catalog: self.mcp_catalog.clone(),
             mcp_executors: self.mcp_executors.clone(),
         }
@@ -147,12 +139,6 @@ pub struct ClusterRuntime {
     pub node_id: String,
     /// 集群配置快照（用于 `/api/cluster/status` 可观测，不改变行为）。
     pub cluster_config: sisyphus_types::ClusterConfig,
-    /// ADR-019：TLS/mTLS 是否实际装配（`tls_enabled` 且加载/接线成功）。
-    pub control_plane_tls_wired: bool,
-    /// ADR-019：控制面租约状态（`cluster.control_plane.enabled` 时装配）。
-    pub control_plane_state: Option<Arc<crate::peer::control_plane::ControlPlaneState>>,
-    /// ADR-019：多数派租约协调器（门禁/装配就绪时可用）。
-    pub control_plane_coordinator: Option<Arc<crate::peer::control_plane::ControlPlaneCoordinator>>,
 }
 
 mod construction;

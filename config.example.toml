@@ -533,32 +533,3 @@ registry_url = "https://registry.sisyphus.ai"
 # 类型: string | 默认: "/tmp/jcode-debug.sock"
 socket_path = "/tmp/jcode-debug.sock"
 
-[cluster.control_plane]
-# 强一致控制面门禁（ADR-019，条件触发；v1 租约）。默认关闭。
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_ENABLED
-# 类型: bool | 默认: false
-enabled = false
-# ProposeControl/多数派协调超时（毫秒）。超时视为不确定，不判定成功。
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_PROPOSE_TIMEOUT_MS
-# 类型: u64 | 默认: 2000
-propose_timeout_ms = 2000
-# 租约 TTL 下限/上限（秒，v1 bounds）
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_LEASE_TTL_MIN_SECS / _MAX_SECS
-lease_ttl_min_secs = 1
-lease_ttl_max_secs = 3600
-# 连接超时（毫秒）
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_CONNECT_TIMEOUT_MS
-connect_timeout_ms = 1000
-# TLS/mTLS（默认关闭；`tonic` tls 已接线，加载 PEM 失败/不完整时 fail-closed 拒绝装配）。
-# 启用后 gRPC server 在共享端口启用 TLS，coordinator/PeerProposer 使用 client mTLS；生产需真实证书+ADR-019 专用 runner 证据。
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_TLS_ENABLED / TLS_CA_CERT_PATH / TLS_CLIENT_CERT_PATH / TLS_CLIENT_KEY_PATH / TLS_DOMAIN_NAME
-tls_enabled = false
-tls_ca_cert_path = ""
-tls_client_cert_path = ""
-tls_client_key_path = ""
-tls_domain_name = ""
-# SubmitControlLease/ProposeControl 鉴权策略：`none`（无应用层 allowlist；tls+wired 时仅传输 mTLS，需受控环境）；
-# `mtls_subject_allowlist`：基于 peer 证书 subject（`DNS:`/`URI:`/`CN:`/裸值）校验，**fail-closed**（缺 TLS/证书/不匹配/allowlist 为空=>拒绝）；装配要求 wired mTLS + 非空 `allowed_submit_subjects`。生产需真实证书+ADR-019 证据。
-# 环境变量: SISYPHUS_CLUSTER_CONTROL_PLANE_SUBMIT_AUTH_MODE
-submit_auth_mode = "none"
-# allowed_submit_subjects = ["DNS:node1.internal", "URI:spiffe://sisyphus/node1"]
