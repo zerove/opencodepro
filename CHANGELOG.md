@@ -62,6 +62,7 @@
 
 ### Added
 - **认知循环阶段耗时观测（ADR-022 P1 可观测部分，2026-12-19）**：`sisyphus-metrics::record_cognitive_stage` 新增 `cognitive_loop_stages_total`（counter，`sop_id`/`stage`）与 `cognitive_loop_stage_duration_seconds`（histogram）；`StrategicManager::run_cognitive_loop` 的 predict/execute/reflect/evolve 四阶段各有作用域内 guard，drop 时记录阶段耗时（迭代号只进 debug trace，不进指标标签以免基数爆炸）；新增 `crates/sisyphus-metrics/src/lib.rs::test_record_cognitive_stage_emits_stage_label_and_values`。
+- **重型测试分层入口与 OOM 规划现状对齐（2026-12-19）**：`Makefile` 新增 `make test-heavy`（`sisyphus-tests` 用 cargo-nextest `--partition hash:1/2` / `2/2` + `--test-threads 1` 串行）与 `make test-bridge-heavy`（bridge `--no-default-features` + sandbox lib，nextest 串行），统一 `CARGO_BUILD_JOBS=1`；`docs/plans/test_oom_mitigation.md` 状态对齐现状（默认排除、CI 分 job、codegen-units、mem-probe 已落地；`#[ignore]` 口径修正）。
 - **集群 3 节点验证与编排模板**（2026-11-22）：新增 `test_three_node_experience_sync_converges`、`test_three_node_partition_recovery_catches_up`（bridge in-process 3 节点收敛/分区恢复）；新增 `docker-compose.cluster.yml`；`SISYPHUS_CLUSTER_PEERS` 环境变量支持（逗号分隔静态 peer 列表）。
 - **ADR-022 认知循环 v3 问题陈述**（2026-11-22，2026-12-10 追加分阶段决策）：记录 P1-P5（预算分配、反思结构、经验/SOP 语义统一、演进归因、长会话压缩）与约束/候选方向；现已接受经验库词法融合的生产路径与阶段成本可观测的先行顺序，SOP 节点 embedding 编码器、阶段自适应配额及 P2/P4/P5 完整方案保持暂缓，详见 ADR-022 分阶段决策节。
 - **ADR-022 Workstream 1: SOP 嵌入实验设计草图**（2026-11-22）：`docs/plans/adr022-sop-embedding-experiment.md`；覆盖数据源（synthetic DAG 生成）、候选编码器（FNV-1a hash/dense16，§2.2）、实验矩阵与决策问题分派（§4）。

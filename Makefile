@@ -71,6 +71,8 @@ BRIDGE_DEPS = crates/sisyphus-bridge/src/main.rs crates/sisyphus-bridge/Cargo.to
 #   make test-bridge-dedicated  # manual: ignore 标记的专用 runner 用例 (单任务/串行)
 #   make test-core        # full sisyphus-core test suite
 #   make test-core-quick  # lib-only sisyphus-core tests (~2s)
+#   make test-heavy       # sisyphus-tests integration tests, nextest partitions, serial
+#   make test-bridge-heavy # bridge (no-default-features) + sandbox lib, nextest, serial
 #   make test-tools       # test all 11 sisyphus-tools-* sub-crates (lib only, fast)
 #   make check-tools      # check all 11 tools sub-crates
 #   make target-gc        # 预览可回收的磁盘空间（不会删除）
@@ -88,7 +90,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: all check-all build-all test-all test-all-chunk test-all-chunk-reset test-chunk-selfcheck scan-flaky scan-flaky-bridge scan-flaky-sandboxd scan-flaky-tests flaky-replay rustc-abort-forensics
 .PHONY: check-bridge build-bridge test-bridge check-bridge-160
 .PHONY: check-bridge-nosandbox test-bridge-nosandbox
-.PHONY: check-sandbox build-sandboxd test-sandbox check-sandboxd test-sandboxd test-tests check-tests
+.PHONY: check-sandbox build-sandboxd test-sandbox check-sandboxd test-sandboxd test-tests check-tests test-heavy test-bridge-heavy
 .PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record
 .PHONY: test-ci
 .PHONY: perf-analyze
@@ -780,6 +782,25 @@ check-tests:
 
 test-tests:
 	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-tests --lib
+
+# — 重型分层测试（cargo-nextest 分区 + 串行执行）—
+#
+# 重型 crate（sisyphus-tests / sisyphus-bridge / sisyphus-sandbox）在资源受限
+# 机器上并发跑测试会 OOM。这两个目标用 cargo-nextest 把测试集合分区并压到单
+# 测试进程；CI 不依赖 nextest（仍用 cargo test），这是本地可选入口，需本机
+# 已安装 cargo-nextest：
+#   - CARGO_BUILD_JOBS=1      限制编译并发（与其它重型目标一致）
+#   - --partition hash:1/2    分区执行，失败可分段重跑，不必全量重来
+#   - --test-threads 1        测试串行，避免多个重测试同时驻留
+test-heavy:
+	@echo "━━━ 分层测试：sisyphus-tests（hash 分区 2 段，串行） ━━━"
+	CARGO_BUILD_JOBS=1 cargo nextest run -p sisyphus-tests --partition hash:1/2 --test-threads 1
+	CARGO_BUILD_JOBS=1 cargo nextest run -p sisyphus-tests --partition hash:2/2 --test-threads 1
+
+test-bridge-heavy:
+	@echo "━━━ 分层测试：bridge（no-default-features）与 sandbox（串行） ━━━"
+	CARGO_BUILD_JOBS=1 cargo nextest run -p sisyphus-bridge --no-default-features --test-threads 1
+	CARGO_BUILD_JOBS=1 cargo nextest run -p sisyphus-sandbox --lib --test-threads 1
 
 # — CI simulation (mirrors .github/workflows/ci.yml) —
 
