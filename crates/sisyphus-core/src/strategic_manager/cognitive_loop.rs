@@ -849,7 +849,7 @@ impl StrategicManager {
                 .await
                 .map_err(|e| CoreError::Internal(e.to_string()))?;
             // 仿真内部构造提示词，调用方看不到 payload 大小 → 用固定估算。
-            self.record_llm_stage_usage(None);
+            self.record_llm_stage_usage(sop_id, "predict", None);
             prediction
         };
 
@@ -1105,7 +1105,7 @@ impl StrategicManager {
                 .await
                 .map_err(|e| CoreError::Internal(e.to_string()))?;
             // 反思提示词的主体就是执行轨迹，用它的字节数估算输入侧成本。
-            self.record_llm_stage_usage(Some(trace.len()));
+            self.record_llm_stage_usage(sop_id, "reflect", Some(trace.len()));
             reflection
         };
 
@@ -1198,7 +1198,7 @@ impl StrategicManager {
             // 批判提示词包含序列化后的反思报告，按它的字节数估算。
             let critique_payload =
                 serde_json::to_string(&reflection).map(|s| s.len()).unwrap_or_default();
-            self.record_llm_stage_usage(Some(critique_payload));
+            self.record_llm_stage_usage(sop_id, "critique", Some(critique_payload));
             reflection
                 .suggested_improvements
                 .push(format!("[CRITIQUE] {}", critique.suggested_refinement));

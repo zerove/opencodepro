@@ -242,12 +242,18 @@ impl StrategicManager {
     /// 这不是精确计费，但它让 `should_skip_llm()` 的预算语义真正生效：
     /// 在此之前生产路径从不调用 `record()`，`usage` 恒为 0，有限的 cap
     /// 永远触发不了跳过，整个预算配置是死配置。
-    pub(crate) fn record_llm_stage_usage(&self, payload_bytes: Option<usize>) {
+    pub(crate) fn record_llm_stage_usage(
+        &self,
+        sop_id: &str,
+        stage: &str,
+        payload_bytes: Option<usize>,
+    ) {
         let tokens = match payload_bytes {
             Some(bytes) => (bytes as u64 / 4).max(1),
             None => sisyphus_intel::token_budget::DEFAULT_ESTIMATED_TOKENS_PER_CALL,
         };
         self.token_budget.read().record(tokens);
+        sisyphus_metrics::record_cognitive_stage_tokens(sop_id, stage, tokens);
     }
 
     fn build_cog_map(

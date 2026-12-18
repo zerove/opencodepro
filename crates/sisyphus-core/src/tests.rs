@@ -1065,12 +1065,12 @@ async fn test_token_budget_usage_is_recorded_by_llm_stages() {
     assert!(!manager.token_budget.read().should_skip_llm());
 
     // payload 可见时按字节估算（4000 字节 ≈ 1000 token）
-    manager.record_llm_stage_usage(Some(4_000));
+    manager.record_llm_stage_usage("test_sop", "reflect", Some(4_000));
     assert_eq!(manager.token_budget.read().usage(), 1_000);
 
     // payload 不可见时退回固定估算，并最终越过 cap*(1-reserve) 阈值
     for _ in 0..5 {
-        manager.record_llm_stage_usage(None);
+        manager.record_llm_stage_usage("test_sop", "predict", None);
     }
     assert!(
         manager.token_budget.read().should_skip_llm(),
@@ -3285,12 +3285,20 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
         .iter()
         .filter(|(key, _, _, _)| key.key().name() == "cognitive_loop_stages_total")
         .count();
+    let total_stage_token_series = snapshot
+        .iter()
+        .filter(|(key, _, _, _)| key.key().name() == "cognitive_loop_stage_tokens_total")
+        .count();
     let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
 
     assert_eq!(reports.len(), 3);
     assert!(
         total_stage_series >= 3,
         "expected stage counters, got {total_stage_series}"
+    );
+    assert!(
+        total_stage_token_series >= 1,
+        "expected stage token counters, got {total_stage_token_series}"
     );
 
     println!(
@@ -3300,6 +3308,7 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
             "converged_count": converged_count,
             "success_rate": (converged_count as f64) / (reports.len() as f64),
             "stage_counter_series_total": total_stage_series,
+            "stage_token_counter_series_total": total_stage_token_series,
             "samples": reports,
         })
     );

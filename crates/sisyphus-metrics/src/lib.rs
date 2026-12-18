@@ -87,6 +87,22 @@ pub fn record_cognitive_stage(sop_id: &str, stage: &str, duration_secs: f64) {
     .record(duration_secs);
 }
 
+/// 记录认知循环某阶段的 LLM token 估算消耗（P1 基线观测，不参与策略）。
+pub fn record_cognitive_stage_tokens(sop_id: &str, stage: &str, tokens: u64) {
+    metrics::counter!(
+        "cognitive_loop_stage_tokens_total",
+        "sop_id" => sop_id.to_string(),
+        "stage" => stage.to_string()
+    )
+    .increment(tokens);
+    metrics::histogram!(
+        "cognitive_loop_stage_tokens",
+        "sop_id" => sop_id.to_string(),
+        "stage" => stage.to_string()
+    )
+    .record(tokens as f64);
+}
+
 /// Record SOP execution metric.
 ///
 /// Emits:
