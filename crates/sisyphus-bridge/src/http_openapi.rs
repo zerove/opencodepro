@@ -32,17 +32,13 @@ fn build_document() -> Result<serde_json::Value, String> {
     // 直接展开会报 "recursion limit reached while expanding $crate::json_internal"。
     // 所以这里按章节切成多个较小的 `json!`，再用 `extend` 合并。
     // 拆分的唯一约束是：每个 `json!` 字面量自身都要在 256 层以内。
-    let mut path_chunks: Vec<serde_json::Value> = Vec::new();
-
-    path_chunks.push(paths::paths_chunk_1());
-
-    path_chunks.push(paths::paths_chunk_2());
-
-    path_chunks.push(paths::paths_chunk_3());
-
-    path_chunks.push(paths::paths_chunk_4());
-
-    path_chunks.push(paths::paths_chunk_5());
+    let path_chunks: Vec<serde_json::Value> = vec![
+        paths::paths_chunk_1(),
+        paths::paths_chunk_2(),
+        paths::paths_chunk_3(),
+        paths::paths_chunk_4(),
+        paths::paths_chunk_5(),
+    ];
 
     // 每块都带一层 `{"paths": { ... }}` 包装，直接 `extend` 会互相覆盖同名 key。
     // 先把包装层拆掉再合并，才能得到扁平的路径表。
@@ -64,17 +60,13 @@ fn build_document() -> Result<serde_json::Value, String> {
         flatten(chunk, "paths", &mut all_paths)?;
     }
 
-    let mut schema_chunks: Vec<serde_json::Value> = Vec::new();
-
-    schema_chunks.push(schemas::schemas_chunk_1());
-
-    schema_chunks.push(schemas::schemas_chunk_2());
-
-    schema_chunks.push(schemas::schemas_chunk_3());
-
-    schema_chunks.push(schemas::schemas_chunk_4());
-
-    schema_chunks.push(schemas::schemas_chunk_5());
+    let schema_chunks: Vec<serde_json::Value> = vec![
+        schemas::schemas_chunk_1(),
+        schemas::schemas_chunk_2(),
+        schemas::schemas_chunk_3(),
+        schemas::schemas_chunk_4(),
+        schemas::schemas_chunk_5(),
+    ];
 
     let mut all_schemas = serde_json::Map::new();
     for chunk in schema_chunks {

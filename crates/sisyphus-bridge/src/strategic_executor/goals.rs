@@ -36,7 +36,7 @@ struct PreparedGoal {
 
 enum PrepareOutcome {
     NoPending,
-    Ready(PreparedGoal),
+    Ready(Box<PreparedGoal>),
 }
 
 /// `next_goal` 与 `progress` 的共享准备段:解析参数、构造管理器、
@@ -101,7 +101,7 @@ async fn prepare_next_goal(
         (String::new(), String::new())
     };
 
-    Ok(PrepareOutcome::Ready(PreparedGoal {
+    Ok(PrepareOutcome::Ready(Box::new(PreparedGoal {
         manager,
         project_id,
         goal,
@@ -109,7 +109,7 @@ async fn prepare_next_goal(
         synth_id,
         ms_id,
         ph_id,
-    }))
+    })))
 }
 
 pub(super) async fn next_goal(
@@ -120,7 +120,7 @@ pub(super) async fn next_goal(
 ) -> Result<Vec<u8>, TypesError> {
     let prepared = match prepare_next_goal(executor, tool_id, args).await? {
         PrepareOutcome::NoPending => return Ok(b"No pending goals in the roadmap.".to_vec()),
-        PrepareOutcome::Ready(prepared) => prepared,
+        PrepareOutcome::Ready(prepared) => *prepared,
     };
     let PreparedGoal {
         manager,
@@ -184,7 +184,7 @@ pub(super) async fn progress(
 ) -> Result<Vec<u8>, TypesError> {
     let prepared = match prepare_next_goal(executor, tool_id, args).await? {
         PrepareOutcome::NoPending => return Ok(b"No pending goals in the roadmap.".to_vec()),
-        PrepareOutcome::Ready(prepared) => prepared,
+        PrepareOutcome::Ready(prepared) => *prepared,
     };
     let PreparedGoal {
         project_id,
@@ -265,7 +265,7 @@ pub(super) async fn goal_context(
     // 注:`goal_context` 尚需 `goal_id`,其参数解析若改用 parse_project_id,
     // 须另行解析 JSON 取 goal_id;为不改其余逻辑,此处保留原解析。
     // parse_project_id 已覆盖另三处一致的 Invalid JSON args / Missing 'project_id' 文案。
-    let args_str = String::from_utf8_lossy(&args);
+    let args_str = String::from_utf8_lossy(args);
     let v: serde_json::Value =
         serde_json::from_str(&args_str).map_err(|e| TypesError::ToolExecutionError {
             tool_id: tool_id.to_string(),

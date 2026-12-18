@@ -18,8 +18,6 @@ use sisyphus_tools_llm::{DynamicLlmClient, LlmClient};
 use sisyphus_tools_mcp::tool_registry::ToolRegistry;
 use sisyphus_tools_session::skill::SkillLoader;
 use sisyphus_types::tools::ToolSpec;
-#[cfg(not(feature = "sandbox"))]
-use sisyphus_types::{CacheInvalidatable, PluginDescriptor, ToolMetadata, TypesError};
 use sisyphus_types::{MetaLearningSample, PluginManagerTrait};
 
 /// MCP 服务器启动时采集的 resources/prompts 快照（HTTP API 与目录展示用）。

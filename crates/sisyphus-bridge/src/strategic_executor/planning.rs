@@ -22,7 +22,7 @@ pub(super) async fn auto_plan(
     tool_id: &str,
     args: &[u8],
 ) -> Result<Vec<u8>, TypesError> {
-    let args_str = String::from_utf8_lossy(&args);
+    let args_str = String::from_utf8_lossy(args);
     let v: serde_json::Value =
         serde_json::from_str(&args_str).map_err(|e| TypesError::ToolExecutionError {
             tool_id: tool_id.to_string(),
@@ -84,7 +84,7 @@ async fn reflect_inner(
     err_prefix: &str,
     ser_prefix: &str,
 ) -> Result<Vec<u8>, TypesError> {
-    let args_str = String::from_utf8_lossy(&args);
+    let args_str = String::from_utf8_lossy(args);
     let v: serde_json::Value =
         serde_json::from_str(&args_str).map_err(|e| TypesError::ToolExecutionError {
             tool_id: tool_id.to_string(),

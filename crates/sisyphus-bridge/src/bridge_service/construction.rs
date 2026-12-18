@@ -9,8 +9,6 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 use std::sync::{Arc, RwLock};
 
-use async_trait::async_trait;
-
 use crate::jcode_caller::DebugSocketToolCaller;
 use sisyphus_core::SisyphusKernel;
 use sisyphus_mem::skill_store::SkillStore;
@@ -195,6 +193,7 @@ impl MySisyphusBridge {
             #[cfg(feature = "sandbox")]
             {
                 use crate::sandboxd_client::SandboxdClient;
+                use async_trait::async_trait;
                 use sisyphus_types::types::PluginDescriptor;
 
                 // Minimal empty PluginManager for sandboxd mode (plugin lifecycle
