@@ -94,7 +94,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record
 .PHONY: test-ci
 .PHONY: perf-analyze
-.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability
+.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline
 .PHONY: target-gc target-gc-apply target-size
 .PHONY: dev-tui run-tui clean
 .PHONY: dev ci-quick dev-fmt dev-clippy dev-test ci-bridge ci-parity
@@ -617,6 +617,10 @@ perf-regression:
 perf-regression-bridge:
 	@echo "━━━ Running performance regression check (bridge) ━━━"
 	@./scripts/perf-regression-check.sh bridge
+
+# ADR-022 P1 阶段成本观测基线采集（不改默认策略）
+cognitive-stage-baseline:
+	@./scripts/cognitive-stage-baseline.sh
 
 
 # — TUI first-frame measurement (T3.3) —

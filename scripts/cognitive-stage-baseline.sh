@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# ADR-022 P1 阶段成本基线采集（单机/默认配置，不改策略）。
+#
+# 目的：固定采集口径，记录认知循环阶段耗时观测是否可用（predict/execute/reflect
+# 指标 + sop_id/stage 标签）。本脚本不做自适应预算决策，只产出可复现证据。
+#
+# 用法：
+#   scripts/cognitive-stage-baseline.sh
+#   OUT=docs/benchmarks/cognitive-stage-baseline.local.md scripts/cognitive-stage-baseline.sh
+set -euo pipefail
+
+# 避免环境中的 sccache/rustc wrapper 抖动影响基线采集。
+export RUSTC_WRAPPER=""
+export CARGO_BUILD_RUSTC_WRAPPER=""
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+COMMIT="$(git rev-parse --short HEAD)"
+OUT="${OUT:-/tmp/opencode/cognitive-stage-baseline-${COMMIT}.md}"
+
+mkdir -p "$(dirname "$OUT")"
+
+{
+  echo "# Cognitive Stage Baseline"
+  echo
+  echo "- captured_at_utc: ${STAMP}"
+  echo "- commit: ${COMMIT}"
+  echo "- branch: $(git branch --show-current)"
+  echo "- command: justrust test -p sisyphus-metrics --lib test_record_cognitive_stage_emits_stage_label_and_values"
+  echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_records_stage_cost_metrics"
+  echo
+  echo "## Metrics smoke (sisyphus-metrics)"
+  echo '```text'
+  justrust test -p sisyphus-metrics --lib test_record_cognitive_stage_emits_stage_label_and_values 2>&1 | tail -20
+  echo '```'
+  echo
+  echo "## Cognitive loop stage guard baseline (sisyphus-core)"
+  echo '```text'
+  justrust test -p sisyphus-core --lib tests::test_cognitive_loop_records_stage_cost_metrics 2>&1 | tail -20
+  echo '```'
+  echo
+  echo "## Notes"
+  echo "- 本基线仅验证阶段耗时观测链路可用；不代表自适应预算策略已启用。"
+  echo "- ADR-022 P1 后续需在固定样本下补充 token/成功率/收敛迭代数对比。"
+} > "$OUT"
+
+echo "[baseline] wrote $OUT"
