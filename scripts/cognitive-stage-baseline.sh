@@ -32,6 +32,7 @@ mkdir -p "$(dirname "$OUT")"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_records_stage_cost_metrics"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_sample_report -- --nocapture"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report -- --nocapture"
+  echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_static_cap -- --nocapture"
   echo
   echo "## Metrics smoke (sisyphus-metrics)"
   echo '```text'
@@ -51,6 +52,11 @@ mkdir -p "$(dirname "$OUT")"
   echo "## Fixed-sample multi-baseline report (sisyphus-core)"
   echo '```text'
   justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report -- --nocapture 2>&1 | tail -40
+  echo '```'
+  echo
+  echo "## Fixed-sample static-cap control group (sisyphus-core, experimental cap)"
+  echo '```text'
+  justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_static_cap -- --nocapture 2>&1 | tail -40
   echo '```'
   echo
   echo "## Notes"

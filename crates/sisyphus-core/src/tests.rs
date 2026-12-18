@@ -3414,3 +3414,185 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
         })
     );
 }
+
+/// P1 静态预算上限对照：同一固定样本矩阵下开启 cap（实验配置，默认 off）观察影响。
+#[test]
+fn test_cognitive_loop_baseline_multi_sample_report_with_static_cap() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+
+    let mut reports = Vec::new();
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            let samples = vec![
+                ("sample_a_accept", vec![0.5, 0.8]),
+                ("sample_b_reject", vec![0.5, 0.3]),
+                ("sample_c_converge", vec![0.0]),
+            ];
+            for (name, deviations) in samples {
+                let manager = setup_manager(deviations).await;
+                let mut cfg = CognitiveLoopConfig::default();
+                cfg.token_budget.cap = Some(100);
+                cfg.token_budget.reserve_ratio = 0.0;
+                manager.apply_cognitive_loop_config(cfg);
+                let config_sop = SOPGraphConfig {
+                    nodes: vec![SOPNodeConfig {
+                        name: "n0".into(),
+                        kind: NodeKind::Wasm {
+                            tool_id: "t".into(),
+                            fuel_limit: 100,
+                            args: Vec::new(),
+                        },
+                    }],
+                    edges: vec![],
+                };
+                let sop_graph = make_sop_graph(&config_sop);
+                let sop_id = format!("test_stage_baseline_cap_{name}");
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        sop_graph,
+                        &sop_id,
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("loop should complete");
+                let budget = manager.token_budget.read().snapshot();
+                reports.push(serde_json::json!({
+                    "sample": name,
+                    "sop_id": sop_id,
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "final_deviation": report.final_deviation,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                }));
+            }
+
+            let manager = setup_manager_with_sequenced_reflector(
+                [0.9, 0.0],
+                2,
+                ".omo/test_knowledge_stage_baseline_pivot_cap",
+            )
+            .await;
+            let mut cfg = CognitiveLoopConfig::default();
+            cfg.token_budget.cap = Some(100);
+            cfg.token_budget.reserve_ratio = 0.0;
+            manager.apply_cognitive_loop_config(cfg);
+            let (_res, report, _evolved) = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_pivot_recovery_cap",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await
+                .expect("pivot recovery should complete");
+            let budget = manager.token_budget.read().snapshot();
+            reports.push(serde_json::json!({
+                "sample": "sample_d_pivot_recovery",
+                "sop_id": "test_stage_baseline_pivot_recovery_cap",
+                "iterations": report.iterations,
+                "converged": report.converged,
+                "final_deviation": report.final_deviation,
+                "token_usage": budget.usage,
+                "token_cap": budget.cap,
+                "token_exhausted": budget.exhausted,
+            }));
+
+            let manager = setup_manager_with_seq_threshold(
+                [0.9, 0.9, 0.9],
+                2,
+                ".omo/test_knowledge_stage_baseline_non_converge_cap",
+                false,
+                0.01,
+            )
+            .await;
+            let mut cfg = CognitiveLoopConfig::default();
+            cfg.token_budget.cap = Some(100);
+            cfg.token_budget.reserve_ratio = 0.0;
+            manager.apply_cognitive_loop_config(cfg);
+            let (_res, report, _evolved) = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_non_converged_cap",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await
+                .expect("non-converged loop should still return report");
+            let budget = manager.token_budget.read().snapshot();
+            reports.push(serde_json::json!({
+                "sample": "sample_e_non_converged",
+                "sop_id": "test_stage_baseline_non_converged_cap",
+                "iterations": report.iterations,
+                "converged": report.converged,
+                "final_deviation": report.final_deviation,
+                "token_usage": budget.usage,
+                "token_cap": budget.cap,
+                "token_exhausted": budget.exhausted,
+            }));
+        });
+    });
+
+    let snapshot = snapshotter.snapshot().into_vec();
+    let total_stage_token_series = snapshot
+        .iter()
+        .filter(|(key, _, _, _)| key.key().name() == "cognitive_loop_stage_tokens_total")
+        .count();
+    let stage_token_by_stage = |stage: &str| {
+        snapshot
+            .iter()
+            .filter(|(key, _, _, _)| {
+                key.key().name() == "cognitive_loop_stage_tokens_total"
+                    && key.key().labels().any(|l| l.key() == "stage" && l.value() == stage)
+            })
+            .count()
+    };
+    let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
+    let exhausted_count = reports.iter().filter(|r| r["token_exhausted"] == true).count();
+
+    assert_eq!(reports.len(), 5);
+    assert!(
+        total_stage_token_series >= 1,
+        "expected stage token counters, got {total_stage_token_series}"
+    );
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE_MULTI_CAP {}",
+        serde_json::json!({
+            "sample_count": reports.len(),
+            "converged_count": converged_count,
+            "success_rate": (converged_count as f64) / (reports.len() as f64),
+            "token_exhausted_count": exhausted_count,
+            "stage_token_counter_series_total": total_stage_token_series,
+            "stage_token_counter_series_by_stage": {
+                "predict": stage_token_by_stage("predict"),
+                "reflect": stage_token_by_stage("reflect"),
+                "critique": stage_token_by_stage("critique"),
+            },
+            "samples": reports,
+        })
+    );
+}
