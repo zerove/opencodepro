@@ -22,8 +22,9 @@
 
 use std::collections::BTreeSet;
 
-/// `webui` 的调用点全部写在 `lib.rs` 里（代理函数集中在 850–1010 行一带）。
-const WEBUI_SRC: &str = include_str!("../../../webui/src/lib.rs");
+/// `webui` 的 bridge 调用点集中在 `bridge.rs`（结构性第十二批把代理函数从
+/// `lib.rs` 拆出后，调用点全部下沉到该文件；`lib.rs` 只剩模块声明与重导出）。
+const WEBUI_SRC: &str = include_str!("../../../webui/src/bridge.rs");
 /// bridge 的真实路由表。`mod.rs` 是唯一注册处，测试直接读源文件。
 const BRIDGE_ROUTES_SRC: &str = include_str!("../src/http/mod.rs");
 
