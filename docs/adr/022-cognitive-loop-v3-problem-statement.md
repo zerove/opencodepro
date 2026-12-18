@@ -161,5 +161,5 @@ v2 在单机、默认配置和现有评测集上可用，但随着 SOP 规模、
 - P2：结构化反思证据包的表示、信息损失界限与大图评测集。
 - P4：演进 patch/intent schema、回滚单位、回放与审计日志格式。
 - P5：压缩对象、保留/淘汰规则、召回回归门槛与可追溯恢复方式。
-- P1：阶段间自适应配额的预算单位、触发信号与防饿死规则。
+- P1：阶段间自适应配额的预算单位、触发信号与防饿死规则（静态预算上限开关已存在：`CognitiveLoopConfig.token_budget.cap/reserve_ratio` 默认 `cap=None` 关闭；`apply_cognitive_loop_config` 可配置生效；`record_llm_stage_usage` 已记录估算用量并阻断 `should_skip_llm()`，默认不改变现有行为。证据：`crates/sisyphus-core/src/tests.rs::test_token_budget_static_cap_default_off_and_configurable`）。
 - P3 后续验证：同义/改写查询、结构相似度、held-out DAG 与真实经验库任务级 A/B。

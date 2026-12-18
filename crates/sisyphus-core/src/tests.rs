@@ -3026,6 +3026,26 @@ async fn setup_manager_with_critical_flaw_reflector(deviation: f64) -> Strategic
 // 配置接线回归：apply_cognitive_loop_config 不得自死锁
 // ---------------------------------------------------------------------------
 
+/// ADR-022 P1 评估：静态 token 预算上限开关默认关闭，且配置可显式启用。
+#[tokio::test]
+async fn test_token_budget_static_cap_default_off_and_configurable() {
+    let manager = setup_manager(vec![0.5]).await;
+
+    let default_snapshot = manager.token_budget.read().snapshot();
+    assert_eq!(default_snapshot.cap, None);
+    assert!(!default_snapshot.exhausted);
+
+    let mut cfg = CognitiveLoopConfig::default();
+    cfg.token_budget.cap = Some(100);
+    cfg.token_budget.reserve_ratio = 0.2;
+    manager.apply_cognitive_loop_config(cfg);
+
+    let configured = manager.token_budget.read().snapshot();
+    assert_eq!(configured.cap, Some(100));
+    assert_eq!(configured.usage, 0);
+    assert!(!configured.exhausted);
+}
+
 /// 回归测试：`apply_cognitive_loop_config` 曾把同一个 `parking_lot::Mutex`
 /// 在一条 `tracing::info!` 语句里连续锁三次（三个字段各一次）。Rust 会把
 /// 语句内的临时值保持到语句结束，因此三个 guard 同时存活，而
