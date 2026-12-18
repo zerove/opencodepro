@@ -79,6 +79,17 @@ fn mod_test_attr_re() -> &'static Regex {
     MOD_TEST_ATTR_RE.get_or_init(|| Regex::new(r"#\[cfg\(test\)\]").expect("valid regex"))
 }
 
+/// out-of-line 模块声明：`mod foo;`（允许 `pub` / `pub(crate)` 等可见性）。
+///
+/// `#[cfg(test)] mod foo;` 把测试代码放在独立文件里，父文件扫描不到子文件内容，
+/// 需要在 `scan` 阶段解析出这些仅测试编译的模块文件并整文件跳过。
+static OUT_OF_LINE_MOD_RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+
+fn out_of_line_mod_re() -> &'static Regex {
+    OUT_OF_LINE_MOD_RE
+        .get_or_init(|| Regex::new(r"\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;").expect("valid regex"))
+}
+
 /// `#[test]` / `#[tokio::test]` 注解 (fn 边界): 用于扩展测试覆盖
 /// (虽然 `cfg(test)` 已覆盖, 但显式记录 fn 边界便于将来基于
 /// 单 fn 粒度跳过; 当前实现与 mod_test_attr 行为等价)
@@ -148,14 +159,35 @@ fn find_production_panics(path: &Path) -> Vec<Hit> {
     // Stack of test-brace-depths. Each entry = active test scope
     // (#[cfg(test)] mod or #[test] fn). Supports arbitrary nesting.
     let mut test_stack: Vec<i32> = Vec::new();
+    // 刚因 test 属性压入的 scope 深度。若后续 item 在出现 `{` 之前就以 `;`
+    // 结束（out-of-line `mod foo;`、`use ...;` 等），立刻弹回——否则
+    // `#[cfg(test)] mod test_support;` 会让同文件后续生产代码被整段误跳过。
+    let mut pending_test_push: Option<i32> = None;
     let mut hits = Vec::new();
 
     for (line_no, line) in text.lines().enumerate() {
         let ln = (line_no + 1) as u32;
+        let trimmed = line.trim_start();
+        let is_comment_line = trimmed.starts_with("//");
 
         // 进入 test scope: #[cfg(test)] mod 或 #[test] fn
-        if mod_test_attr_re().is_match(line) || fn_test_attr_re().is_match(line) {
+        // 注释里提到属性名不应触发。
+        if !is_comment_line
+            && (mod_test_attr_re().is_match(line) || fn_test_attr_re().is_match(line))
+            && pending_test_push.is_none()
+        {
             test_stack.push(brace_depth);
+            pending_test_push = Some(brace_depth);
+        }
+
+        // 等待中的 item 以 `;` 结束且本行没有 `{`：不是带块 item，撤销临时 push。
+        if let Some(depth) = pending_test_push {
+            if !line.contains('{') && line.contains(';') {
+                if test_stack.last() == Some(&depth) {
+                    test_stack.pop();
+                }
+                pending_test_push = None;
+            }
         }
 
         // 跟踪 brace 深度
@@ -163,6 +195,8 @@ fn find_production_panics(path: &Path) -> Vec<Hit> {
             match ch {
                 '{' => {
                     brace_depth += 1;
+                    // 出现了带块 item 的开括号：这个 test scope 由 `}` 正常收尾。
+                    pending_test_push = None;
                 },
                 '}' => {
                     brace_depth -= 1;
@@ -231,16 +265,83 @@ fn find_production_panics(path: &Path) -> Vec<Hit> {
     hits
 }
 
+/// 解析单个文件中 `#[cfg(test)] mod NAME;`（out-of-line）声明的子模块文件。
+///
+/// Rust 模块解析规则：
+/// - `mod.rs` / `lib.rs` / `main.rs` 的子模块在同目录：`NAME.rs` 或 `NAME/mod.rs`
+/// - 其它 `foo.rs` 的子模块在 `foo/` 目录：`foo/NAME.rs` 或 `foo/NAME/mod.rs`
+fn out_of_line_test_module_files(path: &Path) -> Vec<PathBuf> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let base = if matches!(stem, "mod" | "lib" | "main") {
+        dir.to_path_buf()
+    } else {
+        dir.join(stem)
+    };
+
+    let mut out = Vec::new();
+    let mut pending_attr = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        if mod_test_attr_re().is_match(line) {
+            pending_attr = true;
+        }
+        if !pending_attr {
+            continue;
+        }
+        // 同一行也支持：`#[cfg(test)] mod foo;`
+        if let Some(caps) = out_of_line_mod_re().captures(line) {
+            if let Some(name) = caps.get(1) {
+                let name = name.as_str();
+                let candidates = [
+                    base.join(format!("{name}.rs")),
+                    base.join(name).join("mod.rs"),
+                ];
+                out.extend(candidates.into_iter().filter(|p| p.exists()));
+            }
+            pending_attr = false;
+            continue;
+        }
+        // 其它属性行不消耗 pending；遇到其它 item 才清掉。
+        if trimmed.starts_with("#[") {
+            continue;
+        }
+        pending_attr = false;
+    }
+    out
+}
+
 fn scan(targets: &[PathBuf]) -> Vec<Hit> {
-    let mut all_hits = Vec::new();
+    let mut files = Vec::new();
     for target in targets {
         if target.is_file() {
-            all_hits.extend(find_production_panics(target));
+            files.push(target.clone());
         } else if target.is_dir() {
-            for entry in walkdir_skipping(target) {
-                all_hits.extend(find_production_panics(&entry));
-            }
+            files.extend(walkdir_skipping(target));
         }
+    }
+
+    // out-of-line `#[cfg(test)] mod foo;` 的测试代码在独立文件里，父文件
+    // 扫描不到它的内容；先收集这些仅测试编译的模块文件并整文件排除。
+    let mut test_only_files = BTreeSet::new();
+    for file in &files {
+        test_only_files.extend(out_of_line_test_module_files(file));
+    }
+
+    let mut all_hits = Vec::new();
+    for file in files {
+        if test_only_files.contains(&file) {
+            continue;
+        }
+        all_hits.extend(find_production_panics(&file));
     }
     // 排序便于 baseline diff
     all_hits.sort();
@@ -541,6 +642,89 @@ mod tests {
         let p = write_rs(&tmp, "t.rs", body);
         let hits = find_production_panics(&p);
         assert!(hits.is_empty(), "cfg(test) 内应忽略, got {hits:?}");
+    }
+
+    #[test]
+    fn cfg_test_out_of_line_module_file_skipped() {
+        let tmp = tempdir();
+        write_rs(
+            &tmp,
+            "mod.rs",
+            "#[cfg(test)]\npub(crate) mod test_support;\n\npub fn ok() -> u32 { 42 }\n",
+        );
+        write_rs(
+            &tmp,
+            "test_support.rs",
+            "pub fn helper() -> u32 { \"x\".parse::<u32>().unwrap() }\n",
+        );
+        let hits = scan(&[tmp]);
+        assert!(
+            hits.is_empty(),
+            "out-of-line cfg(test) 模块文件应整文件跳过, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn same_line_out_of_line_cfg_test_mod_file_skipped() {
+        let tmp = tempdir();
+        write_rs(
+            &tmp,
+            "lib.rs",
+            "#[cfg(test)] pub(crate) mod test_support;\n\npub fn ok() -> u32 { 42 }\n",
+        );
+        write_rs(
+            &tmp,
+            "test_support.rs",
+            "pub fn helper() -> u32 { \"x\".parse::<u32>().unwrap() }\n",
+        );
+        let hits = scan(&[tmp]);
+        assert!(
+            hits.is_empty(),
+            "同行 out-of-line cfg(test) 模块文件应跳过, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn out_of_line_cfg_test_mod_does_not_leak_scope() {
+        let tmp = tempdir();
+        let body = "#[cfg(test)]\nmod helper;\n\n\
+                    pub fn bad() -> u32 { \"x\".parse::<u32>().unwrap() }\n";
+        let p = write_rs(&tmp, "mod.rs", body);
+        write_rs(&tmp, "helper.rs", "pub fn ok() -> u32 { 1 }\n");
+        let hits = find_production_panics(&p);
+        assert_eq!(
+            hits.len(),
+            1,
+            "out-of-line cfg(test) 声明不应抑制后续生产代码, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn cfg_test_use_item_does_not_leak_scope() {
+        let tmp = tempdir();
+        let body = "#[cfg(test)]\nuse std::fmt;\n\n\
+                    pub fn bad() -> u32 { \"x\".parse::<u32>().unwrap() }\n";
+        let p = write_rs(&tmp, "mod.rs", body);
+        let hits = find_production_panics(&p);
+        assert_eq!(
+            hits.len(),
+            1,
+            "cfg(test) use 不应抑制后续生产代码, got {hits:?}"
+        );
+    }
+
+    #[test]
+    fn comment_mentioning_cfg_test_does_not_leak_scope() {
+        let tmp = tempdir();
+        let body = "// 说明：#[cfg(test)] 模块由别的文件承载\n\
+                    pub fn bad() -> u32 { \"x\".parse::<u32>().unwrap() }\n";
+        let p = write_rs(&tmp, "mod.rs", body);
+        let hits = find_production_panics(&p);
+        assert_eq!(
+            hits.len(),
+            1,
+            "注释中提及 #[cfg(test)] 不应抑制后续生产代码, got {hits:?}"
+        );
     }
 
     #[test]

@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! SSE 测试共享构造：最小 `RestApiState` 与常用事件助手。
 //!
 //! 原单文件测试模块内的 `make_test_state` 与 `custom_with_goal`

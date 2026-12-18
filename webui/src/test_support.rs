@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! 测试共享构造：最小 `AppState` 与表单请求助手。
 
 use axum::body::Body;
