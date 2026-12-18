@@ -3061,3 +3061,73 @@ fn apply_cognitive_loop_config_completes_without_deadlock() {
         "apply_cognitive_loop_config deadlocked"
     );
 }
+
+/// P1 基线护栏：认知循环执行时必须发出阶段耗时指标（predict/execute/reflect）。
+///
+/// 该测试只锁“观测存在且带 stage/sop_id 标签”，不锁具体数值；默认行为不变。
+#[test]
+fn test_cognitive_loop_records_stage_cost_metrics() {
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let sop_id = "test_stage_metrics";
+
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            let manager = setup_manager(vec![0.5, 0.8]).await;
+            let config_sop = SOPGraphConfig {
+                nodes: vec![SOPNodeConfig {
+                    name: "n0".into(),
+                    kind: NodeKind::Wasm {
+                        tool_id: "t".into(),
+                        fuel_limit: 100,
+                        args: Vec::new(),
+                    },
+                }],
+                edges: vec![],
+            };
+            let sop_graph = make_sop_graph(&config_sop);
+            let (_res, report, _evolved) = manager
+                .run_cognitive_loop(
+                    sop_graph,
+                    sop_id,
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await
+                .expect("loop should complete");
+
+            assert!(report.iterations >= 1);
+        });
+    });
+
+    let snapshot = snapshotter.snapshot().into_vec();
+    let has_stage = |metric_name: &str, stage: &str| {
+        snapshot.iter().any(|(key, _, _, value)| {
+            key.key().name() == metric_name
+                && key.key().labels().any(|l| l.key() == "stage" && l.value() == stage)
+                && key.key().labels().any(|l| l.key() == "sop_id" && l.value() == sop_id)
+                && matches!(value, DebugValue::Histogram(_) | DebugValue::Counter(_))
+        })
+    };
+
+    for stage in ["predict", "execute", "reflect"] {
+        assert!(
+            has_stage("cognitive_loop_stage_duration_seconds", stage),
+            "missing duration metric for stage {stage}"
+        );
+        assert!(
+            has_stage("cognitive_loop_stages_total", stage),
+            "missing counter metric for stage {stage}"
+        );
+    }
+}

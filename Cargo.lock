@@ -4734,6 +4734,8 @@ dependencies = [
  "dashmap",
  "futures",
  "md5",
+ "metrics",
+ "metrics-util",
  "parking_lot",
  "petgraph 0.6.5",
  "proptest",
