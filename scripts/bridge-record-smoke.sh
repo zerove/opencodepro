@@ -42,6 +42,10 @@ echo "[smoke] building debug binaries (sisyphus-cli + sisyphus-bridge)..."
 cargo build -p sisyphus-cli -p sisyphus-bridge
 
 cat > "$WORK/config.toml" <<'EOF'
+# 确定性冒烟路径会合成 builtin:bash_exec；工具轨默认拒绝危险工具，
+# 这里显式放行（与生产默认口径一致：放行是逐工具显式配置）。
+tool_allow_dangerous = ["bash_exec"]
+
 [llm]
 api_key = "smoke"
 endpoint = "http://127.0.0.1:1/v1/chat/completions"

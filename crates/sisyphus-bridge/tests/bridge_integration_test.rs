@@ -1036,6 +1036,9 @@ async fn setup_bridge_chaos(
     // 关键：DummyLlmClient 没有 embedding 凭据，
     // 显式允许 dummy embedding 避免桥接启动失败。
     config.llm.embedding.allow_dummy_embeddings = true;
+    // 工具轨默认拒绝危险工具；chaos 用例直接执行 bash_exec，须显式放行
+    // （与 setup_bridge_with_kernel 保持一致）。
+    config.tool_allow_dangerous = vec!["bash_exec".to_string()];
     config.chaos.enabled = true;
     config.chaos.default_fault_probability = fault_probability;
     let shared_config = Arc::new(RwLock::new(config));
@@ -1137,6 +1140,9 @@ async fn setup_bridge_chaos_with_bridge(
     // 关键：DummyLlmClient 没有 embedding 凭据，
     // 显式允许 dummy embedding 避免桥接启动失败。
     config.llm.embedding.allow_dummy_embeddings = true;
+    // 工具轨默认拒绝危险工具；chaos 用例直接执行 bash_exec，须显式放行
+    // （与 setup_bridge_with_kernel 保持一致）。
+    config.tool_allow_dangerous = vec!["bash_exec".to_string()];
     config.chaos.enabled = true;
     config.chaos.default_fault_probability = fault_probability;
     let shared_config = Arc::new(RwLock::new(config));
