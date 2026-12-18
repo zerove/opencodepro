@@ -3131,3 +3131,87 @@ fn test_cognitive_loop_records_stage_cost_metrics() {
         );
     }
 }
+
+/// P1 固定样本基线：输出认知循环可复现摘要（迭代/收敛/偏差/token 预算快照）。
+///
+/// 只用于基线采集口径，不改变默认策略；断言固定样本关键字段存在。
+#[test]
+fn test_cognitive_loop_baseline_sample_report() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let sop_id = "test_stage_baseline_sample";
+
+    let (iterations, converged, final_deviation, token_budget_cap_configured) =
+        metrics::with_local_recorder(&recorder, || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            rt.block_on(async {
+                let manager = setup_manager(vec![0.5, 0.8]).await;
+                let config_sop = SOPGraphConfig {
+                    nodes: vec![SOPNodeConfig {
+                        name: "n0".into(),
+                        kind: NodeKind::Wasm {
+                            tool_id: "t".into(),
+                            fuel_limit: 100,
+                            args: Vec::new(),
+                        },
+                    }],
+                    edges: vec![],
+                };
+                let sop_graph = make_sop_graph(&config_sop);
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        sop_graph,
+                        sop_id,
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("loop should complete");
+                let budget = manager.token_budget.read().snapshot();
+                (
+                    report.iterations,
+                    report.converged,
+                    report.final_deviation,
+                    budget.cap.is_some(),
+                )
+            })
+        });
+
+    let snapshot = snapshotter.snapshot().into_vec();
+    let stage_metrics = snapshot
+        .iter()
+        .filter(|(key, _, _, _)| {
+            key.key().name() == "cognitive_loop_stages_total"
+                && key.key().labels().any(|l| l.key() == "sop_id" && l.value() == sop_id)
+        })
+        .count();
+
+    assert!(iterations >= 1);
+    assert!(
+        stage_metrics >= 3,
+        "expected >=3 stage counter series, got {stage_metrics}"
+    );
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE {}",
+        serde_json::json!({
+            "sop_id": sop_id,
+            "iterations": iterations,
+            "converged": converged,
+            "final_deviation": final_deviation,
+            "token_budget_cap_configured": token_budget_cap_configured,
+            "stage_counter_series": stage_metrics,
+        })
+    );
+}

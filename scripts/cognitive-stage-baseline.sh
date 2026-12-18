@@ -30,6 +30,7 @@ mkdir -p "$(dirname "$OUT")"
   echo "- branch: $(git branch --show-current)"
   echo "- command: justrust test -p sisyphus-metrics --lib test_record_cognitive_stage_emits_stage_label_and_values"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_records_stage_cost_metrics"
+  echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_sample_report -- --nocapture"
   echo
   echo "## Metrics smoke (sisyphus-metrics)"
   echo '```text'
@@ -41,9 +42,14 @@ mkdir -p "$(dirname "$OUT")"
   justrust test -p sisyphus-core --lib tests::test_cognitive_loop_records_stage_cost_metrics 2>&1 | tail -20
   echo '```'
   echo
+  echo "## Fixed-sample baseline report (sisyphus-core)"
+  echo '```text'
+  justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_sample_report -- --nocapture 2>&1 | tail -30
+  echo '```'
+  echo
   echo "## Notes"
-  echo "- 本基线仅验证阶段耗时观测链路可用；不代表自适应预算策略已启用。"
-  echo "- ADR-022 P1 后续需在固定样本下补充 token/成功率/收敛迭代数对比。"
+  echo "- 本基线验证阶段耗时观测链路可用，并记录固定样本的迭代/收敛/偏差/token 预算快照。"
+  echo "- 未启用自适应 token 配额；ADR-022 P1 后续需在同口径下补成功率与 token 成本对比。"
 } > "$OUT"
 
 echo "[baseline] wrote $OUT"
