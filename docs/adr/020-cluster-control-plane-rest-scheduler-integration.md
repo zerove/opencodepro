@@ -1,6 +1,6 @@
 # ADR-020: Cluster control plane — REST 写入 / scheduler lease integration 设计
 
-状态：**Accepted**（2026-11-10 定夺：REST 写入保持 **否** / 调度器租约接入保持 **B = 不接入**；设计预留 `SubmitControlLease` 全链路）
+状态：**Superseded（2026-12-16，减法提交 `3cba4fa7`：分布式控制面主体已删除，单机优先）**；原 Accepted（2026-11-10 定夺：REST 写入保持 **否** / 调度器租约接入保持 **B = 不接入**；设计预留 `SubmitControlLease` 全链路）
 
 日期：2026-11-08
 关联：`docs/adr/019-cluster-consensus-control-plane.md`（控制面门禁与 v1 租约语义）

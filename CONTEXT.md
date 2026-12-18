@@ -6,7 +6,7 @@ Sisyphus 是一个**认知计算引擎 (Cognitive Computation Engine)**，实现
 
 ## 🎯 当前状态
 
-- **Workspace**: 27 个成员（`crates/` 下 25 个 crate + `webui` + `evals`，`sisyphus-tools` 拆分为 10 个子 crate）
+- **Workspace**: 28 个成员（`crates/` 下 26 个 crate + `webui` + `evals`，`sisyphus-tools` 拆分为子 crate；计数以 `CONSTRAINTS.md` 为准）
 - **测试基线**: 全绿（计数随演进取值漂移，以 `make test-all` / CI 实跑输出为准；需真实 LLM/网络的用例单独标记）
 - **核心能力**:
   - 认知循环 v1+v2（自适应深度控制、并行分支预测、运行时异常检测）
@@ -43,7 +43,7 @@ Sisyphus 是一个**认知计算引擎 (Cognitive Computation Engine)**，实现
 | 存储层 | `crates/sisyphus-mem/src/` (store.rs, vector_memory.rs) |
 | REST 路由 | `crates/sisyphus-bridge/src/http/` (mod.rs 注册, handlers*.rs 实现) |
 | 战略定义 | `docs/ROADMAP.md` |
-| 决策记录 | `docs/adr/`（当前 21 份，编号至 021-quality-gate-degradation-audit） |
+| 决策记录 | `docs/adr/`（编号至 022-cognitive-loop-v3-problem-statement，份数以目录实跑为准） |
 | 演进计划 | `docs/EVOLUTION_PLAN.md` |
 
 ## 🧪 常用命令

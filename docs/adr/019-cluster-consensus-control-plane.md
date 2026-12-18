@@ -1,6 +1,6 @@
 # ADR-019: ClusterConsensus 控制面（强一致决策）准入条件
 
-**Status**: Proposed（2026-11-08，**条件触发**；未在生产路径启用）→ **准入准备中**（2026-11-10；详见新增「准入准备检查清单」；生产启用仍须满足 §3 全部条件并留证据）  
+**Status**: **Superseded（2026-12-16，减法提交 `3cba4fa7`）**——分布式控制面主体（协调器/共识/protobuf RPC/配置段）已删除，单机优先由 `LocalConsensus` 替代；本文仅作历史记录保留。原状态：Proposed（2026-11-08，**条件触发**；未在生产路径启用）→ 准入准备中（2026-11-10）  
 **Deciders**: core team  
 **Related**: ADR-009（分布式 v2）、ADR-017（StateProposal 数据面）、ADR-018（协调/聚合范围，6.5）
 

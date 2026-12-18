@@ -1,6 +1,6 @@
 # OpenCodePro 战略进化路线图 (Roadmap)
 
-> 状态：✅ **全部阶段已完成**。以下路线图中的所有规划功能均已实现。
+> 状态：📦 **历史快照**（最后更新 2026-06-27；原文记录为「全部阶段已完成」）。当前状态与门禁以 `CONSTRAINTS.md`、`CHANGELOG.md` 与 `docs/plans/single-node-refinement-plan.md` 为准；2026-12 起主线为单机优先与控制面减法。
 > 最后更新：2026-06-27
 
 ## 1. 当前状态分析 (Current State)

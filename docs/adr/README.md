@@ -22,7 +22,8 @@
 | [015](./015-reverse-anti-entropy-pull.md) | 反向反熵拉取（服务端流建立后主动拉 dialer） | Implemented（2026-11-05） | 2026-11-05 |
 | [016](./016-federated-experience-aggregation.md) | 联邦经验聚合（入站经验质量门槛） | Implemented（2026-11-05） | 2026-11-05 |
 | [017](./017-strategy-weights-consensus.md) | 集群策略权重同步（每节点快照 + generation 取新） | Implemented（2026-11-06） | 2026-11-06 |
-| [020](./020-cluster-control-plane-rest-scheduler-integration.md) | Cluster control plane — REST 写入 / scheduler lease integration | Accepted（REST 写入=否 / 调度器 B=不接入） | 2026-11-10 |
+| [019](./019-cluster-consensus-control-plane.md) | ClusterConsensus 控制面（强一致决策）准入条件 | Superseded（2026-12-16 减法删除分布式控制面） | 2026-11-08 |
+| [020](./020-cluster-control-plane-rest-scheduler-integration.md) | Cluster control plane — REST 写入 / scheduler lease integration | Superseded（2026-12-16 减法删除分布式控制面；原 REST 写入=否 / 调度器 B=不接入） | 2026-11-10 |
 | [021](./021-quality-gate-degradation-audit.md) | 质量门禁退化审计（静态证据 + 语义退化检查，绝不静默放行） | Accepted | 2026-11-14 |
 | [022](./022-cognitive-loop-v3-problem-statement.md) | 认知循环 v3 问题陈述与分阶段决策 | Accepted（分阶段决策，2026-12-10） | 2026-11-22 |
 

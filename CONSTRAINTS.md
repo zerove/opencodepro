@@ -23,11 +23,18 @@ justrust test -p <crate>
 重型 crate 专项（本地全绿不等于全量，见第 6 节）：sisyphus-bridge / sisyphus-sandbox / sisyphus-sandboxd / sisyphus-tests 因编译开销大被 `test-all` 排除，须单独跑对应 CI 段：
 
 ```bash
+cargo check -p sisyphus-bridge --no-default-features
+cargo clippy -p sisyphus-bridge --no-default-features -- -A clippy::double-must-use -D warnings
 cargo test -p sisyphus-bridge --no-default-features --lib
+cargo test -p sisyphus-bridge --no-default-features --test webui_contract
+cargo run -p eval-runner --bin no-panic-check -- --baseline .sisyphus/quality/panic-baseline.json crates/ webui/
+CARGO_BUILD_JOBS=1 make smoke-bridge-record
 cargo clippy -p sisyphus-sandbox -- -A clippy::double-must-use -D warnings
 cargo clippy -p sisyphus-sandboxd -- -A clippy::double-must-use -D warnings
 cargo clippy -p sisyphus-tests -- -A clippy::double-must-use -D warnings
 ```
+
+CI 红灯面一键复现（`.github/workflows/ci.yml` 的 fmt/审计/桥接/契约/冒烟合集，详见 `Makefile`）：`make ci-parity`。`make ci-quick` 与旧版 `make ci-bridge` 不含 machete、no-panic、bridge no-sandbox clippy 与 smoke，不得作为完成证据。
 
 ## 2. 数值门禁（唯一来源，禁止双写）
 
@@ -67,5 +74,5 @@ cargo clippy -p sisyphus-tests -- -A clippy::double-must-use -D warnings
 ## 6. 完成定义
 
 - 日常变更：`make check-all` 全绿 + 验证者原始输出；
-- 触及桥接/沙箱/跨进程：另加第 1 节重型 crate 专项全绿；
+- 触及桥接/沙箱/跨进程：另加第 1 节重型 crate 专项全绿（含 no-panic 扫描、`webui_contract` 与 `smoke-bridge-record`；或直接跑 `make ci-parity` 留下原样输出）；
 - 仅 `ci-quick`、仅单 crate 或仅本地绿，均不许宣称完成；`DEVELOPMENT_STANDARD.md` 的六步闭环为流程正本，与全局分级冲突时按本文件门禁节裁定流程细节。

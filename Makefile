@@ -61,6 +61,7 @@ BRIDGE_DEPS = crates/sisyphus-bridge/src/main.rs crates/sisyphus-bridge/Cargo.to
 #
 # Usage:
 #   make check-all         # lightweight batch (alias: --exclude bridge/sandbox/tests)
+#   make ci-parity         # 复现 CI 红灯面（fmt/check-all/clippy/deny/machete/no-panic/bridge/契约/smoke）
 #   make check-sandbox     # sandbox alone (wasmtime, isolated)
 #   make check-tests       # integration tests alone (wasmtime, isolated)
 #   make check-bridge      # bridge alone
@@ -94,7 +95,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability
 .PHONY: target-gc target-gc-apply target-size
 .PHONY: dev-tui run-tui clean
-.PHONY: dev ci-quick dev-fmt dev-clippy dev-test ci-bridge
+.PHONY: dev ci-quick dev-fmt dev-clippy dev-test ci-bridge ci-parity
 
 all: check-all
 
@@ -129,10 +130,37 @@ dev-test:
 	@echo "━━━ 3/4 lib tests ━━━"
 	cargo test --workspace --exclude sisyphus-bridge --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests --lib
 
-# make ci-bridge: bridge 单独 clippy（重型 crate 隔离）
+# make ci-bridge: bridge 单独 clippy（与 CI `Bridge (no sandbox)` 同参数）
+# 必须带 `--no-default-features`：默认 features 会启用 sandbox/wasmtime，
+# 且 CI 是在 no-sandbox 口径下跑 `-A clippy::double-must-use -D warnings`。
 ci-bridge:
-	@echo "━━━ 4/4 bridge clippy ━━━"
-	cargo clippy -p sisyphus-bridge -- -D warnings
+	@echo "━━━ 4/4 bridge clippy (CI: --no-default-features) ━━━"
+	cargo clippy -p sisyphus-bridge --no-default-features -- -A clippy::double-must-use -D warnings
+
+# make ci-parity: 本地复现 CI 的“红灯面”（与 .github/workflows/ci.yml 对齐）。
+#
+# 为什么需要它：`make check-all` / `ci-quick` / 旧版 `ci-bridge` 都不覆盖
+# `cargo machete`、no-panic 扫描、bridge `--no-default-features` clippy、
+# bridge 集成契约测试与 smoke-bridge-record。结构性拆分（搬文件）或默认行为
+# 变更漏改一个调用点时，本地全绿而 CI 红（2026-12-12–16 连续失败即此模式）。
+# 较重但确保与 CI 失败面一致；改动 bridge / tools-executor / 权限默认值后必跑。
+ci-parity:
+	@echo "━━━ 1/5 fmt + check-all + 轻量 clippy ━━━"
+	cargo fmt --all --check
+	$(MAKE) check-all
+	cargo clippy --workspace --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests --exclude sisyphus-bridge -- -A clippy::double-must-use -D warnings
+	@echo "━━━ 2/5 deny + machete ━━━"
+	cargo deny check
+	cargo machete crates webui evals
+	@echo "━━━ 3/5 no-panic 扫描 ━━━"
+	cargo run -p eval-runner --bin no-panic-check -- --baseline .sisyphus/quality/panic-baseline.json crates/ webui/
+	@echo "━━━ 4/5 bridge (no sandbox) ━━━"
+	cargo check -p sisyphus-bridge --no-default-features
+	cargo clippy -p sisyphus-bridge --no-default-features -- -A clippy::double-must-use -D warnings
+	cargo test -p sisyphus-bridge --no-default-features --lib
+	@echo "━━━ 5/5 webui 契约 + bridge record smoke ━━━"
+	cargo test -p sisyphus-bridge --no-default-features --test webui_contract
+	CARGO_BUILD_JOBS=1 $(MAKE) smoke-bridge-record
 
 # — workspace commands (exclude heavy crates) —
 #
