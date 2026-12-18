@@ -3225,17 +3225,16 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
 
-    let samples = vec![
-        ("sample_a_accept", vec![0.5, 0.8]),
-        ("sample_b_reject", vec![0.5, 0.3]),
-        ("sample_c_converge", vec![0.0]),
-    ];
-
     let mut reports = Vec::new();
     metrics::with_local_recorder(&recorder, || {
         let rt =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
         rt.block_on(async {
+            let samples = vec![
+                ("sample_a_accept", vec![0.5, 0.8]),
+                ("sample_b_reject", vec![0.5, 0.3]),
+                ("sample_c_converge", vec![0.0]),
+            ];
             for (name, deviations) in samples {
                 let manager = setup_manager(deviations).await;
                 let config_sop = SOPGraphConfig {
@@ -3277,6 +3276,74 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
                     "token_exhausted": budget.exhausted,
                 }));
             }
+
+            // pivot/恢复边界
+            let manager = setup_manager_with_sequenced_reflector(
+                [0.9, 0.0],
+                2,
+                ".omo/test_knowledge_stage_baseline_pivot",
+            )
+            .await;
+            let (_res, report, _evolved) = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_pivot_recovery",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await
+                .expect("pivot recovery should complete");
+            let budget = manager.token_budget.read().snapshot();
+            reports.push(serde_json::json!({
+                "sample": "sample_d_pivot_recovery",
+                "sop_id": "test_stage_baseline_pivot_recovery",
+                "iterations": report.iterations,
+                "converged": report.converged,
+                "final_deviation": report.final_deviation,
+                "token_usage": budget.usage,
+                "token_cap": budget.cap,
+                "token_exhausted": budget.exhausted,
+            }));
+
+            // 未收敛边界（达到迭代上限）
+            let manager = setup_manager_with_seq_threshold(
+                [0.9, 0.9, 0.9],
+                2,
+                ".omo/test_knowledge_stage_baseline_non_converge",
+                false,
+                0.01,
+            )
+            .await;
+            let (_res, report, _evolved) = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_non_converged",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await
+                .expect("non-converged loop should still return report");
+            let budget = manager.token_budget.read().snapshot();
+            reports.push(serde_json::json!({
+                "sample": "sample_e_non_converged",
+                "sop_id": "test_stage_baseline_non_converged",
+                "iterations": report.iterations,
+                "converged": report.converged,
+                "final_deviation": report.final_deviation,
+                "token_usage": budget.usage,
+                "token_cap": budget.cap,
+                "token_exhausted": budget.exhausted,
+            }));
         });
     });
 
@@ -3289,11 +3356,20 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
         .iter()
         .filter(|(key, _, _, _)| key.key().name() == "cognitive_loop_stage_tokens_total")
         .count();
+    let stage_token_by_stage = |stage: &str| {
+        snapshot
+            .iter()
+            .filter(|(key, _, _, _)| {
+                key.key().name() == "cognitive_loop_stage_tokens_total"
+                    && key.key().labels().any(|l| l.key() == "stage" && l.value() == stage)
+            })
+            .count()
+    };
     let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
 
-    assert_eq!(reports.len(), 3);
+    assert_eq!(reports.len(), 5);
     assert!(
-        total_stage_series >= 3,
+        total_stage_series >= 5,
         "expected stage counters, got {total_stage_series}"
     );
     assert!(
@@ -3309,6 +3385,11 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
             "success_rate": (converged_count as f64) / (reports.len() as f64),
             "stage_counter_series_total": total_stage_series,
             "stage_token_counter_series_total": total_stage_token_series,
+            "stage_token_counter_series_by_stage": {
+                "predict": stage_token_by_stage("predict"),
+                "reflect": stage_token_by_stage("reflect"),
+                "critique": stage_token_by_stage("critique"),
+            },
             "samples": reports,
         })
     );
