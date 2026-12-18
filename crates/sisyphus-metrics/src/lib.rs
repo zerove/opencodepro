@@ -63,6 +63,30 @@ pub fn record_cognitive_iteration(
     }
 }
 
+/// Record a cognitive loop stage cost metric.
+///
+/// `stage` is one of `predict` / `execute` / `reflect` / `evolve`. Iteration is
+/// not a label: it is unbounded and would explode Prometheus cardinality over
+/// long sessions (same reason [`record_cognitive_iteration`] ignores it).
+///
+/// Emits:
+/// - `cognitive_loop_stages_total` (counter, sop_id/stage)
+/// - `cognitive_loop_stage_duration_seconds` (histogram, sop_id/stage)
+pub fn record_cognitive_stage(sop_id: &str, stage: &str, duration_secs: f64) {
+    metrics::counter!(
+        "cognitive_loop_stages_total",
+        "sop_id" => sop_id.to_string(),
+        "stage" => stage.to_string()
+    )
+    .increment(1);
+    metrics::histogram!(
+        "cognitive_loop_stage_duration_seconds",
+        "sop_id" => sop_id.to_string(),
+        "stage" => stage.to_string()
+    )
+    .record(duration_secs);
+}
+
 /// Record SOP execution metric.
 ///
 /// Emits:
@@ -207,6 +231,62 @@ mod tests {
     #[test]
     fn test_record_cognitive_iteration_converged_smoke() {
         record_cognitive_iteration("test_sop", 3, 0.05, true, 0.3);
+    }
+
+    #[test]
+    fn test_record_cognitive_stage_smoke() {
+        record_cognitive_stage("test_sop", "predict", 0.5);
+        record_cognitive_stage("test_sop", "execute", 2.0);
+        record_cognitive_stage("test_sop", "reflect", 1.2);
+        record_cognitive_stage("test_sop", "evolve", 0.8);
+    }
+
+    #[test]
+    fn test_record_cognitive_stage_emits_stage_label_and_values() {
+        use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            record_cognitive_stage("sop-a", "predict", 0.25);
+            record_cognitive_stage("sop-a", "predict", 0.75);
+            record_cognitive_stage("sop-a", "reflect", 1.5);
+        });
+
+        let snapshot = snapshotter.snapshot().into_vec();
+        let lookup = |name: &str, stage: &str| {
+            snapshot
+                .iter()
+                .find(|(key, _, _, _)| {
+                    key.key().name() == name
+                        && key.key().labels().any(|l| l.key() == "stage" && l.value() == stage)
+                })
+                .map(|(_, _, _, value)| value)
+        };
+
+        match lookup("cognitive_loop_stage_duration_seconds", "predict") {
+            Some(DebugValue::Histogram(values)) => {
+                assert_eq!(values.len(), 2);
+                assert_eq!(values[0].into_inner(), 0.25);
+                assert_eq!(values[1].into_inner(), 0.75);
+            },
+            other => panic!("expected predict stage histogram, got {other:?}"),
+        }
+        match lookup("cognitive_loop_stages_total", "predict") {
+            Some(DebugValue::Counter(value)) => assert_eq!(*value, 2),
+            other => panic!("expected predict stage counter, got {other:?}"),
+        }
+        match lookup("cognitive_loop_stage_duration_seconds", "reflect") {
+            Some(DebugValue::Histogram(values)) => {
+                assert_eq!(values.len(), 1);
+                assert_eq!(values[0].into_inner(), 1.5);
+            },
+            other => panic!("expected reflect stage histogram, got {other:?}"),
+        }
+        match lookup("cognitive_loop_stages_total", "reflect") {
+            Some(DebugValue::Counter(value)) => assert_eq!(*value, 1),
+            other => panic!("expected reflect stage counter, got {other:?}"),
+        }
     }
 
     #[test]

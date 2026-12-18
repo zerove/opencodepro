@@ -42,6 +42,47 @@ impl Drop for ActiveExecutionGuard {
     }
 }
 
+/// 单个认知阶段的成本观测 guard：drop 时上报阶段耗时。
+///
+/// **作用域必须只覆盖一个阶段**。不能在同一个块里用同名 `let` 反复遮蔽
+/// （`let _stage_guard = ...` 写四次）：Rust 的遮蔽不会提前 drop 旧值，
+/// 四个 guard 会一起活到迭代结束，量到的都变成「阶段开始 → 迭代结束」。
+/// 调用点因此用 `{ ... }` 块把每个 guard 夹在对应阶段内。
+struct CognitiveStageGuard<'a> {
+    sop_id: &'a str,
+    iteration: usize,
+    stage: &'static str,
+    started: Instant,
+}
+
+impl Drop for CognitiveStageGuard<'_> {
+    fn drop(&mut self) {
+        let elapsed = self.started.elapsed();
+        sisyphus_metrics::record_cognitive_stage(self.sop_id, self.stage, elapsed.as_secs_f64());
+        tracing::debug!(
+            sop_id = self.sop_id,
+            iteration = self.iteration,
+            stage = self.stage,
+            duration_ms = elapsed.as_millis() as u64,
+            "cognitive stage completed"
+        );
+    }
+}
+
+/// 开始观测一个认知阶段的耗时（guard 离开作用域时记录）。
+fn stage_cost_guard<'a>(
+    sop_id: &'a str,
+    iteration: usize,
+    stage: &'static str,
+) -> CognitiveStageGuard<'a> {
+    CognitiveStageGuard {
+        sop_id,
+        iteration,
+        stage,
+        started: Instant::now(),
+    }
+}
+
 /// 认知循环引擎（deepening seam）。
 ///
 /// 把「预测 → 执行 → 反思 → 演进」的循环主体收敛为一个可替换的执行引擎
@@ -321,8 +362,9 @@ impl StrategicManager {
             // `exec_pivot` 只标记**执行阶段**发生的 StrategicPivot，与
             // `pivot_reason` 的预测期赋值（Logical Flaw）严格区分。
             let mut exec_pivot = false;
-            let (prediction, mut pivot_reason) = self
-                .predict_phase(
+            let (prediction, mut pivot_reason) = {
+                let _stage_guard = stage_cost_guard(sop_id, iteration, "predict");
+                self.predict_phase(
                     &current_ref,
                     &ctx,
                     sop_id,
@@ -335,7 +377,8 @@ impl StrategicManager {
                     &stream_tx,
                 )
                 .instrument(predict_span)
-                .await?;
+                .await?
+            };
 
             let exec_ctx = if iteration == 0 {
                 initial_ctx_for_iter.clone()
@@ -345,8 +388,9 @@ impl StrategicManager {
 
             // 2. 执行（Execute）
             let exec_span = tracing::info_span!("execute_phase", sop_id = %sop_id, iteration);
-            let (final_ctx, result) = self
-                .execute_phase(
+            let (final_ctx, result) = {
+                let _stage_guard = stage_cost_guard(sop_id, iteration, "execute");
+                self.execute_phase(
                     &executor,
                     &current_ref,
                     current_start,
@@ -367,7 +411,8 @@ impl StrategicManager {
                     &mut exec_pivot,
                 )
                 .instrument(exec_span)
-                .await?;
+                .await?
+            };
 
             final_result = result.clone();
             if !exec_pivot {
@@ -376,8 +421,9 @@ impl StrategicManager {
 
             // 3. 反思（Reflect）
             let reflect_span = reflection_span(sop_id, iteration);
-            let reflection = self
-                .reflect_phase(
+            let reflection = {
+                let _stage_guard = stage_cost_guard(sop_id, iteration, "reflect");
+                self.reflect_phase(
                     &current_ref,
                     &final_ctx,
                     &prediction,
@@ -391,12 +437,14 @@ impl StrategicManager {
                     &stream_tx,
                 )
                 .instrument(reflect_span)
-                .await?;
+                .await?
+            };
 
             // 4. 演进（Evolve）
             let evolve_span = evolution_span(sop_id, iteration);
-            let evolved_graph = self
-                .evolve_phase(
+            let evolved_graph = {
+                let _stage_guard = stage_cost_guard(sop_id, iteration, "evolve");
+                self.evolve_phase(
                     &ctx,
                     &current_ref,
                     &reflection,
@@ -406,7 +454,8 @@ impl StrategicManager {
                     project_id,
                 )
                 .instrument(evolve_span)
-                .await;
+                .await
+            };
 
             // 4.5 在采纳演进结果之前先做验证
             let final_evolved_graph = if let Some(eg) = evolved_graph {

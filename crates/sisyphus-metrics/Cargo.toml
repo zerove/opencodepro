@@ -27,4 +27,5 @@ default = []
 otel = ["tracing-opentelemetry", "opentelemetry", "opentelemetry-otlp", "opentelemetry_sdk", "opentelemetry-semantic-conventions"]
 
 [dev-dependencies]
+metrics-util = { version = "0.19", default-features = false, features = ["debugging"] }
 tempfile = "3"
