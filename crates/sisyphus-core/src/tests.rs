@@ -3215,3 +3215,92 @@ fn test_cognitive_loop_baseline_sample_report() {
         })
     );
 }
+
+/// P1 固定样本集基线：多样本汇总收敛率/迭代/偏差/token 预算快照（不启用自适应配额）。
+#[test]
+fn test_cognitive_loop_baseline_multi_sample_report() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+
+    let samples = vec![
+        ("sample_a_accept", vec![0.5, 0.8]),
+        ("sample_b_reject", vec![0.5, 0.3]),
+        ("sample_c_converge", vec![0.0]),
+    ];
+
+    let mut reports = Vec::new();
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            for (name, deviations) in samples {
+                let manager = setup_manager(deviations).await;
+                let config_sop = SOPGraphConfig {
+                    nodes: vec![SOPNodeConfig {
+                        name: "n0".into(),
+                        kind: NodeKind::Wasm {
+                            tool_id: "t".into(),
+                            fuel_limit: 100,
+                            args: Vec::new(),
+                        },
+                    }],
+                    edges: vec![],
+                };
+                let sop_graph = make_sop_graph(&config_sop);
+                let sop_id = format!("test_stage_baseline_{name}");
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        sop_graph,
+                        &sop_id,
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("loop should complete");
+                let budget = manager.token_budget.read().snapshot();
+                reports.push(serde_json::json!({
+                    "sample": name,
+                    "sop_id": sop_id,
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "final_deviation": report.final_deviation,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                }));
+            }
+        });
+    });
+
+    let snapshot = snapshotter.snapshot().into_vec();
+    let total_stage_series = snapshot
+        .iter()
+        .filter(|(key, _, _, _)| key.key().name() == "cognitive_loop_stages_total")
+        .count();
+    let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
+
+    assert_eq!(reports.len(), 3);
+    assert!(
+        total_stage_series >= 3,
+        "expected stage counters, got {total_stage_series}"
+    );
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE_MULTI {}",
+        serde_json::json!({
+            "sample_count": reports.len(),
+            "converged_count": converged_count,
+            "success_rate": (converged_count as f64) / (reports.len() as f64),
+            "stage_counter_series_total": total_stage_series,
+            "samples": reports,
+        })
+    );
+}
