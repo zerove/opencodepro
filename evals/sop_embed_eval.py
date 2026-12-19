@@ -75,45 +75,64 @@ def make_vectors(names: list[str], codec: str) -> dict[str, list[float]]:
     raise ValueError(f"unknown codec: {codec}")
 
 
-def ap(query_names: list[str], truth_names: list[str], vec: dict[str, list[float]], k: int) -> dict:
-    """AP for one query against the "ground truth" name (the first one)."""
-    q = query_names[0]
-    sims = sorted(truth_names, key=lambda t: -cosine(vec[q], vec[t]))
+def ap(
+    query: str,
+    target: str,
+    catalog_names: list[str],
+    vec: dict[str, list[float]],
+    k: int,
+) -> dict:
+    """AP for one query against a target catalog name."""
+    if query not in vec:
+        return {"hits": 0, "ap": 0.0, "topk": [], "error": "query_not_encoded"}
+    sims = sorted(catalog_names, key=lambda t: -cosine(vec[query], vec[t]))
     topk = sims[:k]
-    hits = 1 if q in topk else 0
+    hits = 1 if target in topk else 0
     if not hits:
         return {"hits": 0, "ap": 0.0, "topk": topk}
-    # 单条 ground truth：AP = 1 / rank（rank 从 1 起）。此前误把 rank 当 AP，
-    # 会让 mAP 大于 hit@k（例如 rank=2 记 2.0），与 Rust bench 口径不一致。
-    rank = topk.index(q) + 1
+    rank = topk.index(target) + 1
     return {"hits": 1, "ap": 1.0 / rank, "topk": topk}
 
 
 def run(truth: dict, codec: str, k: int) -> dict:
     names: list[str] = []
-    for dag in truth["dags"]:
+    for dag in truth.get("dags", []):
         names.extend(dag["node_names"])
     # 去重 + 排序（确保位置一致，vec/排序稳定）
-    names = sorted(set(names))
+    catalog = sorted(set(names))
 
-    vec = make_vectors(names, codec)
-    truth_names = names
+    # 收集查询（兼容旧格式：pattern_set[0]==target；新格式：query/target 分离）
+    normalized = []
+    for q in truth["queries"]:
+        if "query" in q and "target" in q:
+            query, target = q["query"], q["target"]
+        else:
+            query = q["pattern_set"][0]
+            target = q.get("target", query)
+        normalized.append((q, query, target))
+
+    # 编码目录名 + 查询名（held-out 查询可能不在目录中）
+    all_names = sorted(set(catalog).union({query for _, query, _ in normalized}))
+    vec = make_vectors(all_names, codec)
 
     total_hit = 0
     total_ap = 0.0
-    per_quality = {"a": [0, 0.0], "b": [0, 0.0]}
+    per_quality: dict[str, list[float]] = {}
     by_id: dict[str, dict] = {}
 
-    for q in truth["queries"]:
-        r = ap(q["pattern_set"], truth_names, vec, k)
-        rec = {"hit": r["hits"], "ap": r["ap"], "topk": r["topk"]}
+    for q, query, target in normalized:
+        r = ap(query, target, catalog, vec, k)
+        rec = {"hit": r["hits"], "ap": r["ap"], "topk": r["topk"], "query": query, "target": target}
+        if "error" in r:
+            rec["error"] = r["error"]
         by_id[q["id"]] = rec
         total_hit += r["hits"]
         total_ap += r["ap"]
         qa = q.get("quality", "a")
-        if qa in per_quality:
-            per_quality[qa][0] += r["hits"]
-            per_quality[qa][1] += r["ap"]
+        if qa not in per_quality:
+            per_quality[qa] = [0, 0.0]
+        per_quality[qa][0] += r["hits"]
+        per_quality[qa][1] += r["ap"]
 
     n = max(1, len(truth["queries"]))
     cnt: dict[str, int] = Counter(x.get("quality", "a") for x in truth["queries"])
@@ -134,16 +153,26 @@ def run(truth: dict, codec: str, k: int) -> dict:
 
     # 双线输出：JSON（machine-readable）+ 单行摘要（human-readable）
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    print("summary: hit@{}={:.4f} mAP@{}={:.4f} (queries={}, k={})".format(k, result["hit@k"], k, result["mAP@k"], n, k))
+    print(
+        "summary: hit@{}={:.4f} mAP@{}={:.4f} (queries={}, k={})".format(
+            k, result["hit@k"], k, result["mAP@k"], n, k
+        )
+    )
     return result
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--truth", required=True, help="ground truth JSON（见 ground_truth_gen.py）")
+    ap.add_argument(
+        "--truth", required=True, help="ground truth JSON（见 ground_truth_gen.py）"
+    )
     ap.add_argument("--codec", default="none", help="none|name_hash|name_hash_dense16")
     ap.add_argument("--k", type=int, default=5, help="hit@k / mAP@k")
-    ap.add_argument("--case", action="append", help="过滤 query id（可重复，如 q-lib-case-backwards-00）")
+    ap.add_argument(
+        "--case",
+        action="append",
+        help="过滤 query id（可重复，如 q-lib-case-backwards-00）",
+    )
     args = ap.parse_args()
 
     truth = json.loads(Path(args.truth).read_text(encoding="utf-8"))

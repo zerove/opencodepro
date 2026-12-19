@@ -540,6 +540,7 @@
 - [x] **决策记录**: ADR-022 已由 Proposed 更新为 Accepted（分阶段决策，2026-12-10；P3 词法融合部分落地、P1 可观测部分先行、P2/P4/P5 与其余未决项保持暂缓）（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`；TODO 审计按设计文档条目豁免）
 - [x] **P1 基线观测与固定样本矩阵（2026-12-19）**: 阶段耗时/阶段 token 指标 + 5 样本基线（accept/reject/converge/pivot-recovery/non-converged）+ 静态 cap 对照（默认 off）；证据：`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_multi_sample_report`、`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_multi_sample_report_with_static_cap`、`docs/benchmarks/cognitive-stage-baseline-2026-12-19-f3926635.md`
 - [ ] **P1 后续实施**: 在 predict/reflect/evolve 间按偏差/异常做自适应 token 配额（须先有固定预算下成功率、收敛迭代数与阶段成本的回归基准；未达入口证据前不实施）
+- [x] **P3 词法扰动 held-out 探针（2026-12-19）**: 36 条非同名改写/同义扰动查询 A/B（name_hash vs none）已实跑，验证词法匹配在改写下显著退化（hit@5/mAP@5=0.0833/0.0648 vs 0.0000；同名基线 1.0）；证据：`make sop-embed-eval-heldout`、`docs/benchmarks/sop-embed-heldout-paraphrase-2026-12-19.md`
 - [ ] **P3 后续验证**: SOP 节点 embedding 语义泛化验证（同义/改写查询、结构相似度、held-out DAG、真实经验库任务级 A/B；证据齐备后另行决策是否接入 `predict_phase`）
 - [ ] **P5 后续实施**: 长期记忆压缩与分层检索策略（明确压缩对象、保留/淘汰规则、召回回归门槛与可追溯恢复方式）
 

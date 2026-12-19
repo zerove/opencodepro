@@ -860,7 +860,10 @@ SOP_CODEC ?= name_hash
 sop-embed-eval:
 	python3 evals/sop_embed_eval.py --truth evals/ground_truth_42.json --codec $(SOP_CODEC) --k 5
 
-.PHONY: sop-embed-eval
+sop-embed-eval-heldout:
+	python3 evals/sop_embed_eval.py --truth evals/ground_truth_synonym_heldout.json --codec $(SOP_CODEC) --k 5
+
+.PHONY: sop-embed-eval sop-embed-eval-heldout
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容
