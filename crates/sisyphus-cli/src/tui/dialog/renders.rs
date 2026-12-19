@@ -1443,6 +1443,25 @@ pub(super) fn render_cognitive_summary_dialog(frame: &mut ratatui::Frame, area: 
         ),
     ]));
 
+    right_lines.push(Line::from(Span::raw("")));
+    right_lines.push(Line::from(Span::styled(
+        "─ Stage cost (cached, from :health) ─",
+        Style::default().fg(theme.primary).add_modifier(Modifier::BOLD),
+    )));
+    if app.cognitive_stage_metrics.is_empty() {
+        right_lines.push(Line::from(Span::styled(
+            "no stage metrics (open :health to refresh)",
+            Style::default().fg(theme.muted),
+        )));
+    } else {
+        for m in &app.cognitive_stage_metrics {
+            right_lines.push(Line::from(Span::raw(format!(
+                "{:<8} n={:<4} t={:.2}s tok={}",
+                m.stage, m.count, m.duration_seconds_total, m.tokens_total
+            ))));
+        }
+    }
+
     let right_para =
         Paragraph::new(Text::from(right_lines)).block(Block::default().borders(Borders::NONE));
     frame.render_widget(right_para, right);
