@@ -315,3 +315,24 @@ async fn test_cognitive_trace_summary_sop_filter() {
     assert_eq!(json["reflection_count"], 1);
     assert_eq!(json["step_count"], 0);
 }
+
+#[tokio::test]
+async fn test_cognitive_stage_metrics_endpoint_shape() {
+    let (app, _bridge) = setup().await;
+    // Emit one sample so counters are non-zero in this process.
+    sisyphus_metrics::record_cognitive_stage("sop-stage-rest", "predict", 0.01);
+    sisyphus_metrics::record_cognitive_stage_tokens("sop-stage-rest", "predict", 7);
+
+    let (status, json) = get(&app, "/api/cognitive/stage-metrics").await;
+    assert_eq!(status, StatusCode::OK);
+    let stages = json["stages"].as_array().expect("stages array");
+    for name in ["predict", "execute", "reflect", "evolve"] {
+        assert!(
+            stages.iter().any(|s| s["stage"] == name),
+            "missing {name}: {json}"
+        );
+    }
+    let predict = stages.iter().find(|s| s["stage"] == "predict").unwrap();
+    assert!(predict["count"].as_u64().unwrap() >= 1);
+    assert!(predict["tokens_total"].as_u64().unwrap() >= 7);
+}
