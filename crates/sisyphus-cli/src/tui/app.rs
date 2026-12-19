@@ -1390,13 +1390,20 @@ impl App {
                     self.cog_trace.len()
                 )));
             },
-            crate::tui::background::BgOp::CognitiveSummaryFetched { summary } => {
+            crate::tui::background::BgOp::CognitiveSummaryFetched {
+                summary,
+                stage_metrics,
+            } => {
                 self.cog_summary = Some(summary);
+                if !stage_metrics.is_empty() {
+                    self.cognitive_stage_metrics = stage_metrics;
+                }
                 self.cog_summary_status = "connected".into();
                 if let Some(s) = &self.cog_summary {
                     self.add_log(LogEntry::Info(format!(
-                        "Fetched cognitive summary ({} decisions)",
-                        s.total_decisions
+                        "Fetched cognitive summary ({} decisions, {} stage metrics)",
+                        s.total_decisions,
+                        self.cognitive_stage_metrics.len()
                     )));
                 }
             },

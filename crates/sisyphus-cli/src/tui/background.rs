@@ -92,6 +92,7 @@ pub enum BgOp {
     /// 认知决策健康摘要（跨会话聚合）拉取结果。
     CognitiveSummaryFetched {
         summary: CognitiveSummaryRow,
+        stage_metrics: Vec<CognitiveStageMetricRow>,
     },
     CognitiveSummaryFailed(String),
     CognitiveTraceFailed(String),
@@ -716,6 +717,7 @@ pub fn spawn_fetch_cognitive_summary(
             // sop_id 仅含 ASCII 标识符（如 "sop-main"），直接拼接即可。
             url.push_str(&format!("&sop_id={sop}"));
         }
+        let stage_url = format!("{}/api/cognitive/stage-metrics", bridge_address);
         let result = async {
             let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&url))
                 .send()
@@ -726,11 +728,28 @@ pub fn spawn_fetch_cognitive_summary(
             }
             let summary: CognitiveSummaryRow =
                 resp.json().await.map_err(|e| format!("JSON parse failed: {e}"))?;
-            Ok(summary)
+
+            let stage_metrics = async {
+                let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&stage_url))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let data: serde_json::Value = resp.json().await.ok()?;
+                parse_cognitive_stage_metrics_response(&data)
+            }
+            .await
+            .unwrap_or_default();
+            Ok((summary, stage_metrics))
         }
         .await;
         let _ = tx.send(match result {
-            Ok(summary) => BgOp::CognitiveSummaryFetched { summary },
+            Ok((summary, stage_metrics)) => BgOp::CognitiveSummaryFetched {
+                summary,
+                stage_metrics,
+            },
             Err(e) => BgOp::CognitiveSummaryFailed(e),
         });
     });

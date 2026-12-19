@@ -1445,12 +1445,12 @@ pub(super) fn render_cognitive_summary_dialog(frame: &mut ratatui::Frame, area: 
 
     right_lines.push(Line::from(Span::raw("")));
     right_lines.push(Line::from(Span::styled(
-        "─ Stage cost (cached, from :health) ─",
+        "─ Stage cost (from :health/:cogsum) ─",
         Style::default().fg(theme.primary).add_modifier(Modifier::BOLD),
     )));
     if app.cognitive_stage_metrics.is_empty() {
         right_lines.push(Line::from(Span::styled(
-            "no stage metrics (open :health to refresh)",
+            "no stage metrics (refresh via :health or :cogsum)",
             Style::default().fg(theme.muted),
         )));
     } else {
