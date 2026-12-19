@@ -1582,16 +1582,38 @@ pub(super) fn render_health_dialog(frame: &mut ratatui::Frame, area: Rect, app: 
     .block(Block::default().borders(Borders::ALL).title(" Components "));
     frame.render_widget(table, chunks[1]);
 
-    // 3) 原始 JSON 预览（clamp scroll）
+    // 3) 认知阶段成本快照 + 原始 JSON 预览（clamp scroll）
+    let mut detail_lines: Vec<Line> = Vec::new();
+    if app.cognitive_stage_metrics.is_empty() {
+        detail_lines.push(Line::from(Span::styled(
+            "cognitive stage metrics: (no data)",
+            Style::default().fg(theme.muted),
+        )));
+    } else {
+        detail_lines.push(Line::from(Span::styled(
+            "cognitive stage metrics (P1, observability-only):",
+            Style::default().fg(theme.muted),
+        )));
+        for m in &app.cognitive_stage_metrics {
+            detail_lines.push(Line::from(Span::raw(format!(
+                "  {:<8} count={:<4} duration={:.3}s tokens={}",
+                m.stage, m.count, m.duration_seconds_total, m.tokens_total
+            ))));
+        }
+    }
+    detail_lines.push(Line::from(Span::raw("")));
+    detail_lines.push(Line::from(Span::styled(
+        "raw components JSON:",
+        Style::default().fg(theme.muted),
+    )));
     let raw_text =
         serde_json::to_string_pretty(&serde_json::Value::Object(app.health_components.clone()))
             .unwrap_or_else(|_| "<failed to serialize>".into());
-    let raw_lines: Vec<Line> = raw_text
-        .lines()
-        .skip(app.health_scroll)
-        .map(|l| Line::from(Span::raw(l.to_string())))
-        .collect();
-    let raw_para = Paragraph::new(Text::from(raw_lines))
-        .block(Block::default().borders(Borders::ALL).title(" Raw components JSON "));
+    detail_lines.extend(raw_text.lines().map(|l| Line::from(Span::raw(l.to_string()))));
+
+    let visible: Vec<Line> = detail_lines.into_iter().skip(app.health_scroll).collect();
+    let raw_para = Paragraph::new(Text::from(visible)).block(
+        Block::default().borders(Borders::ALL).title(" Cognitive stage metrics / Raw JSON "),
+    );
     frame.render_widget(raw_para, chunks[2]);
 }

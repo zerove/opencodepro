@@ -35,6 +35,15 @@ pub struct AnomalyRow {
     pub timestamp: u64,
 }
 
+/// REST 认知阶段成本快照（与 `/api/cognitive/stage-metrics` 对齐）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct CognitiveStageMetricRow {
+    pub stage: String,
+    pub count: u64,
+    pub duration_seconds_total: f64,
+    pub tokens_total: u64,
+}
+
 /// REST 认知决策健康摘要（与 `sisyphus_types::CognitiveTraceSummary` 对齐）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct CognitiveSummaryRow {
@@ -155,6 +164,8 @@ pub enum BgOp {
         components: serde_json::Map<String, serde_json::Value>,
         /// 原始 JSON（便于渲染全部字段）
         raw: serde_json::Value,
+        /// 认知阶段成本快照（可选，接口不存在时为空）
+        stage_metrics: Vec<CognitiveStageMetricRow>,
     },
     HealthDeepFailed(String),
 }
@@ -974,8 +985,10 @@ pub fn spawn_fetch_health_deep(bridge_address: String) -> tokio::sync::oneshot::
     // usage-scope: no-llm:non_llm_task
     tokio::spawn(async move {
         let url = format!("{}/health/deep", bridge_address);
+        let stage_url = format!("{}/api/cognitive/stage-metrics", bridge_address);
         let result = async {
-            let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&url))
+            let client = reqwest::Client::new();
+            let resp = crate::bridge::with_bearer_auth(client.get(&url))
                 .send()
                 .await
                 .map_err(|e| format!("HTTP request failed: {e}"))?;
@@ -986,14 +999,33 @@ pub fn spawn_fetch_health_deep(bridge_address: String) -> tokio::sync::oneshot::
             }
             let raw: serde_json::Value =
                 resp.json().await.map_err(|e| format!("JSON parse failed: {e}"))?;
-            parse_health_deep_response(&raw).ok_or_else(|| "missing fields".to_string())
+            let (all_ok, components, raw) =
+                parse_health_deep_response(&raw).ok_or_else(|| "missing fields".to_string())?;
+
+            // Best-effort: stage metrics may be unavailable on older bridge.
+            let stage_metrics = async {
+                let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&stage_url))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let data: serde_json::Value = resp.json().await.ok()?;
+                serde_json::from_value::<Vec<CognitiveStageMetricRow>>(data["stages"].clone()).ok()
+            }
+            .await
+            .unwrap_or_default();
+
+            Ok((all_ok, components, raw, stage_metrics))
         }
         .await;
         let _ = tx.send(match result {
-            Ok((all_ok, components, raw)) => BgOp::HealthDeepFetched {
+            Ok((all_ok, components, raw, stage_metrics)) => BgOp::HealthDeepFetched {
                 all_ok,
                 components,
                 raw,
+                stage_metrics,
             },
             Err(e) => BgOp::HealthDeepFailed(e),
         });

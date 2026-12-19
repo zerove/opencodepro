@@ -433,6 +433,8 @@ pub(crate) struct App {
     pub(crate) health_status: String,
     pub(crate) health_scroll: usize,
     pub(crate) health_last_refresh: Option<std::time::Instant>,
+    /// 认知阶段成本快照（/api/cognitive/stage-metrics，P1 可观测）
+    pub(crate) cognitive_stage_metrics: Vec<super::background::CognitiveStageMetricRow>,
 
     // 路线图数据（对话框状态）
     pub(crate) roadmap_projection: Option<String>,
@@ -629,6 +631,7 @@ impl App {
             health_status: "idle".into(),
             health_scroll: 0,
             health_last_refresh: None,
+            cognitive_stage_metrics: Vec::new(),
             roadmap_projection: None,
             roadmap_bottlenecks: None,
             roadmap_status: "disconnected".into(),
@@ -1424,9 +1427,11 @@ impl App {
                 all_ok,
                 components,
                 raw: _,
+                stage_metrics,
             } => {
                 self.health_all_ok = all_ok;
                 self.health_components = components;
+                self.cognitive_stage_metrics = stage_metrics;
                 self.health_status = if all_ok {
                     "all components ok".into()
                 } else {
@@ -1434,9 +1439,10 @@ impl App {
                 };
                 self.health_last_refresh = Some(std::time::Instant::now());
                 self.add_log(LogEntry::Info(format!(
-                    "Health probe: {} ({} components)",
+                    "Health probe: {} ({} components, {} stage metrics)",
                     if all_ok { "ok" } else { "degraded" },
-                    self.health_components.len()
+                    self.health_components.len(),
+                    self.cognitive_stage_metrics.len()
                 )));
             },
             crate::tui::background::BgOp::HealthDeepFailed(e) => {
