@@ -618,7 +618,7 @@ async fn test_duplicate_delivery_does_not_duplicate_experience() {
             Ok(Ok(ClusterEvent::ExperienceSync { exp_key, .. }))
                 if !exp_key.starts_with("link-probe:") =>
             {
-                break exp_key
+                break exp_key;
             },
             Ok(Ok(_)) => continue,
             Ok(Err(e)) => panic!("A 的本地广播通道意外关闭：{e}"),
@@ -760,7 +760,7 @@ async fn test_shipped_dialer_delivers_events_to_peer() {
             loop {
                 match rx.recv().await {
                     Ok(ClusterEvent::ExperienceSync { exp_key, .. }) if exp_key == key => {
-                        return true
+                        return true;
                     },
                     Ok(_) => continue,
                     Err(_) => return false,
@@ -1617,10 +1617,20 @@ async fn test_two_node_strategy_weights_propagate_and_merge() {
     // B 的聚合视图：A(2 uses, 2 succ) + B(1 use, 0 succ) = uses 3, successes 2。
     // 读守卫收在块内：parking_lot 的守卫不是 Send，跨 await 持有会被
     // `clippy::await_holding_lock` 拒绝，也会挡住 handler 的写锁。
-    let agg = {
-        let b_view = node_b.strategy_weights.read();
-        b_view.aggregate()
-    };
+    let agg = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let agg = {
+                let b_view = node_b.strategy_weights.read();
+                b_view.aggregate()
+            };
+            if agg.get("depth-first").is_some_and(|s| s.uses == 3 && s.successes == 2) {
+                return agg;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("B 聚合视图未在超时内收敛到预期 uses/successes");
     assert_eq!(agg["depth-first"].uses, 3);
     assert_eq!(agg["depth-first"].successes, 2);
     assert!((agg["depth-first"].success_rate() - 2.0 / 3.0).abs() < 1e-9);
