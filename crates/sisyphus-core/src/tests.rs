@@ -3597,7 +3597,7 @@ fn test_cognitive_loop_baseline_multi_sample_report_with_static_cap() {
     );
 }
 
-/// P1 静态预算候选 cap 对照（实验配置，默认 off）：固定 3 样本矩阵比较候选上限影响。
+/// P1 静态预算候选 cap 对照（实验配置，默认 off）：同一 5 样本矩阵比较候选上限影响。
 #[test]
 fn test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps() {
     use metrics_util::debugging::DebuggingRecorder;
@@ -3611,15 +3611,15 @@ fn test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps() {
         let rt =
             tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
         rt.block_on(async {
-            let samples = vec![
-                ("sample_a_accept", vec![0.5, 0.8]),
-                ("sample_b_reject", vec![0.5, 0.3]),
-                ("sample_c_converge", vec![0.0]),
-            ];
             for cap in [4096_u64, 8192, 16384] {
                 let mut reports = Vec::new();
-                for (name, deviations) in &samples {
-                    let manager = setup_manager(deviations.clone()).await;
+                let samples = vec![
+                    ("sample_a_accept", vec![0.5, 0.8]),
+                    ("sample_b_reject", vec![0.5, 0.3]),
+                    ("sample_c_converge", vec![0.0]),
+                ];
+                for (name, deviations) in samples {
+                    let manager = setup_manager(deviations).await;
                     let mut cfg = CognitiveLoopConfig::default();
                     cfg.token_budget.cap = Some(cap);
                     cfg.token_budget.reserve_ratio = 0.1;
@@ -3661,6 +3661,77 @@ fn test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps() {
                         "token_exhausted": budget.exhausted,
                     }));
                 }
+
+                let manager = setup_manager_with_sequenced_reflector(
+                    [0.9, 0.0],
+                    2,
+                    ".omo/test_knowledge_stage_baseline_candidate_pivot",
+                )
+                .await;
+                let mut cfg = CognitiveLoopConfig::default();
+                cfg.token_budget.cap = Some(cap);
+                cfg.token_budget.reserve_ratio = 0.1;
+                manager.apply_cognitive_loop_config(cfg);
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        single_node_sop(),
+                        &format!("test_stage_baseline_cap_{cap}_pivot_recovery"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("pivot recovery should complete");
+                let budget = manager.token_budget.read().snapshot();
+                reports.push(serde_json::json!({
+                    "sample": "sample_d_pivot_recovery",
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                }));
+
+                let manager = setup_manager_with_seq_threshold(
+                    [0.9, 0.9, 0.9],
+                    2,
+                    ".omo/test_knowledge_stage_baseline_candidate_non_converge",
+                    false,
+                    0.01,
+                )
+                .await;
+                let mut cfg = CognitiveLoopConfig::default();
+                cfg.token_budget.cap = Some(cap);
+                cfg.token_budget.reserve_ratio = 0.1;
+                manager.apply_cognitive_loop_config(cfg);
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        single_node_sop(),
+                        &format!("test_stage_baseline_cap_{cap}_non_converged"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("non-converged loop should still return report");
+                let budget = manager.token_budget.read().snapshot();
+                reports.push(serde_json::json!({
+                    "sample": "sample_e_non_converged",
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                }));
+
                 let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
                 let exhausted_count =
                     reports.iter().filter(|r| r["token_exhausted"] == true).count();
@@ -3678,14 +3749,14 @@ fn test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps() {
     });
 
     let _ = snapshotter.snapshot();
-    // 候选 cap 对固定 mock 样本（单次迭代 ~2037 tokens）不应触发耗尽或成功率回退。
+    // 候选 cap 对该 mock 基线不应触发耗尽或成功率回退（单样本上界 ~4104 tokens）。
     for row in &comparisons {
-        assert_eq!(row["sample_count"], 3);
+        assert_eq!(row["sample_count"], 5);
         assert_eq!(
             row["token_exhausted_count"], 0,
             "unexpected exhaustion: {row}"
         );
-        assert_eq!(row["converged_count"], 3, "success rate regressed: {row}");
+        assert_eq!(row["converged_count"], 4, "success rate regressed: {row}");
     }
 
     println!(
