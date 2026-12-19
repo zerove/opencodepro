@@ -96,7 +96,7 @@ pub(super) async fn publish_skill_handler(
                     error: format!("Skill {} not installed locally", req.skill_id),
                 }),
             )
-                .into_response()
+                .into_response();
         },
         Err(e) => {
             return (
@@ -107,7 +107,7 @@ pub(super) async fn publish_skill_handler(
                     error: e.to_string(),
                 }),
             )
-                .into_response()
+                .into_response();
         },
     };
 
@@ -387,7 +387,7 @@ pub(super) async fn submit_feedback_handler(
                     evolution_json: "".into(),
                 }),
             )
-                .into_response()
+                .into_response();
         },
     };
     match state.bridge.kernel().handle_feedback(feedback, project_id).await {
@@ -431,7 +431,7 @@ pub(super) async fn capture_experience_handler(
                     error: format!("Invalid plan JSON: {e}"),
                 }),
             )
-                .into_response()
+                .into_response();
         },
     };
     match state.bridge.kernel().capture_success(&req.plan_id, project_id, plan).await {
@@ -492,7 +492,7 @@ pub(super) async fn unshare_experience_handler(
                     error: "project_id is required to unshare".into(),
                 }),
             )
-                .into_response()
+                .into_response();
         },
     };
 
@@ -686,7 +686,7 @@ pub(super) async fn call_jcode_handler(
                     error: format!("Invalid context JSON: {e}"),
                 }),
             )
-                .into_response()
+                .into_response();
         },
     };
     match state.bridge.jcode_caller.call_tool("jcode/call", args).await {

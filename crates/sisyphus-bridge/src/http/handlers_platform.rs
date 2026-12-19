@@ -125,7 +125,7 @@ pub(super) async fn vector_search_handler(
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "embedding provider returned an empty vector",
-            )
+            );
         },
         Err(e) => return error_response(StatusCode::SERVICE_UNAVAILABLE, e.to_string()),
     };

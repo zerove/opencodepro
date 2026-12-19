@@ -37,7 +37,7 @@ pub(crate) async fn get_sop_handler(
                 StatusCode::BAD_REQUEST,
                 "Missing X-Sisyphus-Workspace-Id header",
             )
-                .into_response()
+                .into_response();
         },
     };
     match kernel.execution_manager.load_sop(&id, &project_id).await {
@@ -70,7 +70,7 @@ pub(crate) async fn save_sop_handler(
                 StatusCode::BAD_REQUEST,
                 "Missing X-Sisyphus-Workspace-Id header",
             )
-                .into_response()
+                .into_response();
         },
     };
     let sop_store = &state.bridge.kernel().execution_manager.sop_store;
@@ -96,7 +96,7 @@ pub(crate) async fn delete_sop_handler(
                 StatusCode::BAD_REQUEST,
                 "Missing X-Sisyphus-Workspace-Id header",
             )
-                .into_response()
+                .into_response();
         },
     };
     let sop_store = &state.bridge.kernel().execution_manager.sop_store;
