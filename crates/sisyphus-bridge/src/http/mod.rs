@@ -197,6 +197,10 @@ pub fn build_router(state: RestApiState) -> Router {
             get(cognitive_trace_summary_handler),
         )
         .route(
+            "/api/cognitive/stage-metrics",
+            get(cognitive_stage_metrics_handler),
+        )
+        .route(
             "/api/workspaces",
             get(list_workspaces_handler).post(create_workspace_handler),
         )

@@ -63,6 +63,85 @@ pub fn record_cognitive_iteration(
     }
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+/// Per-stage cognitive loop cost snapshot (global aggregate, P1 observability).
+pub struct CognitiveStageMetricSnapshot {
+    pub stage: String,
+    pub count: u64,
+    pub duration_seconds_total: f64,
+    pub tokens_total: u64,
+}
+
+#[derive(Default)]
+struct StageCounters {
+    count: std::sync::atomic::AtomicU64,
+    duration_micros_total: std::sync::atomic::AtomicU64,
+    tokens_total: std::sync::atomic::AtomicU64,
+}
+
+static STAGE_PREDICT: StageCounters = StageCounters {
+    count: std::sync::atomic::AtomicU64::new(0),
+    duration_micros_total: std::sync::atomic::AtomicU64::new(0),
+    tokens_total: std::sync::atomic::AtomicU64::new(0),
+};
+static STAGE_EXECUTE: StageCounters = StageCounters {
+    count: std::sync::atomic::AtomicU64::new(0),
+    duration_micros_total: std::sync::atomic::AtomicU64::new(0),
+    tokens_total: std::sync::atomic::AtomicU64::new(0),
+};
+static STAGE_REFLECT: StageCounters = StageCounters {
+    count: std::sync::atomic::AtomicU64::new(0),
+    duration_micros_total: std::sync::atomic::AtomicU64::new(0),
+    tokens_total: std::sync::atomic::AtomicU64::new(0),
+};
+static STAGE_EVOLVE: StageCounters = StageCounters {
+    count: std::sync::atomic::AtomicU64::new(0),
+    duration_micros_total: std::sync::atomic::AtomicU64::new(0),
+    tokens_total: std::sync::atomic::AtomicU64::new(0),
+};
+
+fn stage_counters(stage: &str) -> Option<&'static StageCounters> {
+    match stage {
+        "predict" => Some(&STAGE_PREDICT),
+        "execute" => Some(&STAGE_EXECUTE),
+        "reflect" => Some(&STAGE_REFLECT),
+        "evolve" => Some(&STAGE_EVOLVE),
+        _ => None,
+    }
+}
+
+fn saturating_f64_to_micros(v: f64) -> u64 {
+    if !v.is_finite() || v <= 0.0 {
+        return 0;
+    }
+    let micros = v * 1_000_000.0;
+    if micros >= (u64::MAX as f64) {
+        u64::MAX
+    } else {
+        micros as u64
+    }
+}
+
+/// Snapshot global cognitive stage counters (predict/execute/reflect/evolve).
+///
+/// This is an in-process observability view for health/trace surfaces; the
+/// Prometheus metrics remain the source for scrape/export.
+pub fn cognitive_stage_snapshot() -> Vec<CognitiveStageMetricSnapshot> {
+    ["predict", "execute", "reflect", "evolve"]
+        .into_iter()
+        .filter_map(|stage| {
+            let c = stage_counters(stage)?;
+            let micros = c.duration_micros_total.load(std::sync::atomic::Ordering::Relaxed);
+            Some(CognitiveStageMetricSnapshot {
+                stage: stage.to_string(),
+                count: c.count.load(std::sync::atomic::Ordering::Relaxed),
+                duration_seconds_total: (micros as f64) / 1_000_000.0,
+                tokens_total: c.tokens_total.load(std::sync::atomic::Ordering::Relaxed),
+            })
+        })
+        .collect()
+}
+
 /// Record a cognitive loop stage cost metric.
 ///
 /// `stage` is one of `predict` / `execute` / `reflect` / `evolve`. Iteration is
@@ -85,6 +164,13 @@ pub fn record_cognitive_stage(sop_id: &str, stage: &str, duration_secs: f64) {
         "stage" => stage.to_string()
     )
     .record(duration_secs);
+    if let Some(c) = stage_counters(stage) {
+        c.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        c.duration_micros_total.fetch_add(
+            saturating_f64_to_micros(duration_secs),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
 }
 
 /// 记录认知循环某阶段的 LLM token 估算消耗（P1 基线观测，不参与策略）。
@@ -101,6 +187,9 @@ pub fn record_cognitive_stage_tokens(sop_id: &str, stage: &str, tokens: u64) {
         "stage" => stage.to_string()
     )
     .record(tokens as f64);
+    if let Some(c) = stage_counters(stage) {
+        c.tokens_total.fetch_add(tokens, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Record SOP execution metric.
@@ -255,6 +344,27 @@ mod tests {
         record_cognitive_stage("test_sop", "execute", 2.0);
         record_cognitive_stage("test_sop", "reflect", 1.2);
         record_cognitive_stage("test_sop", "evolve", 0.8);
+    }
+
+    #[test]
+    fn test_cognitive_stage_snapshot_accumulates() {
+        let before = cognitive_stage_snapshot();
+        let before_predict =
+            before.iter().find(|s| s.stage == "predict").cloned().unwrap_or_default();
+        let before_reflect =
+            before.iter().find(|s| s.stage == "reflect").cloned().unwrap_or_default();
+
+        record_cognitive_stage("snap_sop", "predict", 1.5);
+        record_cognitive_stage_tokens("snap_sop", "predict", 42);
+        record_cognitive_stage_tokens("snap_sop", "reflect", 7);
+
+        let after = cognitive_stage_snapshot();
+        let predict = after.iter().find(|s| s.stage == "predict").unwrap();
+        let reflect = after.iter().find(|s| s.stage == "reflect").unwrap();
+        assert!(predict.count >= before_predict.count + 1);
+        assert!(predict.tokens_total >= before_predict.tokens_total + 42);
+        assert!(predict.duration_seconds_total >= before_predict.duration_seconds_total + 1.4);
+        assert!(reflect.tokens_total >= before_reflect.tokens_total + 7);
     }
 
     #[test]

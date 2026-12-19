@@ -103,9 +103,13 @@ pub(crate) async fn execute_goal_handler(
             let hint = if msg.contains("without any real execution result")
                 || msg.contains("StrategicPivot")
             {
-                Some("各轮均未产出可接受的真实执行结果：检查节点命令与显式成功状态、阈值/反思配置；可先用 `sisyphus sop run <id>` 验证直接执行路径。")
+                Some(
+                    "各轮均未产出可接受的真实执行结果：检查节点命令与显式成功状态、阈值/反思配置；可先用 `sisyphus sop run <id>` 验证直接执行路径。",
+                )
             } else if msg.contains("LLM") || msg.contains("model") || msg.contains("审计") {
-                Some("目标驱动路径可能依赖 LLM/审计能力：补齐模型配置与凭据，或先用 `sop run` 验证 SOP/DAG 执行。")
+                Some(
+                    "目标驱动路径可能依赖 LLM/审计能力：补齐模型配置与凭据，或先用 `sop run` 验证 SOP/DAG 执行。",
+                )
             } else {
                 None
             };
@@ -340,6 +344,15 @@ pub(crate) async fn cognitive_trace_summary_handler(
     }
 }
 
+/// 认知循环阶段成本快照（P1 可观测，进程内聚合，不改变默认策略）。
+pub(crate) async fn cognitive_stage_metrics_handler() -> impl IntoResponse {
+    let stages = sisyphus_metrics::cognitive_stage_snapshot();
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "stages": stages })),
+    )
+}
+
 pub(crate) async fn goal_stream_handler(
     State(state): State<RestApiState>,
     workspace: WorkspaceContext,
@@ -488,9 +501,13 @@ pub(crate) async fn execute_composite_handler(
             let hint = if msg.contains("without any real execution result")
                 || msg.contains("StrategicPivot")
             {
-                Some("各轮均未产出可接受的真实执行结果：检查节点命令与显式成功状态、阈值/反思配置；可先用 `sisyphus sop run <id>` 验证直接执行路径。")
+                Some(
+                    "各轮均未产出可接受的真实执行结果：检查节点命令与显式成功状态、阈值/反思配置；可先用 `sisyphus sop run <id>` 验证直接执行路径。",
+                )
             } else if msg.contains("LLM") || msg.contains("model") || msg.contains("审计") {
-                Some("目标驱动路径可能依赖 LLM/审计能力：补齐模型配置与凭据，或先用 `sop run` 验证 SOP/DAG 执行。")
+                Some(
+                    "目标驱动路径可能依赖 LLM/审计能力：补齐模型配置与凭据，或先用 `sop run` 验证 SOP/DAG 执行。",
+                )
             } else {
                 None
             };
