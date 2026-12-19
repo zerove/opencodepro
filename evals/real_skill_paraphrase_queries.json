@@ -1,0 +1,216 @@
+{
+  "description": "Curated paraphrase queries over real repo skill names (manual). Measures name-retrieval robustness, NOT semantic task understanding; ADR-022 P3 probe.",
+  "catalog": [
+    "debugging",
+    "tdd",
+    "refactoring",
+    "health-check",
+    "parallel-orchestration",
+    "security-and-hardening",
+    "runtime-verification",
+    "semantic-snapshot",
+    "goal-state-monitor",
+    "self-correction-loop",
+    "constraint-driven-development",
+    "source-driven-development",
+    "strategist-research",
+    "prd-generation",
+    "spec-to-tasks",
+    "task-decompose",
+    "release",
+    "review",
+    "diagnose",
+    "prototype",
+    "grill-me",
+    "write-a-skill",
+    "project-nav",
+    "session-gc",
+    "agent-dev-standards",
+    "graph-db-manager"
+  ],
+  "dags": [],
+  "queries": [
+    {
+      "id": "rq-01",
+      "query": "debug failing test root cause",
+      "target": "debugging",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-02",
+      "query": "test driven development red green refactor",
+      "target": "tdd",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-03",
+      "query": "refactor code structure without behavior change",
+      "target": "refactoring",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-04",
+      "query": "system health diagnostics",
+      "target": "health-check",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-05",
+      "query": "run tasks in parallel waves",
+      "target": "parallel-orchestration",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-06",
+      "query": "harden security threat model",
+      "target": "security-and-hardening",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-07",
+      "query": "verify runtime after deploy",
+      "target": "runtime-verification",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-08",
+      "query": "snapshot codebase semantic context",
+      "target": "semantic-snapshot",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-09",
+      "query": "monitor goal progress and deviation",
+      "target": "goal-state-monitor",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-10",
+      "query": "self correct after each wave",
+      "target": "self-correction-loop",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-11",
+      "query": "define quality constraints and standards",
+      "target": "constraint-driven-development",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-12",
+      "query": "verify implementation from official docs",
+      "target": "source-driven-development",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-13",
+      "query": "research domain before building",
+      "target": "strategist-research",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-14",
+      "query": "generate product requirements document",
+      "target": "prd-generation",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-15",
+      "query": "turn spec into executable tasks",
+      "target": "spec-to-tasks",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-16",
+      "query": "break complex task into subtasks",
+      "target": "task-decompose",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-17",
+      "query": "publish release version",
+      "target": "release",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-18",
+      "query": "review code changes",
+      "target": "review",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-19",
+      "query": "diagnose bug with reproduction",
+      "target": "diagnose",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-20",
+      "query": "build quick prototype",
+      "target": "prototype",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-21",
+      "query": "challenge my plan with questions",
+      "target": "grill-me",
+      "quality": "b",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-22",
+      "query": "create a new skill",
+      "target": "write-a-skill",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-23",
+      "query": "navigate to project",
+      "target": "project-nav",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-24",
+      "query": "clean stale sessions and temp files",
+      "target": "session-gc",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-25",
+      "query": "agent governance and prompt standards",
+      "target": "agent-dev-standards",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    },
+    {
+      "id": "rq-26",
+      "query": "query knowledge graph relations",
+      "target": "graph-db-manager",
+      "quality": "a",
+      "kind": "curated_paraphrase"
+    }
+  ]
+}

@@ -98,6 +98,7 @@ def run(truth: dict, codec: str, k: int) -> dict:
     names: list[str] = []
     for dag in truth.get("dags", []):
         names.extend(dag["node_names"])
+    names.extend(truth.get("catalog", []))
     # 去重 + 排序（确保位置一致，vec/排序稳定）
     catalog = sorted(set(names))
 
@@ -122,7 +123,13 @@ def run(truth: dict, codec: str, k: int) -> dict:
 
     for q, query, target in normalized:
         r = ap(query, target, catalog, vec, k)
-        rec = {"hit": r["hits"], "ap": r["ap"], "topk": r["topk"], "query": query, "target": target}
+        rec = {
+            "hit": r["hits"],
+            "ap": r["ap"],
+            "topk": r["topk"],
+            "query": query,
+            "target": target,
+        }
         if "error" in r:
             rec["error"] = r["error"]
         by_id[q["id"]] = rec
