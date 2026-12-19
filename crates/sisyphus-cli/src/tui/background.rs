@@ -1012,7 +1012,7 @@ pub fn spawn_fetch_health_deep(bridge_address: String) -> tokio::sync::oneshot::
                     return None;
                 }
                 let data: serde_json::Value = resp.json().await.ok()?;
-                serde_json::from_value::<Vec<CognitiveStageMetricRow>>(data["stages"].clone()).ok()
+                parse_cognitive_stage_metrics_response(&data)
             }
             .await
             .unwrap_or_default();
@@ -1031,6 +1031,13 @@ pub fn spawn_fetch_health_deep(bridge_address: String) -> tokio::sync::oneshot::
         });
     });
     rx
+}
+
+/// 解析 `/api/cognitive/stage-metrics` JSON 响应。
+pub fn parse_cognitive_stage_metrics_response(
+    raw: &serde_json::Value,
+) -> Option<Vec<CognitiveStageMetricRow>> {
+    serde_json::from_value::<Vec<CognitiveStageMetricRow>>(raw.get("stages")?.clone()).ok()
 }
 
 /// 解析 `/health/deep` JSON 响应到 `(all_ok, components, raw)`。
@@ -1508,4 +1515,32 @@ pub fn spawn_fetch_topology(rest_base: String) -> tokio::sync::oneshot::Receiver
         });
     });
     rx
+}
+
+#[cfg(test)]
+mod stage_metrics_parse_tests {
+    use super::parse_cognitive_stage_metrics_response;
+
+    #[test]
+    fn parses_stage_metrics_snapshot() {
+        let raw = serde_json::json!({
+            "stages": [
+                {"stage":"predict","count":2,"duration_seconds_total":1.5,"tokens_total":42},
+                {"stage":"execute","count":3,"duration_seconds_total":2.0,"tokens_total":0}
+            ]
+        });
+        let rows = parse_cognitive_stage_metrics_response(&raw).expect("parse");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].stage, "predict");
+        assert_eq!(rows[0].count, 2);
+        assert_eq!(rows[0].tokens_total, 42);
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_shape() {
+        assert!(parse_cognitive_stage_metrics_response(&serde_json::json!({})).is_none());
+        assert!(
+            parse_cognitive_stage_metrics_response(&serde_json::json!({"stages": "bad"})).is_none()
+        );
+    }
 }
