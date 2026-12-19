@@ -208,8 +208,19 @@ async fn repro_p1_6a_failed_sop_does_not_abort_siblings() {
     }
 
     let mut events = Vec::new();
-    while let Ok(ev) = rx.try_recv() {
-        events.push(ev);
+    // 事件可能稍晚于聚合结果到达通道；短暂轮询避免 CI 时序抖动。
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+        let has_slow = events.iter().any(|ev| {
+            matches!(ev, ExecutionEvent::NodeCompleted { node_name, .. } if node_name == "slow-node")
+        });
+        if has_slow || tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     let completed: Vec<String> = events
         .iter()
