@@ -538,6 +538,7 @@
   - 自适应 token 预算分配（P1）：只接受已有阶段成本记账与总预算门控这一可观测部分；predict/reflect/evolve 之间自适应配额未批准，单列后续实施项
   - 长期记忆压缩与检索（P5）：现有上下文截断与聚合摘要不构成跨会话记忆治理策略，未批准，单列后续实施项
 - [x] **决策记录**: ADR-022 已由 Proposed 更新为 Accepted（分阶段决策，2026-12-10；P3 词法融合部分落地、P1 可观测部分先行、P2/P4/P5 与其余未决项保持暂缓）（无测试：设计文档，见 `docs/adr/022-cognitive-loop-v3-problem-statement.md`；TODO 审计按设计文档条目豁免）
+- [x] **P1 基线观测与固定样本矩阵（2026-12-19）**: 阶段耗时/阶段 token 指标 + 5 样本基线（accept/reject/converge/pivot-recovery/non-converged）+ 静态 cap 对照（默认 off）；证据：`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_multi_sample_report`、`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_multi_sample_report_with_static_cap`、`docs/benchmarks/cognitive-stage-baseline-2026-12-19-f3926635.md`
 - [ ] **P1 后续实施**: 在 predict/reflect/evolve 间按偏差/异常做自适应 token 配额（须先有固定预算下成功率、收敛迭代数与阶段成本的回归基准；未达入口证据前不实施）
 - [ ] **P3 后续验证**: SOP 节点 embedding 语义泛化验证（同义/改写查询、结构相似度、held-out DAG、真实经验库任务级 A/B；证据齐备后另行决策是否接入 `predict_phase`）
 - [ ] **P5 后续实施**: 长期记忆压缩与分层检索策略（明确压缩对象、保留/淘汰规则、召回回归门槛与可追溯恢复方式）
