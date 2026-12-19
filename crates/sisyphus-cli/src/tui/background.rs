@@ -84,10 +84,12 @@ pub enum BgOp {
     /// 认知决策链（可解释性）拉取结果。
     CognitiveTraceFetched {
         rows: Vec<CognitiveTraceRow>,
+        stage_metrics: Vec<CognitiveStageMetricRow>,
     },
     /// 认知决策历史（SQL 持久化）拉取结果。
     CognitiveTraceHistoryFetched {
         rows: Vec<CognitiveTraceRow>,
+        stage_metrics: Vec<CognitiveStageMetricRow>,
     },
     /// 认知决策健康摘要（跨会话聚合）拉取结果。
     CognitiveSummaryFetched {
@@ -645,6 +647,7 @@ pub fn spawn_fetch_cognitive_trace(bridge_address: String) -> tokio::sync::onesh
     // usage-scope: no-llm:non_llm_task
     tokio::spawn(async move {
         let url = format!("{}/api/cognitive/trace?limit=100", bridge_address);
+        let stage_url = format!("{}/api/cognitive/stage-metrics", bridge_address);
         let result = async {
             let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&url))
                 .send()
@@ -657,11 +660,27 @@ pub fn spawn_fetch_cognitive_trace(bridge_address: String) -> tokio::sync::onesh
                 resp.json().await.map_err(|e| format!("JSON parse failed: {e}"))?;
             let rows: Vec<CognitiveTraceRow> = serde_json::from_value(data["entries"].clone())
                 .map_err(|e| format!("Cognitive trace parse failed: {e}"))?;
-            Ok(rows)
+            let stage_metrics = async {
+                let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&stage_url))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let data: serde_json::Value = resp.json().await.ok()?;
+                parse_cognitive_stage_metrics_response(&data)
+            }
+            .await
+            .unwrap_or_default();
+            Ok((rows, stage_metrics))
         }
         .await;
         let _ = tx.send(match result {
-            Ok(rows) => BgOp::CognitiveTraceFetched { rows },
+            Ok((rows, stage_metrics)) => BgOp::CognitiveTraceFetched {
+                rows,
+                stage_metrics,
+            },
             Err(e) => BgOp::CognitiveTraceFailed(e),
         });
     });
@@ -681,6 +700,7 @@ pub fn spawn_fetch_cognitive_trace_history(
             // sop_id 仅含 ASCII 标识符（如 "sop-main"），直接拼接即可。
             url.push_str(&format!("&sop_id={sop}"));
         }
+        let stage_url = format!("{}/api/cognitive/stage-metrics", bridge_address);
         let result = async {
             let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&url))
                 .send()
@@ -693,11 +713,27 @@ pub fn spawn_fetch_cognitive_trace_history(
                 resp.json().await.map_err(|e| format!("JSON parse failed: {e}"))?;
             let rows: Vec<CognitiveTraceRow> = serde_json::from_value(data["entries"].clone())
                 .map_err(|e| format!("Cognitive trace parse failed: {e}"))?;
-            Ok(rows)
+            let stage_metrics = async {
+                let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&stage_url))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                let data: serde_json::Value = resp.json().await.ok()?;
+                parse_cognitive_stage_metrics_response(&data)
+            }
+            .await
+            .unwrap_or_default();
+            Ok((rows, stage_metrics))
         }
         .await;
         let _ = tx.send(match result {
-            Ok(rows) => BgOp::CognitiveTraceHistoryFetched { rows },
+            Ok((rows, stage_metrics)) => BgOp::CognitiveTraceHistoryFetched {
+                rows,
+                stage_metrics,
+            },
             Err(e) => BgOp::CognitiveTraceFailed(e),
         });
     });

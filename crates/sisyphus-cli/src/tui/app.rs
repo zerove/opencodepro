@@ -1369,20 +1369,32 @@ impl App {
             crate::tui::background::BgOp::SopTraceFailed(e) => {
                 self.add_log(LogEntry::Error(format!("Failed to fetch trace: {e}")));
             },
-            crate::tui::background::BgOp::CognitiveTraceFetched { rows } => {
+            crate::tui::background::BgOp::CognitiveTraceFetched {
+                rows,
+                stage_metrics,
+            } => {
                 self.cog_trace = rows;
                 self.cog_trace_scroll = 0;
                 self.cog_trace_detail = None;
+                if !stage_metrics.is_empty() {
+                    self.cognitive_stage_metrics = stage_metrics;
+                }
                 self.cog_trace_status = format!("connected ({} decisions)", self.cog_trace.len());
                 self.add_log(LogEntry::Info(format!(
                     "Fetched {} cognitive decisions",
                     self.cog_trace.len()
                 )));
             },
-            crate::tui::background::BgOp::CognitiveTraceHistoryFetched { rows } => {
+            crate::tui::background::BgOp::CognitiveTraceHistoryFetched {
+                rows,
+                stage_metrics,
+            } => {
                 self.cog_trace = rows;
                 self.cog_trace_scroll = 0;
                 self.cog_trace_detail = None;
+                if !stage_metrics.is_empty() {
+                    self.cognitive_stage_metrics = stage_metrics;
+                }
                 self.cog_trace_status =
                     format!("history ({} persisted decisions)", self.cog_trace.len());
                 self.add_log(LogEntry::Info(format!(

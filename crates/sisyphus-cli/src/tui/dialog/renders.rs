@@ -932,12 +932,23 @@ pub(super) fn render_cognitive_trace_dialog(frame: &mut ratatui::Frame, area: Re
     } else {
         "live buffer (memory)"
     };
+    let stage_hint = if app.cognitive_stage_metrics.is_empty() {
+        "stages: n/a (:health/:cogsum)".to_string()
+    } else {
+        let parts: Vec<String> = app
+            .cognitive_stage_metrics
+            .iter()
+            .map(|m| format!("{}:n{} tok{}", m.stage, m.count, m.tokens_total))
+            .collect();
+        format!("stages: {}", parts.join(" "))
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" Cognitive Trace (Decision Chain) — {source_label} "))
         .title_bottom(format!(
-            "{} | Enter: details | r: refresh | h: {}/history | ↑↓/PgUp/PgDn: {} | g/G top/bottom | Esc close ",
+            "{} | {} | Enter: details | r: refresh | h: {}/history | ↑↓/PgUp/PgDn: {} | g/G top/bottom | Esc close ",
             app.cog_trace_status,
+            stage_hint,
             if app.cog_trace_history_mode { "live" } else { "history" },
             widgets::scroll_pct(app.cog_trace_scroll, app.cog_trace.len()),
         ))
