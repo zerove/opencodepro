@@ -94,7 +94,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record
 .PHONY: test-ci
 .PHONY: perf-analyze
-.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline
+.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline cognitive-stage-snapshot
 .PHONY: target-gc target-gc-apply target-size
 .PHONY: dev-tui run-tui clean
 .PHONY: dev ci-quick dev-fmt dev-clippy dev-test ci-bridge ci-parity
@@ -622,6 +622,10 @@ perf-regression-bridge:
 cognitive-stage-baseline:
 	@./scripts/cognitive-stage-baseline.sh
 
+# 从运行中的 bridge 采集真实阶段/摘要/历史快照（不执行负载）
+cognitive-stage-snapshot:
+	@./scripts/cognitive-stage-snapshot.sh
+
 
 # — TUI first-frame measurement (T3.3) —
 #
@@ -863,7 +867,11 @@ sop-embed-eval:
 sop-embed-eval-heldout:
 	python3 evals/sop_embed_eval.py --truth evals/ground_truth_synonym_heldout.json --codec $(SOP_CODEC) --k 5
 
-.PHONY: sop-embed-eval sop-embed-eval-heldout
+# ADR-022 P3 任务描述检索 A/B（heldout）
+sop-embed-eval-task-heldout:
+	python3 evals/sop_embed_eval.py --truth evals/task_skill_retrieval_manual.json --codec $(SOP_CODEC) --k 5 --split heldout
+
+.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout cognitive-stage-snapshot
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容

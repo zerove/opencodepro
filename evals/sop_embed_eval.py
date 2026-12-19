@@ -46,10 +46,20 @@ def fnv1a64(data: bytes) -> int:
 
 def _tokenize(text: str) -> list[str]:
     import re
+
     return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
 
 
-def make_vectors(names: list[str], codec: str) -> dict[str, list[float]]:
+def load_external_vectors(path: str) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("external vectors must be a JSON object")
+    return data
+
+
+def make_vectors(
+    names: list[str], codec: str, external: dict | None = None
+) -> dict[str, list[float]]:
     """§2.2 输出接口：name -> embedding vector（共享工具模块接入点）。"""
     if codec == "none":
         return {nm: [0.0] for nm in names}
@@ -92,20 +102,37 @@ def make_vectors(names: list[str], codec: str) -> dict[str, list[float]]:
                 vec[vocab[t]] += 1.0
             out[nm] = vec
         return out
+    if codec == "external":
+        if not external or "catalog" not in external:
+            raise ValueError(
+                "external codec requires --vectors JSON with a 'catalog' object"
+            )
+        catalog = external["catalog"]
+        out = {}
+        missing = []
+        for nm in names:
+            v = catalog.get(nm)
+            if isinstance(v, list) and v:
+                out[nm] = [float(x) for x in v]
+            else:
+                missing.append(nm)
+        if missing:
+            raise ValueError(f"external vectors missing catalog entries: {missing[:5]}")
+        return out
     raise ValueError(f"unknown codec: {codec}")
 
 
 def ap(
-    query: str,
+    query_key: str,
     target: str,
     catalog_names: list[str],
     vec: dict[str, list[float]],
     k: int,
 ) -> dict:
     """AP for one query against a target catalog name."""
-    if query not in vec:
+    if query_key not in vec:
         return {"hits": 0, "ap": 0.0, "topk": [], "error": "query_not_encoded"}
-    sims = sorted(catalog_names, key=lambda t: -cosine(vec[query], vec[t]))
+    sims = sorted(catalog_names, key=lambda t: -cosine(vec[query_key], vec[t]))
     topk = sims[:k]
     hits = 1 if target in topk else 0
     if not hits:
@@ -114,7 +141,7 @@ def ap(
     return {"hits": 1, "ap": 1.0 / rank, "topk": topk}
 
 
-def run(truth: dict, codec: str, k: int) -> dict:
+def run(truth: dict, codec: str, k: int, external: dict | None = None) -> dict:
     names: list[str] = []
     for dag in truth.get("dags", []):
         names.extend(dag["node_names"])
@@ -133,8 +160,18 @@ def run(truth: dict, codec: str, k: int) -> dict:
         normalized.append((q, query, target))
 
     # 编码目录名 + 查询名（held-out 查询可能不在目录中）
-    all_names = sorted(set(catalog).union({query for _, query, _ in normalized}))
-    vec = make_vectors(all_names, codec)
+    if codec == "external":
+        vec = make_vectors(catalog, codec, external=external)
+        qvecs = (external or {}).get("queries", {})
+        for q, query, _ in normalized:
+            qid = q.get("id")
+            if qid in qvecs:
+                vec[qid] = [float(x) for x in qvecs[qid]]
+            elif query in qvecs:
+                vec[qid or query] = [float(x) for x in qvecs[query]]
+    else:
+        all_names = sorted(set(catalog).union({query for _, query, _ in normalized}))
+        vec = make_vectors(all_names, codec, external=external)
 
     total_hit = 0
     total_ap = 0.0
@@ -142,7 +179,17 @@ def run(truth: dict, codec: str, k: int) -> dict:
     by_id: dict[str, dict] = {}
 
     for q, query, target in normalized:
-        r = ap(query, target, catalog, vec, k)
+        query_key = (
+            q.get("id")
+            if codec == "external"
+            and external
+            and (
+                q.get("id") in (external.get("queries") or {})
+                or query in (external.get("queries") or {})
+            )
+            else query
+        )
+        r = ap(query_key, target, catalog, vec, k)
         rec = {
             "hit": r["hits"],
             "ap": r["ap"],
@@ -193,7 +240,11 @@ def main() -> None:
     ap.add_argument(
         "--truth", required=True, help="ground truth JSON（见 ground_truth_gen.py）"
     )
-    ap.add_argument("--codec", default="none", help="none|name_hash|name_hash_dense16")
+    ap.add_argument(
+        "--codec",
+        default="none",
+        help="none|name_hash|name_hash_dense16|token_overlap|external",
+    )
     ap.add_argument("--k", type=int, default=5, help="hit@k / mAP@k")
     ap.add_argument(
         "--case",
@@ -201,6 +252,10 @@ def main() -> None:
         help="过滤 query id（可重复，如 q-lib-case-backwards-00）",
     )
     ap.add_argument("--split", help="过滤 query split（如 heldout/train）")
+    ap.add_argument(
+        "--vectors",
+        help="external codec 向量 JSON（{catalog:{name:[...]}, queries:{id:[...]}}）",
+    )
     args = ap.parse_args()
 
     truth = json.loads(Path(args.truth).read_text(encoding="utf-8"))
@@ -209,7 +264,8 @@ def main() -> None:
         truth["queries"] = [q for q in truth["queries"] if q["id"] in wanted]
     if args.split:
         truth["queries"] = [q for q in truth["queries"] if q.get("split") == args.split]
-    run(truth, args.codec, args.k)
+    external = load_external_vectors(args.vectors) if args.vectors else None
+    run(truth, args.codec, args.k, external=external)
 
 
 if __name__ == "__main__":

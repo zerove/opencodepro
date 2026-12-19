@@ -21,6 +21,13 @@ python3 evals/sop_embed_eval.py --truth evals/task_skill_retrieval_manual.json -
 python3 evals/sop_embed_eval.py --truth evals/task_skill_retrieval_manual.json --codec token_overlap --k 5 --split heldout
 ```
 
+External embedding scorer (real vectors, A/B) format:
+
+```bash
+python3 evals/sop_embed_eval.py --truth evals/task_skill_retrieval_manual.json --codec external --vectors /path/to/vectors.json --k 5 --split heldout
+# vectors.json: {"catalog": {"skill-name": [..]}, "queries": {"rt-01": [..]}}
+```
+
 ## Interpretation (decision boundary)
 
 - `name_hash` is no better than `none` on task descriptions (worse hit@5), confirming it is unsuitable for semantic/intent retrieval.
