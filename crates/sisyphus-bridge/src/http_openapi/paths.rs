@@ -519,6 +519,16 @@ pub(super) fn paths_chunk_2() -> serde_json::Value {
                     }
                 }
             },
+            "/api/cognitive/stage-metrics": {
+                "get": {
+                    "summary": "Get cognitive stage cost metrics snapshot",
+                    "description": "Returns in-process aggregate counters for cognitive loop stages (predict/execute/reflect/evolve): execution count, total duration seconds, and total estimated tokens. Observability-only (P1); does not change loop policy.",
+                    "operationId": "getCognitiveStageMetrics",
+                    "responses": {
+                        "200": {"description": "Cognitive stage metrics snapshot", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CognitiveStageMetricsResponse"}}}}
+                    }
+                }
+            },
 
             // ── Workspaces ───────────────────────────────────────────────
         }

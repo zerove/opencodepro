@@ -157,6 +157,26 @@ pub(super) fn schemas_chunk_1() -> serde_json::Value {
                         "last_timestamp_ms": {"type": "integer", "description": "Newest record in window (epoch ms)"}
                     }
                 },
+                "CognitiveStageMetricSnapshot": {
+                    "type": "object",
+                    "description": "Per-stage cognitive loop aggregate counters (in-process, observability-only)",
+                    "properties": {
+                        "stage": {"type": "string", "description": "Stage name (predict/execute/reflect/evolve)"},
+                        "count": {"type": "integer", "description": "Stage execution count"},
+                        "duration_seconds_total": {"type": "number", "format": "double", "description": "Total stage duration in seconds"},
+                        "tokens_total": {"type": "integer", "description": "Total estimated token usage"}
+                    }
+                },
+                "CognitiveStageMetricsResponse": {
+                    "type": "object",
+                    "properties": {
+                        "stages": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/CognitiveStageMetricSnapshot"},
+                            "description": "Per-stage aggregate counters"
+                        }
+                    }
+                },
 
                 "CompositeExecuteRequest": {
                     "type": "object",
