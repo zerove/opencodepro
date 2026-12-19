@@ -44,6 +44,11 @@ def fnv1a64(data: bytes) -> int:
     return h
 
 
+def _tokenize(text: str) -> list[str]:
+    import re
+    return [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+
+
 def make_vectors(names: list[str], codec: str) -> dict[str, list[float]]:
     """§2.2 输出接口：name -> embedding vector（共享工具模块接入点）。"""
     if codec == "none":
@@ -71,6 +76,21 @@ def make_vectors(names: list[str], codec: str) -> dict[str, list[float]]:
                     b = ((h >> (8 * i)) & 0xFF) - 127.5
                     dense[(i * 8) % 128] += b / 127.5
             out[nm] = dense
+        return out
+    if codec == "token_overlap":
+        # Deterministic lexical baseline: bag-of-tokens vector over corpus vocab.
+        # Not semantic embedding; useful as A/B floor above name_hash for paraphrases.
+        vocab: dict[str, int] = {}
+        for nm in names:
+            for t in _tokenize(nm):
+                if t not in vocab:
+                    vocab[t] = len(vocab)
+        out: dict[str, list[float]] = {}
+        for nm in names:
+            vec = [0.0] * len(vocab)
+            for t in _tokenize(nm):
+                vec[vocab[t]] += 1.0
+            out[nm] = vec
         return out
     raise ValueError(f"unknown codec: {codec}")
 
@@ -180,12 +200,15 @@ def main() -> None:
         action="append",
         help="过滤 query id（可重复，如 q-lib-case-backwards-00）",
     )
+    ap.add_argument("--split", help="过滤 query split（如 heldout/train）")
     args = ap.parse_args()
 
     truth = json.loads(Path(args.truth).read_text(encoding="utf-8"))
     if args.case:
         wanted = set(args.case)
         truth["queries"] = [q for q in truth["queries"] if q["id"] in wanted]
+    if args.split:
+        truth["queries"] = [q for q in truth["queries"] if q.get("split") == args.split]
     run(truth, args.codec, args.k)
 
 

@@ -1,0 +1,278 @@
+{
+  "description": "Manual curated task-description -> skill target dataset for ADR-022 P3 harness A/B. Not user traffic. Split=heldout reserved for evaluation.",
+  "catalog": [
+    "debugging",
+    "tdd",
+    "refactoring",
+    "health-check",
+    "parallel-orchestration",
+    "security-and-hardening",
+    "runtime-verification",
+    "semantic-snapshot",
+    "goal-state-monitor",
+    "self-correction-loop",
+    "constraint-driven-development",
+    "source-driven-development",
+    "strategist-research",
+    "prd-generation",
+    "spec-to-tasks",
+    "task-decompose",
+    "release",
+    "review",
+    "diagnose",
+    "prototype",
+    "grill-me",
+    "write-a-skill",
+    "project-nav",
+    "session-gc",
+    "agent-dev-standards",
+    "graph-db-manager",
+    "architecture-review",
+    "dev-workflow",
+    "git-guardrails-claude-code",
+    "improve-codebase-architecture"
+  ],
+  "dags": [],
+  "queries": [
+    {
+      "id": "rt-01",
+      "query": "The CI test is failing intermittently and I need the root cause",
+      "target": "diagnose",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-02",
+      "query": "Write a failing test first then fix the bug with red green refactor",
+      "target": "tdd",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-03",
+      "query": "This module is tangled; restructure it without changing behavior",
+      "target": "refactoring",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-04",
+      "query": "Check whether the bridge, API and database are healthy",
+      "target": "health-check",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-05",
+      "query": "Split this work into independent waves that can run in parallel",
+      "target": "parallel-orchestration",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-06",
+      "query": "Audit this endpoint for injection, auth bypass and threat model gaps",
+      "target": "security-and-hardening",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-07",
+      "query": "After deploy verify the runtime behavior against real traffic signals",
+      "target": "runtime-verification",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-08",
+      "query": "Build a semantic map of this codebase before making changes",
+      "target": "semantic-snapshot",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-09",
+      "query": "Track whether the execution is drifting away from the PRD goals",
+      "target": "goal-state-monitor",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-10",
+      "query": "After each wave check progress and correct the plan if needed",
+      "target": "self-correction-loop",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-11",
+      "query": "Define measurable quality constraints so the agent cannot lower standards",
+      "target": "constraint-driven-development",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-12",
+      "query": "Confirm this framework API usage against official documentation",
+      "target": "source-driven-development",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-13",
+      "query": "Research the domain and competitors before we decide what to build",
+      "target": "strategist-research",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-14",
+      "query": "Turn these requirements into a structured PRD",
+      "target": "prd-generation",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-15",
+      "query": "Convert the PRD into executable engineering tasks",
+      "target": "spec-to-tasks",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-16",
+      "query": "Decompose this large feature into small parallelizable subtasks",
+      "target": "task-decompose",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-17",
+      "query": "Cut a release and publish the new version",
+      "target": "release",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-18",
+      "query": "Review this diff for correctness and regressions",
+      "target": "review",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-19",
+      "query": "Reproduce the crash and isolate the minimal failing case",
+      "target": "debugging",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-20",
+      "query": "Make a quick throwaway prototype to validate the idea",
+      "target": "prototype",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-21",
+      "query": "Pressure test my design with tough questions",
+      "target": "grill-me",
+      "quality": "b",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-22",
+      "query": "Create a reusable skill package for this workflow",
+      "target": "write-a-skill",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-23",
+      "query": "Switch me to another project in the workspace",
+      "target": "project-nav",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-24",
+      "query": "Clean old sessions and temp files to free disk",
+      "target": "session-gc",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-25",
+      "query": "Set up agent governance rules and prompt standards",
+      "target": "agent-dev-standards",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-26",
+      "query": "Find related decisions and dependencies in the knowledge graph",
+      "target": "graph-db-manager",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-27",
+      "query": "Review the architecture for modularity and scalability risks",
+      "target": "architecture-review",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-28",
+      "query": "Initialize project workflow gates and node artifacts",
+      "target": "dev-workflow",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-29",
+      "query": "Block dangerous git push and reset commands with hooks",
+      "target": "git-guardrails-claude-code",
+      "quality": "a",
+      "split": "heldout",
+      "kind": "manual_task_desc"
+    },
+    {
+      "id": "rt-30",
+      "query": "Find architecture refactoring opportunities to improve testability",
+      "target": "improve-codebase-architecture",
+      "quality": "a",
+      "split": "train",
+      "kind": "manual_task_desc"
+    }
+  ]
+}
