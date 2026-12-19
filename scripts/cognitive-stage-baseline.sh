@@ -33,6 +33,7 @@ mkdir -p "$(dirname "$OUT")"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_sample_report -- --nocapture"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report -- --nocapture"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_static_cap -- --nocapture"
+  echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps -- --nocapture"
   echo
   echo "## Metrics smoke (sisyphus-metrics)"
   echo '```text'
@@ -59,9 +60,14 @@ mkdir -p "$(dirname "$OUT")"
   justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_static_cap -- --nocapture 2>&1 | tail -40
   echo '```'
   echo
+  echo "## Fixed-sample candidate-cap comparison (sisyphus-core, experimental caps)"
+  echo '```text'
+  justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps -- --nocapture 2>&1 | tail -60
+  echo '```'
+  echo
   echo "## Notes"
   echo "- 本基线验证阶段耗时观测链路可用，并记录固定样本的迭代/收敛/偏差/token 预算快照与多样本汇总。"
-  echo "- 未启用自适应 token 配额；ADR-022 P1 后续再评估静态预算上限开关（默认 off）与同口径 token 成本对比。"
+  echo "- 候选 cap（4096/8192/16384, reserve=0.1）对照用于评估是否值得暴露实验开关；本样本不触发耗尽，默认仍为 off，不启用自适应配额。"
 } > "$OUT"
 
 echo "[baseline] wrote $OUT"

@@ -3596,3 +3596,100 @@ fn test_cognitive_loop_baseline_multi_sample_report_with_static_cap() {
         })
     );
 }
+
+/// P1 静态预算候选 cap 对照（实验配置，默认 off）：固定 3 样本矩阵比较候选上限影响。
+#[test]
+fn test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let mut comparisons = Vec::new();
+
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            let samples = vec![
+                ("sample_a_accept", vec![0.5, 0.8]),
+                ("sample_b_reject", vec![0.5, 0.3]),
+                ("sample_c_converge", vec![0.0]),
+            ];
+            for cap in [4096_u64, 8192, 16384] {
+                let mut reports = Vec::new();
+                for (name, deviations) in &samples {
+                    let manager = setup_manager(deviations.clone()).await;
+                    let mut cfg = CognitiveLoopConfig::default();
+                    cfg.token_budget.cap = Some(cap);
+                    cfg.token_budget.reserve_ratio = 0.1;
+                    manager.apply_cognitive_loop_config(cfg);
+                    let config_sop = SOPGraphConfig {
+                        nodes: vec![SOPNodeConfig {
+                            name: "n0".into(),
+                            kind: NodeKind::Wasm {
+                                tool_id: "t".into(),
+                                fuel_limit: 100,
+                                args: Vec::new(),
+                            },
+                        }],
+                        edges: vec![],
+                    };
+                    let sop_graph = make_sop_graph(&config_sop);
+                    let sop_id = format!("test_stage_baseline_cap_{cap}_{name}");
+                    let (_res, report, _evolved) = manager
+                        .run_cognitive_loop(
+                            sop_graph,
+                            &sop_id,
+                            None,
+                            None,
+                            None,
+                            None,
+                            |_id, _e| {},
+                            None,
+                            None,
+                        )
+                        .await
+                        .expect("loop should complete");
+                    let budget = manager.token_budget.read().snapshot();
+                    reports.push(serde_json::json!({
+                        "sample": name,
+                        "iterations": report.iterations,
+                        "converged": report.converged,
+                        "token_usage": budget.usage,
+                        "token_cap": budget.cap,
+                        "token_exhausted": budget.exhausted,
+                    }));
+                }
+                let converged_count = reports.iter().filter(|r| r["converged"] == true).count();
+                let exhausted_count =
+                    reports.iter().filter(|r| r["token_exhausted"] == true).count();
+                comparisons.push(serde_json::json!({
+                    "cap": cap,
+                    "reserve_ratio": 0.1,
+                    "sample_count": reports.len(),
+                    "converged_count": converged_count,
+                    "success_rate": (converged_count as f64) / (reports.len() as f64),
+                    "token_exhausted_count": exhausted_count,
+                    "samples": reports,
+                }));
+            }
+        });
+    });
+
+    let _ = snapshotter.snapshot();
+    // 候选 cap 对固定 mock 样本（单次迭代 ~2037 tokens）不应触发耗尽或成功率回退。
+    for row in &comparisons {
+        assert_eq!(row["sample_count"], 3);
+        assert_eq!(
+            row["token_exhausted_count"], 0,
+            "unexpected exhaustion: {row}"
+        );
+        assert_eq!(row["converged_count"], 3, "success rate regressed: {row}");
+    }
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE_CANDIDATE_CAPS {}",
+        serde_json::json!({ "comparisons": comparisons })
+    );
+}
