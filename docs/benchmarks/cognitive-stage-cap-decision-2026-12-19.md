@@ -22,3 +22,10 @@
 - Real (non-mock) workload baseline with same fields (`success_rate`, iterations, token_usage, exhausted).
 - Workload-specific cap sizing (reserve ratio + task size distribution).
 - Regression gate on real SOP/goal flows.
+
+## Collecting the missing evidence
+
+- Tooling: `scripts/cognitive-stage-snapshot.sh` captures `/api/cognitive/stage-metrics`, `/api/cognitive/summary`, `/api/cognitive/trace/history`, and `token_budget` (`cap/usage/exhausted`) from `/health/deep` on a running bridge. It does not run workloads or change config.
+- Procedure: run a representative real SOP/goal with default `cap=None`, capture snapshot; then repeat once with an experimental cap (e.g. `4096`, `reserve_ratio=0.1`); compare `success_rate`, iterations, token usage and exhaustion under the same workload.
+- Example: `BRIDGE=http://127.0.0.1:8080 SOP_ID=<sop-id> OUT=docs/benchmarks/cognitive-stage-snapshot-$(date -u +%F)-<sop>.json scripts/cognitive-stage-snapshot.sh` (also `make cognitive-stage-snapshot`).
+- This doc's decision only changes after that real-workload comparison shows a default-on cap is justified.
