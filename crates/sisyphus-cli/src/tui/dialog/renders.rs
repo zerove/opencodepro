@@ -1499,6 +1499,22 @@ pub(super) fn render_health_dialog(frame: &mut ratatui::Frame, area: Rect, app: 
         Span::styled(verdict, verdict_style),
         Span::raw(format!("  ({})", app.health_status)),
     ])];
+    let http_stats_line = match &app.http_client_stats {
+        Some(stats) if stats.available => format!(
+            "Shared HTTP: req={} err={} in_flight={} shutdowns={} (uptime {}s)",
+            stats.requests_total,
+            stats.errors_total,
+            stats.in_flight,
+            stats.shutdowns_total,
+            stats.uptime_seconds
+        ),
+        Some(_) => "Shared HTTP: unavailable".to_string(),
+        None => format!("Shared HTTP: {}", app.http_client_stats_status),
+    };
+    status_lines.push(Line::from(Span::styled(
+        http_stats_line,
+        Style::default().fg(theme.muted),
+    )));
     if let Some(t) = app.health_last_refresh {
         let elapsed = t.elapsed().as_secs();
         status_lines.push(Line::from(Span::styled(
@@ -1521,7 +1537,7 @@ pub(super) fn render_health_dialog(frame: &mut ratatui::Frame, area: Rect, app: 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(4),
+            Constraint::Length(5),
             Constraint::Min(5),
             Constraint::Length(8),
         ])

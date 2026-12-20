@@ -435,6 +435,9 @@ pub(crate) struct App {
     pub(crate) health_last_refresh: Option<std::time::Instant>,
     /// 认知阶段成本快照（/api/cognitive/stage-metrics，P1 可观测）
     pub(crate) cognitive_stage_metrics: Vec<super::background::CognitiveStageMetricRow>,
+    /// 共享 HTTP 客户端运行时统计（/api/http-client/stats）
+    pub(crate) http_client_stats: Option<super::background::HttpClientStatsRow>,
+    pub(crate) http_client_stats_status: String,
 
     // 路线图数据（对话框状态）
     pub(crate) roadmap_projection: Option<String>,
@@ -632,6 +635,8 @@ impl App {
             health_scroll: 0,
             health_last_refresh: None,
             cognitive_stage_metrics: Vec::new(),
+            http_client_stats: None,
+            http_client_stats_status: "idle".into(),
             roadmap_projection: None,
             roadmap_bottlenecks: None,
             roadmap_status: "disconnected".into(),
@@ -1447,10 +1452,22 @@ impl App {
                 components,
                 raw: _,
                 stage_metrics,
+                http_client_stats,
             } => {
                 self.health_all_ok = all_ok;
                 self.health_components = components;
                 self.cognitive_stage_metrics = stage_metrics;
+                if let Some(stats) = http_client_stats {
+                    let status = if stats.available {
+                        "connected"
+                    } else {
+                        "unavailable"
+                    };
+                    self.http_client_stats_status = status.into();
+                    self.http_client_stats = Some(stats);
+                } else {
+                    self.http_client_stats_status = "unavailable".into();
+                }
                 self.health_status = if all_ok {
                     "all components ok".into()
                 } else {
@@ -1470,6 +1487,7 @@ impl App {
                     "Failed to fetch /health/deep: {e}"
                 )));
             },
+
             crate::tui::background::BgOp::RoadmapFetched {
                 projection,
                 bottlenecks,
@@ -1696,6 +1714,7 @@ impl App {
     /// 拉取 bridge `/health/deep` 启动健康度（阶段 7.1）。
     pub(crate) fn fetch_health_deep(&mut self) {
         self.health_status = "connecting...".into();
+        self.http_client_stats_status = "connecting...".into();
         let rest = self.rest_base.clone();
         let rx = crate::tui::background::spawn_fetch_health_deep(rest);
         self.pending_op = Some(rx);

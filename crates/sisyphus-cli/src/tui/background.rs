@@ -44,6 +44,23 @@ pub struct CognitiveStageMetricRow {
     pub tokens_total: u64,
 }
 
+/// REST 共享 HTTP 客户端统计（与 `/api/http-client/stats` 对齐）。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+pub struct HttpClientStatsRow {
+    #[serde(default)]
+    pub available: bool,
+    #[serde(default)]
+    pub requests_total: u64,
+    #[serde(default)]
+    pub errors_total: u64,
+    #[serde(default)]
+    pub in_flight: u64,
+    #[serde(default)]
+    pub shutdowns_total: u64,
+    #[serde(default)]
+    pub uptime_seconds: u64,
+}
+
 /// REST 认知决策健康摘要（与 `sisyphus_types::CognitiveTraceSummary` 对齐）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct CognitiveSummaryRow {
@@ -169,6 +186,8 @@ pub enum BgOp {
         raw: serde_json::Value,
         /// 认知阶段成本快照（可选，接口不存在时为空）
         stage_metrics: Vec<CognitiveStageMetricRow>,
+        /// 共享 HTTP 客户端运行时统计（可选，接口不存在时为 None）
+        http_client_stats: Option<HttpClientStatsRow>,
     },
     HealthDeepFailed(String),
 }
@@ -1072,15 +1091,32 @@ pub fn spawn_fetch_health_deep(bridge_address: String) -> tokio::sync::oneshot::
             .await
             .unwrap_or_default();
 
-            Ok((all_ok, components, raw, stage_metrics))
+            // Best-effort: shared HTTP client stats (new endpoint; old bridge may not have it).
+            let http_client_stats = async {
+                let stats_url = format!("{}/api/http-client/stats", bridge_address);
+                let resp = crate::bridge::with_bearer_auth(reqwest::Client::new().get(&stats_url))
+                    .send()
+                    .await
+                    .ok()?;
+                if !resp.status().is_success() {
+                    return None;
+                }
+                resp.json::<HttpClientStatsRow>().await.ok()
+            }
+            .await;
+
+            Ok((all_ok, components, raw, stage_metrics, http_client_stats))
         }
         .await;
         let _ = tx.send(match result {
-            Ok((all_ok, components, raw, stage_metrics)) => BgOp::HealthDeepFetched {
-                all_ok,
-                components,
-                raw,
-                stage_metrics,
+            Ok((all_ok, components, raw, stage_metrics, http_client_stats)) => {
+                BgOp::HealthDeepFetched {
+                    all_ok,
+                    components,
+                    raw,
+                    stage_metrics,
+                    http_client_stats,
+                }
             },
             Err(e) => BgOp::HealthDeepFailed(e),
         });
