@@ -150,8 +150,9 @@ async fn run_connectivity_test(
     };
     let timeout = std::time::Duration::from_secs(timeout_secs.unwrap_or(120).max(1));
 
-    // 外层总超时对两条路径都生效：registry 走 SharedHttpClient（默认 5 分钟），
-    // 默认端点路径读 `request_timeout_secs`，都不能让一次诊断无限期挂着。
+    // 外层总超时对两条路径都生效：两条路径共用同一 SharedHttpClient
+    // （默认 5 分钟传输上限），默认端点还受 `request_timeout_secs` 约束，
+    // 都不能让一次诊断无限期挂着。
     let started = Instant::now();
     let call = async move {
         match probe {

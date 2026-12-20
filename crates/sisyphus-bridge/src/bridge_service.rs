@@ -175,8 +175,8 @@ impl MySisyphusBridge {
         // flush 现在会如实报告写入失败/超时，不能静默丢弃：即使后续 LLM
         // shutdown 成功，也要把「认知追踪未持久化」这件事带回给调用方。
         let trace_flush = self.kernel().execution_manager.flush_cognitive_traces().await.err();
-        // 委托给 LLM client；DynamicLlmClient 内部会调用
-        // provider_registry.shared_http().shutdown(wait).
+        // 委托给 LLM client；DynamicLlmClient 持有与 ProviderRegistry 共用的
+        // 同一 SharedHttpClient，一次 shutdown 覆盖默认 [llm] 端点与全部 provider 流量。
         let llm = self.llm_client.shutdown(wait).await;
         match (trace_flush, llm) {
             (Some(trace_err), Ok(())) => Err(trace_err.to_string()),

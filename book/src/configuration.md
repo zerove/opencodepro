@@ -158,9 +158,14 @@ sample_rate = 1.0
 | `SISYPHUS_LLM_REQUEST_TIMEOUT_SECS` | `llm.request_timeout_secs` | u64 | `5` |
 | `SISYPHUS_LLM_CONNECT_TIMEOUT_SECS` | `llm.connect_timeout_secs` | u64 | `2` |
 
-> **超时语义**：`llm.request_timeout_secs` 对**默认端点**路径生效（每次请求下发，
-> 不再被 client 级硬编码钳制）；一旦配置了 `[[llm.providers]]`，请求走
-> `ProviderRegistry`，超时由上方 `SISYPHUS_HTTP_*` 控制。
+> **超时语义（统一共享 HTTP 客户端）**：默认 `[llm]` 端点与 `[[llm.providers]]`
+> 共用同一个 `SharedHttpClient`（同一连接池 / 统计 / shutdown）。默认端点的单次
+> 请求超时每次按 `min(llm.request_timeout_secs, SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS)`
+> 下发（默认 `min(5s, 300s) = 5s`）；provider 路径直接使用 `SISYPHUS_HTTP_*` 的
+> 请求上限（默认 300s，并受 `provider test --timeout-secs` 外层超时约束）。
+> connect 超时在构造共享 client 时固定：显式 `SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS`
+> 始终优先；未显式设置时，若配置了启用中的 `[[llm.providers]]` 则保留共享默认
+> 10s（避免把云端 provider 钳到 2s），否则沿用 `llm.connect_timeout_secs`。
 > 本地模型（如 ollama 3B）单次生成常在 10–30s，必须显式调大
 > （例：`SISYPHUS_LLM_REQUEST_TIMEOUT_SECS=180` 或 `provider test --timeout-secs 180`）。
 | `SISYPHUS_LLM_EMBEDDING_MODEL` | `llm.embedding.model` | string | `"text-embedding-3-small"` |
@@ -251,7 +256,7 @@ OpenRouter 透传 OpenAI 协议；客户端在 provider 声明为 `openrouter` �
 
 ## HTTP 客户端调优（共享连接池）
 
-所有 LLM provider 共享同一 [`SharedHttpClient`](https://github.com/zerove/opencodepro/blob/master/crates/sisyphus-tools-llm/src/http_client.rs)（生产级 reqwest 包装），由 `build_provider_registry` 在启动时构造一次。
+默认 `[llm]` 端点（`DynamicLlmClient`）与所有 `[[llm.providers]]` provider 共享同一 [`SharedHttpClient`](https://github.com/zerove/opencodepro/blob/master/crates/sisyphus-tools-llm/src/http_client.rs)（生产级 reqwest 包装）：`DynamicLlmClient` 在启动时构造一次并注入 `ProviderRegistry`，两路流量共用同一连接池、统计计数与 shutdown 生命周期。
 
 ### 环境变量
 
@@ -282,7 +287,7 @@ OpenRouter 透传 OpenAI 协议；客户端在 provider 声明为 `openrouter` �
 
 ### 启动期错误处理
 
-构造期错误（如 TLS、allocator 失败）以 `Err` 返回而非 panic。`build_provider_registry` 同样返回 `Result<ProviderRegistry, String>`，由调用方（bridge / bin）决定如何处理（log + 继续 / 退出）。
+构造期错误（如 TLS、allocator 失败）以 `Err` 返回而非 panic。`build_provider_registry` 同样返回 `Result<ProviderRegistry, String>`，由调用方（bridge / bin）决定如何处理（log + 继续 / 退出）。`DynamicLlmClient::new` 为保持调用方兼容仍不返回 `Result`；共享 client 构造失败时不 panic，而是在 `chat()` 显式返回错误。
 
 ### 优雅关闭
 
@@ -295,6 +300,9 @@ if let Some(shared) = registry.shared_http() {
 ```
 
 关闭后新请求会被快速失败（`on_request_start` 返回 false），不再向已关闭系统发起新请求。
+
+默认 `[llm]` 端点与 provider 共用同一实例，因此 bridge 调用
+`DynamicLlmClient::shutdown(wait)` 即覆盖两路全部流量（默认端点路径不再另建连接池）。
 
 ## 认知循环配置
 

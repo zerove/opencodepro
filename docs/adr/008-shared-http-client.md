@@ -26,6 +26,12 @@ Sisyphus 在多 LLM provider 场景下，每个 provider 各自构造 `reqwest::
 设计要点：
 
 - **共享连接池**：所有 provider 通过 `Arc<SharedHttpClient>` 共享同一 `reqwest::Client`。
+  （2026-12-21 更新：默认 `[llm]` 端点路径的 `DynamicLlmClient` 也已接入同一实例，
+  与 `ProviderRegistry` 共用连接池、统计计数和 shutdown 生命周期；不再存在默认端点
+  与 provider 两套池。默认端点每次调用仍按 `llm.request_timeout_secs` 下发请求超时，
+  并与共享传输上限 `SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS` 取较小值；connect 超时在
+  构造时固定，显式 `SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS` 优先，否则有启用 provider 时
+  保留共享默认 10s，无 provider 时沿用 `llm.connect_timeout_secs`。）
 - **显式配置**：`SharedHttpClientConfig` 暴露
   - `request_timeout`（默认 5 分钟）
   - `connect_timeout`（默认 10 秒，防 DNS 黑洞）

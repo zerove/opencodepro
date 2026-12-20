@@ -34,12 +34,18 @@ model = "gpt-4o"
 # 类型: u64 | 默认: 30
 # fast_fail_cooling_secs = 30
 
-# LLM 请求超时（秒）
+# LLM 请求超时（秒）— 默认 [llm] 端点单次请求超时。
+# 实际值取 min(本项, SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS)；provider 路径使用
+# 共享 HTTP 客户端的传输层请求上限。默认 [llm] 端点与 [[llm.providers]]
+# 共用同一 SharedHttpClient（同一连接池/统计/shutdown）。
 # 环境变量: SISYPHUS_LLM_REQUEST_TIMEOUT_SECS
 # 类型: u64 | 默认: 5
 # request_timeout_secs = 5
 
-# LLM 连接超时（秒）
+# LLM 连接超时（秒）— 共享 HTTP 客户端 connect 超时（构造时固定）。
+# 显式 SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS 始终优先；未显式设置时，若配置了
+# 启用中的 [[llm.providers]] 则保留共享默认 10s（避免钳制云端 provider），
+# 否则沿用本项。连接池/TLS/重定向等其余传输参数见 SISYPHUS_HTTP_*。
 # 环境变量: SISYPHUS_LLM_CONNECT_TIMEOUT_SECS
 # 类型: u64 | 默认: 2
 # connect_timeout_secs = 2

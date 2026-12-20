@@ -11,9 +11,11 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use crate::circuit_breaker::CircuitBreaker;
+use crate::http_client::{RequestGuard, SharedHttpClient, SharedHttpClientConfig};
 use crate::metis::LlmClient;
 use crate::model_router::{ModelConfig, ModelRouter};
-use crate::provider::{build_provider_registry, ChatMessage, ChatRole, ProviderRegistry};
+use crate::provider::registry::build_provider_registry_with;
+use crate::provider::{ChatMessage, ChatRole, ProviderRegistry};
 
 use super::{BudgetProvider, RequestContext};
 
@@ -25,7 +27,11 @@ use super::{BudgetProvider, RequestContext};
 /// for cost tracking (model selection can be wired on top of the existing config-based resolution).
 pub struct DynamicLlmClient {
     config: Arc<RwLock<Config>>,
-    client: reqwest::Client,
+    /// 一个共享 HTTP 客户端同时承载默认 `[llm]` 端点与 `[[llm.providers]]`
+    /// 流量（连接池、统计、关闭生命周期只有一份）。
+    http: Option<Arc<SharedHttpClient>>,
+    /// 共享客户端构造失败原因（`new` 保持不 panic；`chat` 时显式返回该错误）。
+    http_error: Option<String>,
     breaker: CircuitBreaker,
     router: Arc<ModelRouter>,
     budget_provider: Option<Arc<dyn BudgetProvider>>,
@@ -84,6 +90,12 @@ impl TokenUsageCounters {
     }
 }
 
+/// 默认端点单次请求超时：`llm.request_timeout_secs` 与共享 client 的传输层
+/// 请求上限取较小者（显式的 HTTP 上限是硬天花板，避免默认端点绕过它）。
+fn default_request_timeout(llm_request_timeout_secs: u64, shared_ceiling: Duration) -> Duration {
+    Duration::from_secs(llm_request_timeout_secs).min(shared_ceiling)
+}
+
 /// 粗略估算一段文本的 token 数。
 ///
 /// CJK 字符约 1 字 1 token，其余约 4 字符 1 token。只用于「provider 是不是
@@ -134,27 +146,41 @@ impl DynamicLlmClient {
         }
     }
 
-    pub fn new(config: Arc<RwLock<Config>>) -> Self {
-        // 连接超时在建 client 时固定（配置在构造前已加载）；**请求超时必须在每次
-        // 调用时按配置下发**。
-        //
-        // 旧实现把 `.timeout(5s)` 钉死在 client 上，而 `chat()` 只是在外层再套一个
-        // `tokio::time::timeout(config.request_timeout_secs)`。两者取小 —— 于是
-        // `request_timeout_secs` 调到 60s 也仍会被 client 的 5s 掐断：本地模型
-        // （ollama 3B 生成 100 token 约 9s）和任何慢速 provider 100% 失败，且调配置
-        // 无法自救。连接阶段仍按配置收紧，避免 DNS/防火墙黑洞。
-        let connect_timeout_secs =
-            config.read().map(|c| c.llm.connect_timeout_secs).unwrap_or(2).max(1);
-        // 自定义构建器失败时降级为默认 Client::new()（无失败路径，避免 panic）。
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(connect_timeout_secs))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        let provider_registry =
-            config.read().ok().and_then(|cfg| build_provider_registry(&cfg.llm.providers).ok());
+    /// 为共享池解析传输层配置。
+    ///
+    /// - 连接池 / TLS / 重定向 / 重试 / 请求超时默认值来自 `SISYPHUS_HTTP_*`。
+    /// - 显式 `SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS` 始终优先。
+    /// - 未显式设置时：若配置了启用的 `[[llm.providers]]`，保留共享传输默认
+    ///   connect timeout（10s），避免被 `[llm]` 默认 2s 钳制云端 provider；
+    ///   否则共享池只服务默认端点，沿用 `llm.connect_timeout_secs`。
+    fn shared_http_config(cfg: &Config) -> SharedHttpClientConfig {
+        let has_enabled_provider = cfg.llm.providers.iter().any(|p| p.enabled);
+        let default_connect_timeout = if has_enabled_provider {
+            SharedHttpClientConfig::default().connect_timeout
+        } else {
+            Duration::from_secs(cfg.llm.connect_timeout_secs.max(1))
+        };
+        SharedHttpClientConfig::from_env_with_connect_timeout_default(default_connect_timeout)
+    }
+
+    fn from_http_result(
+        config: Arc<RwLock<Config>>,
+        http: Result<Arc<SharedHttpClient>, String>,
+    ) -> Self {
+        let (http, http_error, provider_registry) = match http {
+            Ok(shared) => {
+                let provider_registry = {
+                    let cfg = config.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    build_provider_registry_with(&cfg.llm.providers, shared.clone()).ok()
+                };
+                (Some(shared), None, provider_registry)
+            },
+            Err(e) => (None, Some(e), None),
+        };
         Self {
             config,
-            client,
+            http,
+            http_error,
             breaker: CircuitBreaker::default(),
             router: Arc::new(ModelRouter::new(0.0)),
             budget_provider: None,
@@ -165,6 +191,20 @@ impl DynamicLlmClient {
             token_usage: Arc::new(TokenUsageCounters::default()),
             prompt_truncated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    pub fn new(config: Arc<RwLock<Config>>) -> Self {
+        // 默认端点与 [[llm.providers]] 必须共享同一 SharedHttpClient：
+        // 一个连接池、一份统计、一次 shutdown 覆盖全部流量。
+        //
+        // 请求超时仍由每次调用按 `llm.request_timeout_secs` 下发（见 chat），
+        // 因此不会被共享 client 的默认 300s 或 client 级硬编码钳制。
+        let shared_cfg = {
+            let cfg = config.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+            Self::shared_http_config(&cfg)
+        };
+        let http = SharedHttpClient::new(shared_cfg).map(Arc::new);
+        Self::from_http_result(config, http)
     }
 
     /// Record a connection-level failure for a specific model and open the
@@ -199,17 +239,21 @@ impl DynamicLlmClient {
         matches!(until, Some(t) if t > std::time::Instant::now())
     }
 
-    /// Get the current request/connect timeouts from config.
-    fn timeouts(&self) -> (Duration, Duration) {
+    /// Get the current default-endpoint request deadline from config, capped by
+    /// the shared HTTP client's transport-level total-request ceiling.
+    fn default_request_timeout(&self, shared_ceiling: Duration) -> Duration {
         let cfg = self.config.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            Duration::from_secs(cfg.llm.connect_timeout_secs),
-            Duration::from_secs(cfg.llm.request_timeout_secs),
-        )
+        default_request_timeout(cfg.llm.request_timeout_secs, shared_ceiling)
     }
 
     /// With provider registry.
     pub fn with_provider_registry(mut self, registry: ProviderRegistry) -> Self {
+        // 注入的 registry 若携带共享客户端，默认端点也切到同一实例，
+        // 避免调用方构造出两套连接池。
+        if let Some(shared) = registry.shared_http() {
+            self.http = Some(shared);
+            self.http_error = None;
+        }
         self.provider_registry = Some(registry);
         self
     }
@@ -464,6 +508,17 @@ impl LlmClient for DynamicLlmClient {
             ))
         })?;
 
+        // 共享客户端在构造期失败时（极少数：TLS/分配器），显式返回原因而非 panic。
+        let http = match self.http.as_ref() {
+            Some(http) => http,
+            None => {
+                return Err(sisyphus_types::TypesError::InternalError(format!(
+                    "shared HTTP client unavailable: {}",
+                    self.http_error.as_deref().unwrap_or("unknown error")
+                )));
+            },
+        };
+
         let messages = vec![
             json!({ "role": "system", "content": system }),
             json!({ "role": "user", "content": user }),
@@ -479,13 +534,22 @@ impl LlmClient for DynamicLlmClient {
             body["response_format"] = json!({ "type": "json_object" });
         }
 
-        let request_timeout = self.timeouts().1;
+        let request_timeout = self.default_request_timeout(http.config().request_timeout);
+
+        if !http.on_request_start() {
+            return Err(sisyphus_types::TypesError::InternalError(format!(
+                "shared HTTP client is closed; refusing LLM request for {model}"
+            )));
+        }
+        // 从发送到响应体解析完成都持有 guard，任何错误/early-return 都会收尾计数。
+        let mut req_guard = RequestGuard::new(http.clone());
 
         let res = match tokio::time::timeout(
             request_timeout,
-            self.client
+            http.http()
                 .post(&endpoint)
-                // 每次调用按当前配置下发请求超时（client 级不再钉死任何请求超时）。
+                // 每次调用按当前配置下发请求超时（请求级 timeout 覆盖共享 client
+                // 的传输上限，并已与共享上限取 min）。
                 .timeout(request_timeout)
                 .header("Authorization", format!("Bearer {api_key}"))
                 .json(&body)
@@ -495,6 +559,7 @@ impl LlmClient for DynamicLlmClient {
         {
             Ok(Ok(r)) => r,
             Ok(Err(e)) => {
+                req_guard.mark_errored();
                 self.breaker.on_failure(&model);
                 self.trip_fast_fail(&model);
                 // 连接/请求超时与「连不上」是两类不同问题，混在 "HTTP request failed"
@@ -521,6 +586,7 @@ impl LlmClient for DynamicLlmClient {
                 )));
             },
             Err(_) => {
+                req_guard.mark_errored();
                 self.breaker.on_failure(&model);
                 self.trip_fast_fail(&model);
                 return Err(sisyphus_types::TypesError::InternalError(format!(
@@ -533,6 +599,7 @@ impl LlmClient for DynamicLlmClient {
         let response_json: Value = match res.json().await {
             Ok(j) => j,
             Err(e) => {
+                req_guard.mark_errored();
                 self.breaker.on_failure(&model);
                 return Err(sisyphus_types::TypesError::InternalError(format!(
                     "Failed to parse response JSON: {e}"
@@ -541,6 +608,7 @@ impl LlmClient for DynamicLlmClient {
         };
 
         if !status.is_success() {
+            req_guard.mark_errored();
             self.breaker.on_failure(&model);
             let error_obj = if response_json.is_array() {
                 &response_json[0]["error"]
@@ -562,6 +630,8 @@ impl LlmClient for DynamicLlmClient {
         let duration_secs = start_time.elapsed().as_secs_f64();
 
         if let Some(text) = content {
+            // HTTP 交互已完成，后续预算记录不应再计入 HTTP in-flight。
+            drop(req_guard);
             self.breaker.on_success(&model);
             self.clear_fast_fail(&model);
             // provider 上报的 usage 才是真实值；缺失时保持「未知」而不是补 0。
@@ -585,6 +655,7 @@ impl LlmClient for DynamicLlmClient {
 
             Ok(text)
         } else {
+            req_guard.mark_errored();
             self.breaker.on_failure(&model);
             Err(sisyphus_types::TypesError::InternalError(
                 "LLM response missing content field".into(),
@@ -609,20 +680,18 @@ impl LlmClient for DynamicLlmClient {
     }
 
     async fn shutdown(&self, wait: std::time::Duration) -> Result<(), String> {
-        // 等待 provider registry 共享 HTTP 池的 in-flight 请求完成。
-        // None 表示配置未加载；直接返回 Ok。
-        if let Some(reg) = self.provider_registry.as_ref() {
-            if let Some(shared) = reg.shared_http() {
-                return shared.shutdown(wait).await;
-            }
+        // 默认端点与 provider 共用同一 SharedHttpClient：一次 shutdown 覆盖全部流量。
+        // None 表示构造期失败（无资源可关）→ Ok。
+        match self.http.as_ref() {
+            Some(shared) => shared.shutdown(wait).await,
+            None => Ok(()),
         }
-        Ok(())
     }
 
     /// 暴露底层 shared_http（用于 /api/metrics 等指标端点）。
-    /// 返回 None 表示 ProviderRegistry 未配置（开发模式）。
+    /// 默认端点与 provider 流量都计入同一份计数。
     fn http_stats(&self) -> Option<sisyphus_types::HttpClientStats> {
-        self.provider_registry.as_ref().and_then(|reg| reg.shared_http()).map(|c| c.stats())
+        self.http.as_ref().map(|c| c.stats())
     }
 
     /// provider 上报的 token 用量；从未上报过则返回 `None`（未知 ≠ 0）。
@@ -635,8 +704,34 @@ impl LlmClient for DynamicLlmClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::ENV_LOCK;
+    use sisyphus_types::env_guard::EnvVarGuard;
+    use sisyphus_types::{ProviderConfig, ProviderKind};
     use std::sync::Arc;
     use std::time::Duration;
+
+    fn openai_provider_cfg() -> ProviderConfig {
+        ProviderConfig {
+            name: "test-provider".into(),
+            kind: ProviderKind::OpenAi,
+            endpoint: "http://127.0.0.1:1/v1/chat/completions".into(),
+            api_key: "test-key".into(),
+            model: "gpt-4o-mini".into(),
+            base_url: None,
+            priority: 10,
+            enabled: true,
+            max_tokens: None,
+            temperature: None,
+            headers: HashMap::new(),
+        }
+    }
+
+    fn openai_provider_cfg_at(endpoint: &str) -> ProviderConfig {
+        ProviderConfig {
+            endpoint: endpoint.into(),
+            ..openai_provider_cfg()
+        }
+    }
 
     fn client() -> DynamicLlmClient {
         let config = Arc::new(RwLock::new(Config::default()));
@@ -732,6 +827,10 @@ mod tests {
 
     /// 起一个只回一次响应的本地 mock server，返回给定 body。
     fn mock_server_once(body: &'static str) -> String {
+        mock_server_once_with_status("200 OK", body)
+    }
+
+    fn mock_server_once_with_status(status: &'static str, body: &'static str) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定回环端口");
         let addr = listener.local_addr().expect("读取本地地址");
@@ -740,7 +839,7 @@ mod tests {
                 let mut buf = [0u8; 4096];
                 let _ = stream.read(&mut buf);
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
                     body.len(),
                     body
                 );
@@ -750,6 +849,174 @@ mod tests {
             }
         });
         format!("http://{addr}/v1/chat/completions")
+    }
+
+    #[test]
+    fn default_request_timeout_respects_shared_ceiling() {
+        assert_eq!(
+            super::default_request_timeout(10, Duration::from_secs(300)),
+            Duration::from_secs(10),
+            "默认端点按 llm.request_timeout_secs 生效"
+        );
+        assert_eq!(
+            super::default_request_timeout(10, Duration::from_secs(2)),
+            Duration::from_secs(2),
+            "共享传输层的请求超时上限必须约束默认端点"
+        );
+    }
+
+    #[tokio::test]
+    async fn default_endpoint_traffic_counts_on_shared_http_client() {
+        let endpoint =
+            mock_server_once(r#"{"model":"m","choices":[{"message":{"content":"ok"}}]}"#);
+        let mut cfg = Config::default();
+        cfg.llm.endpoint = endpoint;
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+
+        let before = client.http_stats().expect("默认端点必须有共享 HTTP 客户端");
+        assert_eq!(before.requests_total, 0);
+
+        client.chat("", "hi", false).await.expect("mock 响应应成功");
+
+        let stats = client.http_stats().expect("统计应来自共享客户端");
+        assert_eq!(stats.requests_total, 1, "默认端点请求必须计入共享 client");
+        assert_eq!(stats.errors_total, 0);
+        assert_eq!(stats.in_flight, 0);
+    }
+
+    #[tokio::test]
+    async fn default_endpoint_errors_counted_on_shared_http_client() {
+        let endpoint = mock_server_once_with_status(
+            "500 Internal Server Error",
+            r#"{"error":{"message":"boom"}}"#,
+        );
+        let mut cfg = Config::default();
+        cfg.llm.endpoint = endpoint;
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+
+        let err = client.chat("", "hi", false).await.expect_err("500 应返回错误");
+        assert!(err.to_string().contains("LLM API error (500)"), "err={err}");
+
+        let stats = client.http_stats().expect("统计应来自共享客户端");
+        assert_eq!(stats.requests_total, 1);
+        assert_eq!(
+            stats.errors_total, 1,
+            "错误响应必须回收 in-flight 并计入错误"
+        );
+        assert_eq!(stats.in_flight, 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_closes_shared_client_for_default_endpoint() {
+        let mut cfg = Config::default();
+        cfg.llm.endpoint = "http://127.0.0.1:1/v1/chat/completions".into();
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+
+        client.shutdown(Duration::from_millis(50)).await.expect("shutdown");
+        assert_eq!(
+            client.http_stats().expect("stats").shutdowns_total,
+            1,
+            "shutdown 必须作用于默认端点共用的共享客户端"
+        );
+
+        let err = client.chat("", "hi", false).await.expect_err("关闭后必须快速失败");
+        assert!(err.to_string().contains("closed"), "err={err}");
+
+        let stats = client.http_stats().expect("stats");
+        assert_eq!(stats.requests_total, 0, "已关闭客户端不应再发起请求");
+        assert_eq!(stats.errors_total, 0);
+    }
+
+    #[tokio::test]
+    async fn provider_failure_falls_back_to_default_endpoint_on_same_shared_client() {
+        let provider_endpoint = mock_server_once_with_status(
+            "401 Unauthorized",
+            r#"{"error":{"message":"invalid key"}}"#,
+        );
+        let fallback_endpoint =
+            mock_server_once(r#"{"model":"m","choices":[{"message":{"content":"fallback ok"}}]}"#);
+        let mut cfg = Config::default();
+        cfg.llm.endpoint = fallback_endpoint;
+        cfg.llm.api_key = "default-key".into();
+        cfg.llm.model = "default-model".into();
+        cfg.llm.providers.push(openai_provider_cfg_at(&provider_endpoint));
+
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+        let out = client.chat("", "hi", false).await.expect("应回退到默认端点");
+        assert_eq!(out, "fallback ok");
+
+        let stats = client.http_stats().expect("stats");
+        assert_eq!(
+            stats.requests_total, 2,
+            "provider 401 + 默认端点回退都应计入同一共享 client"
+        );
+        assert_eq!(stats.errors_total, 1, "provider 401 应只记一次错误");
+        assert_eq!(stats.in_flight, 0);
+
+        let shared = client.http.as_ref().expect("shared");
+        let registry_shared = client
+            .provider_registry
+            .as_ref()
+            .and_then(|r| r.shared_http())
+            .expect("registry shared");
+        assert!(
+            Arc::ptr_eq(shared, &registry_shared),
+            "回退两跳必须使用同一共享 HTTP 客户端"
+        );
+    }
+
+    #[test]
+    fn shared_http_env_and_connect_timeout_precedence() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        // 1) 未显式设置 SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS 且无 provider：
+        //    共享池只服务默认端点，沿用 llm.connect_timeout_secs。
+        let unset_connect = unsafe { EnvVarGuard::unset("SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS") };
+        let _unset_req = unsafe { EnvVarGuard::unset("SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS") };
+        let mut cfg = Config::default();
+        cfg.llm.connect_timeout_secs = 7;
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+        let shared = client.http.as_ref().expect("shared http");
+        assert_eq!(
+            shared.config().connect_timeout,
+            Duration::from_secs(7),
+            "默认端点独享池应保留 llm.connect_timeout_secs"
+        );
+        drop(client);
+        drop(unset_connect);
+
+        // 2) 启用 provider：不得被 [llm] 默认 2s 钳制，共享池与 registry 是同一实例。
+        let mut cfg = Config::default();
+        cfg.llm.providers.push(openai_provider_cfg());
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+        let shared = client.http.as_ref().expect("shared http");
+        assert_eq!(
+            shared.config().connect_timeout,
+            Duration::from_secs(10),
+            "启用 provider 时应保留共享传输默认 connect timeout"
+        );
+        let registry_shared = client
+            .provider_registry
+            .as_ref()
+            .and_then(|r| r.shared_http())
+            .expect("registry 必须使用同一共享客户端");
+        assert!(
+            Arc::ptr_eq(shared, &registry_shared),
+            "默认端点与 ProviderRegistry 必须共享同一 Arc<SharedHttpClient>"
+        );
+        drop(client);
+
+        // 3) 显式 HTTP 环境变量始终优先。
+        let _env_connect = unsafe { EnvVarGuard::set("SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS", "5") };
+        let _env_req = unsafe { EnvVarGuard::set("SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS", "60") };
+        let cfg = Config::default();
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+        let shared = client.http.as_ref().expect("shared http");
+        assert_eq!(shared.config().connect_timeout, Duration::from_secs(5));
+        assert_eq!(shared.config().request_timeout, Duration::from_secs(60));
+        drop(client);
+        // 显式 env 守卫先恢复为 unset，再由最早的外层守卫恢复宿主原值。
+        drop(_env_req);
+        drop(_env_connect);
     }
 
     #[tokio::test]

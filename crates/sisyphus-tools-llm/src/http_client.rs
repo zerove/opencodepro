@@ -118,6 +118,23 @@ impl Default for SharedHttpClientConfig {
 }
 
 impl SharedHttpClientConfig {
+    /// 仅当没有合法的显式 `SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS` 时，
+    /// 采用调用方给定的 connect timeout 默认值。
+    ///
+    /// 用于共享池由默认 `[llm]` 端点独享时保留 `llm.connect_timeout_secs`；
+    /// 合法显式环境变量始终优先，不会被配置默认值覆盖。
+    pub fn from_env_with_connect_timeout_default(default_connect_timeout: Duration) -> Self {
+        let explicit = std::env::var("SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS")
+            .ok()
+            .and_then(|raw| raw.parse::<u64>().ok())
+            .is_some();
+        let mut cfg = Self::from_env();
+        if !explicit {
+            cfg.connect_timeout = default_connect_timeout;
+        }
+        cfg
+    }
+
     /// 从环境变量覆盖（`SISYPHUS_HTTP_*`）。
     ///
     /// 支持：
@@ -572,6 +589,33 @@ mod tests {
         let is_idempotent =
             req.method() == reqwest::Method::GET || req.method() == reqwest::Method::HEAD;
         assert!(!is_idempotent, "POST 不应被视为幂等方法");
+    }
+
+    #[test]
+    fn connect_timeout_default_applies_only_when_env_absent() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let unset_connect = unsafe {
+            sisyphus_types::env_guard::EnvVarGuard::unset("SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS")
+        };
+        let cfg =
+            SharedHttpClientConfig::from_env_with_connect_timeout_default(Duration::from_secs(7));
+        assert_eq!(
+            cfg.connect_timeout,
+            Duration::from_secs(7),
+            "未显式设置 env 时应采用调用方默认值"
+        );
+        drop(unset_connect);
+
+        let _set_connect = unsafe {
+            sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS", "3")
+        };
+        let cfg =
+            SharedHttpClientConfig::from_env_with_connect_timeout_default(Duration::from_secs(7));
+        assert_eq!(
+            cfg.connect_timeout,
+            Duration::from_secs(3),
+            "显式 SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS 必须优先于调用方默认值"
+        );
     }
 
     #[test]
