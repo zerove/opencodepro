@@ -1002,6 +1002,30 @@ pub(super) fn paths_chunk_5() -> serde_json::Value {
                     }
                 }
             },
+            "/api/http-client/stats": {
+                "get": {
+                    "summary": "Shared HTTP client runtime stats",
+                    "description": "Returns JSON runtime counters from the shared LLM HTTP client (requests_total, errors_total, in_flight, shutdowns_total). When the bridge has no shared HTTP client (e.g. no LLM configured), available is false and counters are zero.",
+                    "operationId": "httpClientStats",
+                    "responses": {
+                        "200": {
+                            "description": "Shared HTTP client stats snapshot",
+                            "content": {"application/json": {"schema": {
+                                "type": "object",
+                                "required": ["available", "requests_total", "errors_total", "in_flight", "shutdowns_total", "uptime_seconds"],
+                                "properties": {
+                                    "available": {"type": "boolean", "description": "Whether a shared HTTP client is attached"},
+                                    "requests_total": {"type": "integer", "minimum": 0},
+                                    "errors_total": {"type": "integer", "minimum": 0},
+                                    "in_flight": {"type": "integer", "minimum": 0},
+                                    "shutdowns_total": {"type": "integer", "minimum": 0},
+                                    "uptime_seconds": {"type": "integer", "minimum": 0}
+                                }
+                            }}}
+                        }
+                    }
+                }
+            },
 
             // ── Observability (Benchmark / Breaker / Insight) ────────────
             "/api/benchmarks": {

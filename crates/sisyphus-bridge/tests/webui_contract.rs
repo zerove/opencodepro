@@ -209,6 +209,7 @@ async fn every_webui_bridge_call_exists_and_is_documented() {
         ("GET", "/health"),
         ("GET", "/api/cluster/status"),
         ("GET", "/api/cluster/control/leases/{key}"),
+        ("GET", "/api/http-client/stats"),
         ("GET", "/api/roadmap/dashboard/{project_id}"),
         ("GET", "/api/sessions"),
         ("GET", "/api/sessions/{id}"),
