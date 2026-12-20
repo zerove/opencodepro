@@ -94,7 +94,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record
 .PHONY: test-ci
 .PHONY: perf-analyze
-.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline cognitive-stage-snapshot
+.PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline cognitive-stage-snapshot cognitive-stage-snapshot-summary
 .PHONY: target-gc target-gc-apply target-size
 .PHONY: dev-tui run-tui clean
 .PHONY: dev ci-quick dev-fmt dev-clippy dev-test ci-bridge ci-parity
@@ -625,6 +625,10 @@ cognitive-stage-baseline:
 # 从运行中的 bridge 采集真实阶段/摘要/历史快照（不执行负载）
 cognitive-stage-snapshot:
 	@./scripts/cognitive-stage-snapshot.sh
+
+# 将快照 JSON 渲染为可贴入 benchmark 文档的 markdown 摘要
+cognitive-stage-snapshot-summary:
+	@python3 scripts/cognitive-stage-snapshot-summary.py $(SNAPSHOT)
 
 
 # — TUI first-frame measurement (T3.3) —
