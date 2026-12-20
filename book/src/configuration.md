@@ -168,6 +168,14 @@ sample_rate = 1.0
 > 10s（避免把云端 provider 钳到 2s），否则沿用 `llm.connect_timeout_secs`。
 > 本地模型（如 ollama 3B）单次生成常在 10–30s，必须显式调大
 > （例：`SISYPHUS_LLM_REQUEST_TIMEOUT_SECS=180` 或 `provider test --timeout-secs 180`）。
+>
+> **Embedding / 旧版客户端**：桥接默认构造下，`OpenAiEmbeddingClient` 复用
+> `DynamicLlmClient` 的同一 `SharedHttpClient`（连接池 / 统计 / shutdown 合一，
+> 普通 embedding 流量也计入 `/api/metrics`）；其单次请求超时按
+> `min(30s, SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS)` 下发。独立调用
+> `OpenAiEmbeddingClient::new` / 旧版 `OpenAiLlmClient::new`（单次超时上限 60s）
+> 仍会构造 `SharedHttpClient` 并读取同一组 `SISYPHUS_HTTP_*`；若桥接注入了
+> `llm_client_override`，embedding 无法取得 override 内部客户端，会使用独立共享池。
 | `SISYPHUS_LLM_EMBEDDING_MODEL` | `llm.embedding.model` | string | `"text-embedding-3-small"` |
 | `SISYPHUS_LLM_EMBEDDING_ENDPOINT` | `llm.embedding.endpoint` | string | `None` |
 | `SISYPHUS_LLM_EMBEDDING_PROVIDER` | `llm.embedding.provider` | string | `"dummy"` |

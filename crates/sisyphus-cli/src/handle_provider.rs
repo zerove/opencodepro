@@ -131,6 +131,9 @@ enum Probe {
     /// 刻意不走 `chat_with_fallback` —— 诊断语义是「现在能不能通一次」，
     /// 而运行时的重试链会对不可达端点做 3 次指数退避重试（≈7s 纯等待），
     /// 让 `provider test` 在最需要快速反馈的场景里反而最慢。
+    ///
+    /// 注意：探测在本次 CLI 进程内临时构造一次性 registry / `SharedHttpClient`，
+    /// 不复用桥接进程的长连接池与 `/api/metrics` 统计；进程退出后一并回收。
     Provider(ProviderConfig),
     /// 测配置里的默认端点（`[llm] endpoint/model`）。
     Default(Box<Config>),
@@ -150,7 +153,7 @@ async fn run_connectivity_test(
     };
     let timeout = std::time::Duration::from_secs(timeout_secs.unwrap_or(120).max(1));
 
-    // 外层总超时对两条路径都生效：两条路径共用同一 SharedHttpClient
+    // 外层总超时对两条路径都生效：CLI 探测各自构造一次性的 SharedHttpClient
     // （默认 5 分钟传输上限），默认端点还受 `request_timeout_secs` 约束，
     // 都不能让一次诊断无限期挂着。
     let started = Instant::now();

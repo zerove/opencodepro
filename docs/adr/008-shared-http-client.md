@@ -31,7 +31,10 @@ Sisyphus 在多 LLM provider 场景下，每个 provider 各自构造 `reqwest::
   与 provider 两套池。默认端点每次调用仍按 `llm.request_timeout_secs` 下发请求超时，
   并与共享传输上限 `SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS` 取较小值；connect 超时在
   构造时固定，显式 `SISYPHUS_HTTP_CONNECT_TIMEOUT_SECS` 优先，否则有启用 provider 时
-  保留共享默认 10s，无 provider 时沿用 `llm.connect_timeout_secs`。）
+  保留共享默认 10s，无 provider 时沿用 `llm.connect_timeout_secs`。同日将
+  `OpenAiEmbeddingClient` 也接入共享实例：桥接默认构造复用同一 `SharedHttpClient`，
+  单次请求超时 `min(30s, 共享传输上限)`；旧版 `OpenAiLlmClient` 同步改用共享客户端
+  （单次超时 `min(60s, 共享传输上限)`），不再自建裸 `reqwest::Client`。）
 - **显式配置**：`SharedHttpClientConfig` 暴露
   - `request_timeout`（默认 5 分钟）
   - `connect_timeout`（默认 10 秒，防 DNS 黑洞）

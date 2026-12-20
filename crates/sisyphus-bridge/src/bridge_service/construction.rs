@@ -92,6 +92,23 @@ impl MySisyphusBridge {
             _sandboxd_path,
         );
 
+        // Create shared DynamicLlmClient for all LLM-dependent components.
+        // Keep concrete client when we own it so bridge can use execution-scoped token
+        // attribution (`DynamicLlmClient::scope_usage`) instead of global lease+delta.
+        //
+        // 提前到这里构造：embedding 客户端随后复用同一 SharedHttpClient
+        //（连接池 / 统计 / shutdown 与默认端点、provider 流量合一）。
+        let (dyn_llm_client, llm_usage_scope_client): (
+            Arc<dyn LlmClient>,
+            Option<Arc<DynamicLlmClient>>,
+        ) = match llm_client_override {
+            Some(client) => (client, None),
+            None => {
+                let c = Arc::new(DynamicLlmClient::new(shared_config.clone()));
+                (c.clone() as Arc<dyn LlmClient>, Some(c))
+            },
+        };
+
         let store = Arc::new(
             SisyphusStore::new(&cache_config.database_url, &config_snapshot).await.map_err(
                 |e| {
@@ -115,27 +132,41 @@ impl MySisyphusBridge {
         let allow_dummy_embeddings = config_snapshot.llm.embedding.allow_dummy_embeddings;
         let embedding_client: Arc<dyn sisyphus_tools_llm::EmbeddingClient> = {
             if embedding_provider == "openai" {
-                let config = shared_config.read().map_err(|e| {
-                    sisyphus_types::TypesError::ToolExecutionError {
-                        tool_id: "init".into(),
-                        details: format!("Config lock poisoned: {e}"),
-                    }
-                })?;
-                Arc::new(
-                    sisyphus_tools_llm::OpenAiEmbeddingClient::new(
-                        config.llm.api_key.clone(),
-                        embedding_endpoint
-                            .clone()
-                            .unwrap_or_else(|| "https://api.openai.com/v1".into()),
-                        embedding_model,
-                    )
-                    .map_err(|e| {
-                        sisyphus_types::TypesError::ConfigReadError {
-                            path: "embedding_config".into(),
-                            source: std::io::Error::other(e),
+                let (api_key, shared_http) = {
+                    let config = shared_config.read().map_err(|e| {
+                        sisyphus_types::TypesError::ToolExecutionError {
+                            tool_id: "init".into(),
+                            details: format!("Config lock poisoned: {e}"),
                         }
-                    })?,
-                )
+                    })?;
+                    (
+                        config.llm.api_key.clone(),
+                        llm_usage_scope_client.as_ref().and_then(|c| c.shared_http()),
+                    )
+                };
+                let endpoint = embedding_endpoint
+                    .clone()
+                    .unwrap_or_else(|| "https://api.openai.com/v1".into());
+                let client = match shared_http {
+                    Some(shared) => Ok(sisyphus_tools_llm::OpenAiEmbeddingClient::new_with_http(
+                        api_key,
+                        endpoint,
+                        embedding_model,
+                        shared,
+                    )),
+                    // 传入 llm_client_override 时无法取得其内部共享客户端：
+                    // 仍走 SharedHttpClient（同一 SISYPHUS_HTTP_* 口径），但不与 override 共池。
+                    None => sisyphus_tools_llm::OpenAiEmbeddingClient::new(
+                        api_key,
+                        endpoint,
+                        embedding_model,
+                    ),
+                }
+                .map_err(|e| sisyphus_types::TypesError::ConfigReadError {
+                    path: "embedding_config".into(),
+                    source: std::io::Error::other(e),
+                })?;
+                Arc::new(client)
             } else if allow_dummy_embeddings {
                 // 允许使用 DummyEmbeddingClient（测试/开发模式）。
                 // 此模式下，嵌入向量为文本哈希的伪向量，无语义区分度，
@@ -268,19 +299,6 @@ impl MySisyphusBridge {
             registry.register_all(hooks);
         }
 
-        // Create shared DynamicLlmClient for all LLM-dependent components.
-        // Keep concrete client when we own it so bridge can use execution-scoped token
-        // attribution (`DynamicLlmClient::scope_usage`) instead of global lease+delta.
-        let (dyn_llm_client, llm_usage_scope_client): (
-            Arc<dyn LlmClient>,
-            Option<Arc<DynamicLlmClient>>,
-        ) = match llm_client_override {
-            Some(client) => (client, None),
-            None => {
-                let c = Arc::new(DynamicLlmClient::new(shared_config.clone()));
-                (c.clone() as Arc<dyn LlmClient>, Some(c))
-            },
-        };
         let llm_client_for_bridge = dyn_llm_client.clone();
 
         let builtin_executor: Arc<dyn ToolExecutor> = Arc::new(BuiltinToolExecutor {

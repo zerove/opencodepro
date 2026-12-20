@@ -51,6 +51,9 @@ model = "gpt-4o"
 # connect_timeout_secs = 2
 
 # 嵌入向量配置（用于语义搜索 / 记忆检索）
+# 传输：OpenAI embedding 客户端在桥接中复用 LLM 共享 SharedHttpClient（同一连接池/
+# 统计/shutdown）；单次请求超时 min(30s, SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS)。
+# 独立构造（如注入 llm_client_override 时）仍走 SharedHttpClient 并读取 SISYPHUS_HTTP_*。
 [llm.embedding]
 # 嵌入模型名称
 # 环境变量: SISYPHUS_LLM_EMBEDDING_MODEL

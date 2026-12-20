@@ -246,6 +246,14 @@ impl DynamicLlmClient {
         default_request_timeout(cfg.llm.request_timeout_secs, shared_ceiling)
     }
 
+    /// 暴露默认端点与 `ProviderRegistry` 共用的共享 HTTP 客户端。
+    ///
+    /// 供桥接把 embedding 等其他 LLM 相关流量接入同一连接池 / 统计 / shutdown；
+    /// 构造期共享客户端失败时返回 `None`。
+    pub fn shared_http(&self) -> Option<Arc<SharedHttpClient>> {
+        self.http.clone()
+    }
+
     /// With provider registry.
     pub fn with_provider_registry(mut self, registry: ProviderRegistry) -> Self {
         // 注入的 registry 若携带共享客户端，默认端点也切到同一实例，
@@ -989,6 +997,8 @@ mod tests {
         cfg.llm.providers.push(openai_provider_cfg());
         let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
         let shared = client.http.as_ref().expect("shared http");
+        let exposed = client.shared_http().expect("shared_http() 应暴露同一实例");
+        assert!(Arc::ptr_eq(shared, &exposed));
         assert_eq!(
             shared.config().connect_timeout,
             Duration::from_secs(10),
