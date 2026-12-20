@@ -3415,6 +3415,86 @@ fn test_cognitive_loop_baseline_multi_sample_report() {
     );
 }
 
+/// P1 固定样本：按图规模（小/中/大）记录迭代/收敛/token 预算快照（Mock，可复现）。
+#[test]
+fn test_cognitive_loop_baseline_graph_size_report() {
+    use metrics_util::debugging::DebuggingRecorder;
+    use sisyphus_types::{NodeKind, SOPGraphConfig, SOPNodeConfig};
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let mut reports = Vec::new();
+
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            let samples = [
+                ("small_1n", 1usize),
+                ("medium_5n", 5usize),
+                ("large_20n", 20usize),
+            ];
+            for (name, node_count) in samples {
+                let manager = setup_manager(vec![0.5, 0.8]).await;
+                let nodes: Vec<SOPNodeConfig> = (0..node_count)
+                    .map(|i| SOPNodeConfig {
+                        name: format!("n{i}"),
+                        kind: NodeKind::Wasm {
+                            tool_id: "t".into(),
+                            fuel_limit: 100,
+                            args: Vec::new(),
+                        },
+                    })
+                    .collect();
+                let edges: Vec<(usize, usize)> =
+                    (0..node_count.saturating_sub(1)).map(|i| (i, i + 1)).collect();
+                let config_sop = SOPGraphConfig { nodes, edges };
+                let sop_graph = make_sop_graph(&config_sop);
+                let sop_id = format!("test_stage_baseline_graph_{name}");
+                let (_res, report, _evolved) = manager
+                    .run_cognitive_loop(
+                        sop_graph,
+                        &sop_id,
+                        None,
+                        None,
+                        None,
+                        None,
+                        |_id, _e| {},
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("loop should complete");
+                let budget = manager.token_budget.read().snapshot();
+                reports.push(serde_json::json!({
+                    "sample": name,
+                    "node_count": node_count,
+                    "sop_id": sop_id,
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "final_deviation": report.final_deviation,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                }));
+            }
+        });
+    });
+
+    let _ = snapshotter.snapshot();
+    assert_eq!(reports.len(), 3);
+    assert!(reports.iter().all(|r| r["converged"] == true));
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE_GRAPH_SIZES {}",
+        serde_json::json!({
+            "sample_count": reports.len(),
+            "success_rate": 1.0,
+            "samples": reports,
+        })
+    );
+}
+
 /// P1 静态预算上限对照：同一固定样本矩阵下开启 cap（实验配置，默认 off）观察影响。
 #[test]
 fn test_cognitive_loop_baseline_multi_sample_report_with_static_cap() {
