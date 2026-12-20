@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Capture real-workload cognitive stage/summary/trace snapshots from a running bridge.
+# Also records token_budget (cap/usage/exhausted) from /health/deep for P1 baseline.
 # Does NOT run workloads and does NOT change default config.
 #
 # Usage:
@@ -31,11 +32,24 @@ def get(url):
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read().decode())
 
+def get_optional(url):
+    # Best-effort: older bridges may not expose the endpoint.
+    try:
+        return get(url)
+    except Exception as e:
+        return {"_error": str(e)}
+
+health = get_optional(bridge + "/health/deep")
 doc = {
     "captured_at_utc": stamp,
     "commit": commit,
     "bridge": bridge,
     "sop_id": sop_id or None,
+    # P1 baseline 需要 token_budget 的 cap/usage/exhausted 口径。
+    "token_budget": (health.get("components") or {}).get("token_budget")
+    if isinstance(health, dict)
+    else None,
+    "health_deep": health,
     "stage_metrics": get(bridge + "/api/cognitive/stage-metrics"),
     "summary": get(summary_url),
     "trace_history": get(trace_url),
