@@ -30,6 +30,8 @@ pub(crate) async fn make_test_state(
     // 桥接初始化会 panic，这里手动开启。
     let mut cfg = Config::default();
     cfg.llm.embedding.allow_dummy_embeddings = true;
+    // 并行单测共用默认文件库会互相踩 SQLite 初始化/迁移；用独立内存库隔离。
+    cfg.cache.database_url = "sqlite::memory:".to_string();
     let cfg = StdArc::new(StdRwLock::new(cfg));
     let bridge = Arc::new(MySisyphusBridge::new(cfg, None, None).await.expect("构造 test bridge"));
     let state = RestApiState::new(bridge, std::path::PathBuf::from("/tmp"));

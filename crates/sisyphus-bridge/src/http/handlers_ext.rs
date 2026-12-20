@@ -922,6 +922,10 @@ mod tests {
         use std::sync::{Arc as StdArc, RwLock as StdRwLock};
         let mut cfg = sisyphus_types::Config::default();
         cfg.llm.embedding.allow_dummy_embeddings = true;
+        // 单元测试并行构造多个 bridge：默认 `sqlite:data/sisyphus.db` 会让它们
+        // 同时初始化/迁移同一个文件库，偶发 "SQLite error in sqlx"。用内存库
+        // 让每个测试 bridge 拥有独立存储（与 bridge 集成测试同一约定）。
+        cfg.cache.database_url = "sqlite::memory:".to_string();
         let cfg = StdArc::new(StdRwLock::new(cfg));
         let bridge =
             Arc::new(MySisyphusBridge::new(cfg, None, None).await.expect("构造 test bridge"));
