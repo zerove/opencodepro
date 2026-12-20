@@ -181,7 +181,7 @@ impl Default for ProviderRegistry {
 pub fn build_provider_registry(
     providers_cfg: &[ProviderConfig],
 ) -> Result<ProviderRegistry, String> {
-    let shared = Arc::new(SharedHttpClient::new(SharedHttpClientConfig::default())?);
+    let shared = Arc::new(SharedHttpClient::new(SharedHttpClientConfig::from_env())?);
     build_provider_registry_with(providers_cfg, shared)
 }
 
@@ -246,6 +246,8 @@ pub fn build_provider_registry_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::ENV_LOCK;
+    use sisyphus_types::env_guard::EnvVarGuard;
     use sisyphus_types::{ProviderConfig, ProviderKind};
 
     fn make_openai_compatible_cfg(kind: ProviderKind, name: &str, model: &str) -> ProviderConfig {
@@ -388,6 +390,27 @@ mod tests {
             let _ = shared.shutdown(Duration::from_millis(50)).await;
         });
         assert!(!shared.on_request_start(), "关闭后应快速失败");
+    }
+
+    /// 回归：`build_provider_registry` 必须走 `SharedHttpClientConfig::from_env()`。
+    ///
+    /// 否则 `book/src/configuration.md` 与 ADR-008 承诺的 `SISYPHUS_HTTP_*`
+    /// 调优在 `[[llm.providers]]` 路径上完全不生效——文档说可覆盖，代码却
+    /// 始终用默认值。这里断言 env 值真的进入了共享 client 的 config。
+    #[test]
+    fn registry_applies_http_env_overrides() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK 已串行化本二进制的 env 访问。
+        let _timeout = unsafe { EnvVarGuard::set("SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS", "60") };
+        let cfg = make_openai_compatible_cfg(ProviderKind::OpenAi, "env-override", "gpt-4o-mini");
+        let r = build_provider_registry(&[cfg]).unwrap();
+        let shared =
+            r.shared_http_for_test().expect("build_provider_registry must populate shared_http");
+        assert_eq!(
+            shared.config().request_timeout,
+            Duration::from_secs(60),
+            "SISYPHUS_HTTP_REQUEST_TIMEOUT_SECS 必须作用于 ProviderRegistry 的共享 client"
+        );
     }
 
     /// 验证 LlmProvider: Any supertrait 让外部可 downcast（jcode provider crate 标准模式）。

@@ -9,7 +9,7 @@ use sisyphus_types::{ProviderConfig, ProviderKind};
 use std::sync::Arc;
 
 use super::{ChatMessage, LlmProvider, ProviderError, ProviderResponse};
-use crate::http_client::SharedHttpClient;
+use crate::http_client::{RequestGuard, SharedHttpClient};
 
 /// OpenRouter 归因 header：根据配置或默认值返回 referer。
 /// `None` 表示不发送该 header。
@@ -28,31 +28,6 @@ fn openrouter_title(cfg: &ProviderConfig) -> Option<String> {
         return None;
     }
     Some("Sisyphus Cognitive Engine".to_string())
-}
-
-/// RAII guard：drop 时自动调用 `on_request_end(errored=false)`。
-/// 若需标记为错误，调用 `mark_errored()` 后 drop。
-struct RequestGuard {
-    http: Arc<SharedHttpClient>,
-    errored: bool,
-}
-
-impl RequestGuard {
-    fn new(http: Arc<SharedHttpClient>) -> Self {
-        Self {
-            http,
-            errored: false,
-        }
-    }
-    fn mark_errored(&mut self) {
-        self.errored = true;
-    }
-}
-
-impl Drop for RequestGuard {
-    fn drop(&mut self) {
-        self.http.on_request_end(self.errored);
-    }
 }
 
 /// Provider that speaks the OpenAI chat completions protocol.
