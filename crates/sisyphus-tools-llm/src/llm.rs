@@ -12,6 +12,8 @@
 pub mod budget;
 pub mod dynamic;
 pub mod openai;
+#[cfg(test)]
+pub(crate) mod test_support;
 
 pub use sisyphus_types::EmbeddingClient;
 

@@ -315,25 +315,11 @@ mod tests {
     use super::*;
     use crate::llm::EmbeddingClient;
 
-    fn mock_server_once(status: &'static str, body: &'static str) -> String {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定回环端口");
-        let addr = listener.local_addr().expect("读取本地地址");
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
-                let resp = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-                // 写完后短暂持有 socket，避免 FIN 与客户端读 body 竞争。
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        });
-        format!("http://{addr}/v1")
+    fn openai_endpoint_once(status: &'static str, body: &'static str) -> String {
+        format!(
+            "{}/v1",
+            crate::llm::test_support::mock_server_once(status, body)
+        )
     }
 
     fn test_shared() -> Arc<SharedHttpClient> {
@@ -371,7 +357,7 @@ mod tests {
 
     #[tokio::test]
     async fn embedding_request_counts_on_shared_http_client() {
-        let endpoint = mock_server_once("200 OK", r#"{"data":[{"embedding":[0.25,0.5]}]}"#);
+        let endpoint = openai_endpoint_once("200 OK", r#"{"data":[{"embedding":[0.25,0.5]}]}"#);
         let shared = test_shared();
         let client = OpenAiEmbeddingClient::new_with_http(
             "key".into(),
@@ -391,7 +377,8 @@ mod tests {
 
     #[tokio::test]
     async fn embedding_error_counts_on_shared_http_client() {
-        let endpoint = mock_server_once("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+        let endpoint =
+            openai_endpoint_once("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
         let shared = test_shared();
         let client = OpenAiEmbeddingClient::new_with_http(
             "bad".into(),
@@ -431,7 +418,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_llm_chat_counts_on_shared_http_client() {
         let endpoint =
-            mock_server_once("200 OK", r#"{"choices":[{"message":{"content":"pong"}}]}"#);
+            openai_endpoint_once("200 OK", r#"{"choices":[{"message":{"content":"pong"}}]}"#);
         let shared = test_shared();
         let client = OpenAiLlmClient::new_with_http(
             "key".into(),
@@ -455,8 +442,9 @@ mod tests {
         use sisyphus_types::Config;
         use std::sync::RwLock;
 
-        let chat_base = mock_server_once("200 OK", r#"{"choices":[{"message":{"content":"ok"}}]}"#);
-        let embedding_base = mock_server_once("200 OK", r#"{"data":[{"embedding":[1.0]}]}"#);
+        let chat_base =
+            openai_endpoint_once("200 OK", r#"{"choices":[{"message":{"content":"ok"}}]}"#);
+        let embedding_base = openai_endpoint_once("200 OK", r#"{"data":[{"embedding":[1.0]}]}"#);
         let mut cfg = Config::default();
         cfg.llm.endpoint = format!("{chat_base}/chat/completions");
         cfg.llm.api_key = "key".into();
