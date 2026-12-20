@@ -164,6 +164,7 @@ pub fn build_router(state: RestApiState) -> Router {
         .route("/swagger-ui/*rest", get(http_openapi::swagger_ui_handler))
         .route("/api/events/health", get(sse_health_handler))
         .route("/api/metrics", get(metrics_handler))
+        .route("/api/http-client/stats", get(http_client_stats_handler))
         // 凭据探测端点必须公开可达：JWT 模式下调用方尚无有效 token，
         // 若置于受保护路由则中间件先于 handler 拒绝，探测永远失败。
         .route("/api/auth/validate", post(auth_validate_handler));

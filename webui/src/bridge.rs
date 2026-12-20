@@ -3,7 +3,8 @@
 use crate::state::AppState;
 use crate::types::{
     ClusterStatus, ControlLease, DagEdge, DagGraph, DagNode, GoalExecuteResult, HealthResponse,
-    SearchResult, Session, SessionDetail, SkillEntry, SopDetail, SopGraphConfig,
+    HttpClientStatsResponse, SearchResult, Session, SessionDetail, SkillEntry, SopDetail,
+    SopGraphConfig,
 };
 
 // ── Bridge 客户端辅助函数 ─────────────────────
@@ -43,6 +44,13 @@ pub(crate) async fn fetch_health(state: &AppState) -> HealthResponse {
             version: "unknown".into(),
             uptime_secs: 0,
         },
+    }
+}
+
+pub(crate) async fn fetch_http_client_stats(state: &AppState) -> HttpClientStatsResponse {
+    match bridge_get(state, "/api/http-client/stats").send().await {
+        Ok(r) => r.json::<HttpClientStatsResponse>().await.unwrap_or_default(),
+        Err(_) => HttpClientStatsResponse::default(),
     }
 }
 

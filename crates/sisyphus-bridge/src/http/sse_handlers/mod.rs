@@ -31,4 +31,4 @@ pub use core::sse_handler;
 pub use core::SseQuery;
 #[allow(unused_imports)]
 pub(crate) use core::{matches_filters, SseFilters};
-pub use ops::{metrics_handler, sse_health_handler};
+pub use ops::{http_client_stats_handler, metrics_handler, sse_health_handler};

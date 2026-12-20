@@ -23,6 +23,33 @@ use crate::http::RestApiState;
 /// - 即使 shared_http 不可用（如手工 register 的 registry）也返回 200 + 全 0
 /// - 进程启动时间在 handler 第一次构造时确定（每次请求相对便宜）
 pub async fn metrics_handler(State(state): State<RestApiState>) -> impl IntoResponse {
+    (
+        [("Content-Type", "text/plain; version=0.0.4; charset=utf-8")],
+        metrics_text(&state).await,
+    )
+}
+
+/// 共享 HTTP 客户端运行时统计（GET /api/http-client/stats）。
+///
+/// JSON 形式便于 WebUI/TUI 面板消费；Prometheus 抓取仍走 `/api/metrics`。
+pub async fn http_client_stats_handler(State(state): State<RestApiState>) -> impl IntoResponse {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let started_at: u64 = *state.metrics_started_at.read().await;
+    let stats = state.http_stats.as_ref().map(|f| f()).unwrap_or_default();
+    Json(json!({
+        "available": state.http_stats.is_some(),
+        "requests_total": stats.requests_total,
+        "errors_total": stats.errors_total,
+        "in_flight": stats.in_flight,
+        "shutdowns_total": stats.shutdowns_total,
+        "uptime_seconds": now.saturating_sub(started_at),
+    }))
+}
+
+async fn metrics_text(state: &RestApiState) -> String {
     use std::fmt::Write as _;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -173,14 +200,7 @@ pub async fn metrics_handler(State(state): State<RestApiState>) -> impl IntoResp
         exec_available
     );
 
-    (
-        StatusCode::OK,
-        [(
-            axum::http::header::CONTENT_TYPE,
-            "text/plain; version=0.0.4; charset=utf-8",
-        )],
-        out,
-    )
+    out
 }
 
 /// SSE 端点健康检查
@@ -272,6 +292,43 @@ mod tests {
         // uptime 应是合理正数（< 几小时）
         let secs: u64 = started_at_line.split_whitespace().last().unwrap().parse().unwrap();
         assert!(secs < 86_400, "uptime 看起来不真实: {secs}");
+    }
+
+    #[tokio::test]
+    async fn test_http_client_stats_handler_reports_shared_stats() {
+        use sisyphus_tools_llm::http_client::{SharedHttpClient, SharedHttpClientConfig};
+        let cfg = SharedHttpClientConfig::default();
+        let client = Arc::new(SharedHttpClient::new(cfg).expect("构造 client"));
+        let reader = {
+            let client = client.clone();
+            Arc::new(move || client.stats())
+                as Arc<dyn Fn() -> sisyphus_types::HttpClientStats + Send + Sync>
+        };
+        let state = make_test_state(Some(reader)).await;
+        let resp = http_client_stats_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
+        assert_eq!(json["available"], true);
+        assert_eq!(json["requests_total"], 0);
+        assert_eq!(json["errors_total"], 0);
+        assert_eq!(json["in_flight"], 0);
+        assert_eq!(json["shutdowns_total"], 0);
+        assert!(json["uptime_seconds"].as_u64().is_some());
+    }
+
+    #[tokio::test]
+    async fn test_http_client_stats_handler_without_shared_http() {
+        let state = make_test_state(None).await;
+        let resp = http_client_stats_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
+        assert_eq!(json["available"], false);
+        assert_eq!(json["requests_total"], 0);
+        assert_eq!(json["errors_total"], 0);
+        assert_eq!(json["in_flight"], 0);
+        assert_eq!(json["shutdowns_total"], 0);
     }
 
     #[tokio::test]

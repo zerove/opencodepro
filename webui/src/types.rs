@@ -11,7 +11,24 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct HealthResponse {
     pub(crate) status: String,
     pub(crate) version: String,
+    #[serde(default)]
     pub(crate) uptime_secs: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct HttpClientStatsResponse {
+    #[serde(default)]
+    pub(crate) available: bool,
+    #[serde(default)]
+    pub(crate) requests_total: u64,
+    #[serde(default)]
+    pub(crate) errors_total: u64,
+    #[serde(default)]
+    pub(crate) in_flight: u64,
+    #[serde(default)]
+    pub(crate) shutdowns_total: u64,
+    #[serde(default)]
+    pub(crate) uptime_seconds: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]

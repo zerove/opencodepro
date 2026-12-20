@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use crate::bridge::{
     add_message, execute_sop, fetch_cluster_status, fetch_control_lease, fetch_health,
-    fetch_roadmap_dashboard, fetch_session_detail, fetch_sessions, fetch_skill_list,
-    fetch_sop_detail, fetch_sop_ids, install_skill, layout_dag, render_dag_svg,
+    fetch_http_client_stats, fetch_roadmap_dashboard, fetch_session_detail, fetch_sessions,
+    fetch_skill_list, fetch_sop_detail, fetch_sop_ids, install_skill, layout_dag, render_dag_svg,
 };
 use crate::state::AppState;
 use crate::types::{MessageAddRequest, SkillInstallRequest};
@@ -20,19 +20,36 @@ use crate::types::{MessageAddRequest, SkillInstallRequest};
 // ── HTMX 局部处理器 ─────────────────────
 
 pub(crate) async fn dashboard_htmx(State(state): State<Arc<AppState>>) -> Response {
-    let health = fetch_health(&state).await;
-    let sessions = fetch_sessions(&state).await;
+    let (health, sessions, http_stats) = tokio::join!(
+        fetch_health(&state),
+        fetch_sessions(&state),
+        fetch_http_client_stats(&state),
+    );
+
+    let http_stats_line = if http_stats.available {
+        format!(
+            "请求 {} / 错误 {} / 进行中 {} / shutdown {}",
+            http_stats.requests_total,
+            http_stats.errors_total,
+            http_stats.in_flight,
+            http_stats.shutdowns_total
+        )
+    } else {
+        "不可用（未启用共享 HTTP 客户端）".to_string()
+    };
 
     let html = format!(
         r#"<div class="stat"><span class="label">状态</span><span class="value status-{}">{}</span></div>
 <div class="stat"><span class="label">版本</span><span class="value">{}</span></div>
 <div class="stat"><span class="label">运行时间</span><span class="value">{}s</span></div>
-<div class="stat"><span class="label">会话数</span><span class="value">{}</span></div>"#,
+<div class="stat"><span class="label">会话数</span><span class="value">{}</span></div>
+<div class="stat"><span class="label">共享 HTTP</span><span class="value">{}</span></div>"#,
         if health.status == "ok" { "ok" } else { "err" },
         health.status,
         health.version,
         health.uptime_secs,
-        sessions.len()
+        sessions.len(),
+        http_stats_line
     );
 
     Html(html).into_response()
