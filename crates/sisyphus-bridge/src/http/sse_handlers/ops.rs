@@ -200,6 +200,48 @@ async fn metrics_text(state: &RestApiState) -> String {
         exec_available
     );
 
+    // 认知阶段全局快照（进程内聚合，不带 sop_id 标签，避免高基数）。
+    // 与 /api/cognitive/stage-metrics 同源：sisyphus_metrics::cognitive_stage_snapshot()。
+    let stage_snap = sisyphus_metrics::cognitive_stage_snapshot();
+    let _ = writeln!(
+        out,
+        "# HELP sisyphus_cognitive_stage_executions_total Cognitive loop stage executions (global snapshot)"
+    );
+    let _ = writeln!(
+        out,
+        "# TYPE sisyphus_cognitive_stage_executions_total counter"
+    );
+    let _ = writeln!(
+        out,
+        "# HELP sisyphus_cognitive_stage_duration_seconds_total Cognitive loop stage duration seconds (global snapshot)"
+    );
+    let _ = writeln!(
+        out,
+        "# TYPE sisyphus_cognitive_stage_duration_seconds_total counter"
+    );
+    let _ = writeln!(
+        out,
+        "# HELP sisyphus_cognitive_stage_tokens_total Cognitive loop stage token usage (global snapshot)"
+    );
+    let _ = writeln!(out, "# TYPE sisyphus_cognitive_stage_tokens_total counter");
+    for s in &stage_snap {
+        let _ = writeln!(
+            out,
+            "sisyphus_cognitive_stage_executions_total{{stage=\"{}\"}} {}",
+            s.stage, s.count
+        );
+        let _ = writeln!(
+            out,
+            "sisyphus_cognitive_stage_duration_seconds_total{{stage=\"{}\"}} {}",
+            s.stage, s.duration_seconds_total
+        );
+        let _ = writeln!(
+            out,
+            "sisyphus_cognitive_stage_tokens_total{{stage=\"{}\"}} {}",
+            s.stage, s.tokens_total
+        );
+    }
+
     out
 }
 
@@ -237,7 +279,7 @@ mod tests {
 
         let resp = sse_health_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.expect("读取响应体");
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.expect("读取响应体");
         let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
         assert_eq!(json["replay"]["buffered"], 1);
         assert_eq!(json["replay"]["latest_id"], 1);
@@ -253,7 +295,7 @@ mod tests {
         let state = make_test_state(None).await;
         let resp = metrics_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), axum::http::StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
         let text = String::from_utf8_lossy(&body);
         // 即使没有 shared_http 也要有所有 5 个指标（值 0）
         assert!(text.contains("sisyphus_http_requests_total 0"), "{text}");
@@ -282,7 +324,7 @@ mod tests {
         let state = make_test_state(Some(reader)).await;
         let resp = metrics_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), axum::http::StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
         let text = String::from_utf8_lossy(&body);
         // 计数器仍是 0 (没人发过请求)
         assert!(text.contains("sisyphus_http_requests_total 0"), "{text}");
@@ -307,7 +349,7 @@ mod tests {
         let state = make_test_state(Some(reader)).await;
         let resp = http_client_stats_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
         assert_eq!(json["available"], true);
         assert_eq!(json["requests_total"], 0);
@@ -322,7 +364,7 @@ mod tests {
         let state = make_test_state(None).await;
         let resp = http_client_stats_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
         assert_eq!(json["available"], false);
         assert_eq!(json["requests_total"], 0);
@@ -339,7 +381,7 @@ mod tests {
         let state = make_test_state(None).await;
         let resp = metrics_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), axum::http::StatusCode::OK);
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
         let text = String::from_utf8_lossy(&body);
 
         // SSE 活跃连接 — 初始应为 0
@@ -349,6 +391,20 @@ mod tests {
             .expect("sse line");
         let sse_active: u64 = sse_line.split_whitespace().last().unwrap().parse().unwrap();
         assert_eq!(sse_active, 0, "初始 SSE 连接数应为 0");
+
+        // 认知阶段快照（全局，4 个阶段）
+        assert!(
+            text.contains("sisyphus_cognitive_stage_executions_total{stage=\"predict\"}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("sisyphus_cognitive_stage_duration_seconds_total{stage=\"reflect\"}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("sisyphus_cognitive_stage_tokens_total{stage=\"evolve\"}"),
+            "{text}"
+        );
 
         // Chaos 计数 — 初始应为 0
         let chaos_line = text
