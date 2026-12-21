@@ -3495,6 +3495,125 @@ fn test_cognitive_loop_baseline_graph_size_report() {
     );
 }
 
+/// P1 固定样本：失败/边界模式（Mock）——用于观察异常路径下的迭代与 token 记录。
+#[test]
+fn test_cognitive_loop_baseline_failure_mode_report() {
+    use metrics_util::debugging::DebuggingRecorder;
+
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let mut reports = Vec::new();
+
+    metrics::with_local_recorder(&recorder, || {
+        let rt =
+            tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
+        rt.block_on(async {
+            // 逻辑缺陷信号：预测期触发 pivot_reason；该配置下可能返回 AllIterationsPivoted（失败路径）。
+            let manager = setup_manager_with_critical_flaw_reflector(0.9).await;
+            let result = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_failure_critical_flaw",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await;
+            let budget = manager.token_budget.read().snapshot();
+            match result {
+                Ok((_res, report, _evolved)) => reports.push(serde_json::json!({
+                    "sample": "critical_flaw_signal",
+                    "sop_id": "test_stage_baseline_failure_critical_flaw",
+                    "outcome": "ok",
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "final_deviation": report.final_deviation,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                })),
+                Err(e) => reports.push(serde_json::json!({
+                    "sample": "critical_flaw_signal",
+                    "sop_id": "test_stage_baseline_failure_critical_flaw",
+                    "outcome": "error",
+                    "error": e.to_string(),
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                })),
+            }
+
+            // 未收敛边界：连续高偏差达到迭代上限。
+            let manager = setup_manager_with_seq_threshold(
+                [0.9, 0.9, 0.9],
+                2,
+                ".omo/test_knowledge_stage_baseline_failure_non_converge",
+                false,
+                0.01,
+            )
+            .await;
+            let result = manager
+                .run_cognitive_loop(
+                    single_node_sop(),
+                    "test_stage_baseline_failure_non_converged",
+                    None,
+                    None,
+                    None,
+                    None,
+                    |_id, _e| {},
+                    None,
+                    None,
+                )
+                .await;
+            let budget = manager.token_budget.read().snapshot();
+            match result {
+                Ok((_res, report, _evolved)) => reports.push(serde_json::json!({
+                    "sample": "max_iterations_non_converged",
+                    "sop_id": "test_stage_baseline_failure_non_converged",
+                    "outcome": "ok",
+                    "iterations": report.iterations,
+                    "converged": report.converged,
+                    "final_deviation": report.final_deviation,
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                })),
+                Err(e) => reports.push(serde_json::json!({
+                    "sample": "max_iterations_non_converged",
+                    "sop_id": "test_stage_baseline_failure_non_converged",
+                    "outcome": "error",
+                    "error": e.to_string(),
+                    "token_usage": budget.usage,
+                    "token_cap": budget.cap,
+                    "token_exhausted": budget.exhausted,
+                })),
+            }
+        });
+    });
+
+    let _ = snapshotter.snapshot();
+    assert_eq!(reports.len(), 2);
+    assert!(reports.iter().all(|r| {
+        match r["outcome"].as_str() {
+            Some("ok") => r["iterations"].as_u64().unwrap_or(0) >= 1,
+            Some("error") => !r["error"].as_str().unwrap_or("").is_empty(),
+            _ => r["iterations"].as_u64().unwrap_or(0) >= 1,
+        }
+    }));
+
+    println!(
+        "COGNITIVE_STAGE_BASELINE_FAILURE_MODES {}",
+        serde_json::json!({
+            "sample_count": reports.len(),
+            "samples": reports,
+        })
+    );
+}
+
 /// P1 静态预算上限对照：同一固定样本矩阵下开启 cap（实验配置，默认 off）观察影响。
 #[test]
 fn test_cognitive_loop_baseline_multi_sample_report_with_static_cap() {
