@@ -16,6 +16,9 @@
 
 **不是误计。** `errors_total` 准确记录了一次真实的传输层失败；每个 goal 只产生 1 次实际 HTTP 尝试，是因为首次失败后触发了按模型的 fast-fail 冷却，后续 LLM 调用全部本地拒绝、不再触网。
 
+成功路径对照（真实 bridge + 本地 mock LLM，`requests_total +10 / errors_total +0`）见
+`docs/benchmarks/cognitive-runtime-success-path-smoke-2026-12-22.md`。
+
 ## 代码路径
 
 1. 每个 goal 的第一次 LLM 调用来自 `IntentGate::analyze`
