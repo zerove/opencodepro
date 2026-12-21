@@ -900,6 +900,46 @@ mod tests {
         assert_eq!(stats.in_flight, 0);
     }
 
+    /// 回归：传输层失败（连接被拒绝/不可达）必须恰好计一次 request + 一次 error，
+    /// 并触发该模型的 fast-fail 冷却；冷却期间的后续调用不再发起网络请求，
+    /// 因此不会继续累加 requests_total / errors_total。
+    ///
+    /// 对应真实观测：矩阵样本每个 goal 只出现 `requests_total +1 / errors_total +1`
+    /// （goal 起点的 IntentGate LLM 调用失败后，其余 LLM 调用全部被 fast-fail 本地拒绝）。
+    #[tokio::test]
+    async fn transport_failure_counts_one_request_one_error_and_trips_fast_fail() {
+        // 绑定后立即释放端口，保证连接被拒绝（而非等待 connect 超时）。
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("绑定回环端口");
+        let addr = listener.local_addr().expect("读取本地地址");
+        drop(listener);
+
+        let mut cfg = Config::default();
+        cfg.llm.endpoint = format!("http://{addr}/v1/chat/completions");
+        cfg.llm.model = "transport-fail-model".into();
+        cfg.llm.fast_fail_cooling_secs = 30;
+        let client = DynamicLlmClient::new(Arc::new(RwLock::new(cfg)));
+
+        let err = client.chat("", "hi", false).await.expect_err("不可达端点必须失败");
+        assert!(err.to_string().contains("HTTP request failed"), "err={err}");
+
+        let stats = client.http_stats().expect("默认端点必须有共享 HTTP 客户端");
+        assert_eq!(stats.requests_total, 1, "一次实际尝试只计一次 request");
+        assert_eq!(stats.errors_total, 1, "一次传输失败只计一次 error");
+        assert_eq!(stats.in_flight, 0);
+        assert!(
+            client.fast_fail_active("transport-fail-model"),
+            "传输失败后必须进入 fast-fail 冷却"
+        );
+
+        // 冷却期内再次调用：本地拒绝，不触网、不增加任何计数。
+        let err2 = client.chat("", "hi", false).await.expect_err("冷却期内必须被拒绝");
+        assert!(err2.to_string().contains("fast-fail cooling"), "err={err2}");
+        let stats2 = client.http_stats().expect("stats");
+        assert_eq!(stats2.requests_total, 1, "fast-fail 本地拒绝不应计 request");
+        assert_eq!(stats2.errors_total, 1, "fast-fail 本地拒绝不应计 error");
+        assert_eq!(stats2.in_flight, 0);
+    }
+
     #[tokio::test]
     async fn shutdown_closes_shared_client_for_default_endpoint() {
         let mut cfg = Config::default();
