@@ -36,6 +36,7 @@ mkdir -p "$(dirname "$OUT")"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_multi_sample_report_with_candidate_caps -- --nocapture"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_graph_size_report -- --nocapture"
   echo "- command: justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_failure_mode_report -- --nocapture"
+  echo "- command: justrust test -p sisyphus-tools-llm --lib http_client::tests::test_http_client_retry_timeout_baseline_report -- --ignored --nocapture"
   echo
   echo "## Metrics smoke (sisyphus-metrics)"
   echo '```text'
@@ -75,6 +76,11 @@ mkdir -p "$(dirname "$OUT")"
   echo "## Fixed-sample failure-mode baseline (sisyphus-core)"
   echo '```text'
   justrust test -p sisyphus-core --lib tests::test_cognitive_loop_baseline_failure_mode_report -- --nocapture 2>&1 | tail -40
+  echo '```'
+  echo
+  echo "## HTTP retry/timeout failure-path baseline (sisyphus-tools-llm, mock)"
+  echo '```text'
+  justrust test -p sisyphus-tools-llm --lib http_client::tests::test_http_client_retry_timeout_baseline_report -- --ignored --nocapture 2>&1 | tail -40
   echo '```'
   echo
   echo "## Notes"

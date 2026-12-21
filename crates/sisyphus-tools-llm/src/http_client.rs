@@ -744,4 +744,178 @@ mod tests {
         assert_eq!(c1.stats().requests_total, c2.stats().requests_total);
         assert_eq!(c1.stats().requests_total, 1);
     }
+
+    fn mock_http_sequence(
+        responses: Vec<(u16, &'static str, Option<Duration>)>,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(false).expect("set blocking");
+        let addr = listener.local_addr().expect("addr");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_t = hits.clone();
+        let responses = Arc::new(responses);
+        std::thread::spawn(move || {
+            for (idx, _) in responses.iter().enumerate() {
+                let (mut stream, _) = match listener.accept() {
+                    Ok(v) => v,
+                    Err(_) => break,
+                };
+                let hits_conn = hits_t.clone();
+                let responses_conn = responses.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 4096];
+                    let _ = stream.read(&mut buf);
+                    let i = hits_conn.fetch_add(1, Ordering::SeqCst);
+                    let (status, body, delay) = responses_conn.get(i).copied().unwrap_or((
+                        500,
+                        r#"{"error":"unexpected"}"#,
+                        None,
+                    ));
+                    let _ = idx; // preserve order intent; response chosen by hit index
+                    if let Some(d) = delay {
+                        std::thread::sleep(d);
+                    }
+                    let reason = if status == 200 {
+                        "OK"
+                    } else if status == 500 {
+                        "INTERNAL SERVER ERROR"
+                    } else {
+                        "ERR"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    std::thread::sleep(Duration::from_millis(50));
+                });
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    /// ADR-022 P1 补充证据：共享 HTTP 客户端重试/超时失败路径（mock，可复现）。
+    #[tokio::test]
+    #[ignore = "ADR-022 P1 baseline evidence (manual)"]
+    async fn test_http_client_retry_timeout_baseline_report() {
+        use std::sync::atomic::Ordering;
+
+        // 1) GET + OneShot：首个 5xx 后重试一次成功（真实 retry 路径）。
+        let (base, hits) = mock_http_sequence(vec![
+            (500, r#"{"error":"boom"}"#, None),
+            (200, r#"{"ok":true}"#, None),
+        ]);
+        let client = SharedHttpClient::new(SharedHttpClientConfig {
+            retry: RetryPolicy::OneShot,
+            request_timeout: Duration::from_secs(2),
+            connect_timeout: Duration::from_secs(1),
+            ..SharedHttpClientConfig::default()
+        })
+        .expect("client");
+        let req = client.http().get(format!("{base}/retry")).build().expect("req");
+        let started = std::time::Instant::now();
+        let res = client.execute_with_retry(req).await;
+        let elapsed_ms = started.elapsed().as_millis();
+        let (outcome, status) = match &res {
+            Ok(r) => ("ok", Some(r.status().as_u16())),
+            Err(_e) => ("error", None),
+        };
+        let retry_report = serde_json::json!({
+            "sample": "get_500_then_200_oneshot_retry",
+            "outcome": outcome,
+            "status": status,
+            "attempts_observed": hits.load(Ordering::SeqCst),
+            "elapsed_ms": elapsed_ms,
+            "client_requests_total": client.stats().requests_total,
+            "client_errors_total": client.stats().errors_total,
+        });
+        assert_eq!(status, Some(200));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // 2) GET + OneShot：首个请求超时（服务端延迟）后重试一次成功。
+        let (base2, hits2) = mock_http_sequence(vec![
+            (200, r#"{"slow":true}"#, Some(Duration::from_millis(800))),
+            (200, r#"{"ok":true}"#, None),
+        ]);
+        let timeout_client = SharedHttpClient::new(SharedHttpClientConfig {
+            retry: RetryPolicy::OneShot,
+            request_timeout: Duration::from_millis(200),
+            connect_timeout: Duration::from_millis(100),
+            ..SharedHttpClientConfig::default()
+        })
+        .expect("timeout client");
+        let req2 =
+            timeout_client.http().get(format!("{base2}/timeout-retry")).build().expect("req2");
+        let started2 = std::time::Instant::now();
+        let res2 = timeout_client.execute_with_retry(req2).await;
+        let elapsed_ms2 = started2.elapsed().as_millis();
+        let err2 = match &res2 {
+            Ok(_) => None,
+            Err(e) => Some(e.to_string()),
+        };
+        let (outcome2, status2) = match &res2 {
+            Ok(r) => ("ok", Some(r.status().as_u16())),
+            Err(_) => ("error", None),
+        };
+        let timeout_report = serde_json::json!({
+            "sample": "get_timeout_then_200_oneshot_retry",
+            "outcome": outcome2,
+            "status": status2,
+            "attempts_observed": hits2.load(Ordering::SeqCst),
+            "elapsed_ms": elapsed_ms2,
+            "client_requests_total": timeout_client.stats().requests_total,
+            "client_errors_total": timeout_client.stats().errors_total,
+            "error": err2,
+        });
+
+        // 3) POST（非幂等）+ OneShot：即使 5xx 也不重试（安全边界）。
+        let (base3, hits3) = mock_http_sequence(vec![
+            (500, r#"{"error":"boom"}"#, None),
+            (200, r#"{"ok":true}"#, None), // 不应被消费
+        ]);
+        let post_client = SharedHttpClient::new(SharedHttpClientConfig {
+            retry: RetryPolicy::OneShot,
+            request_timeout: Duration::from_secs(2),
+            connect_timeout: Duration::from_secs(1),
+            ..SharedHttpClientConfig::default()
+        })
+        .expect("post client");
+        let req3 =
+            post_client.http().post(format!("{base3}/no-retry")).body("{}").build().expect("req3");
+        let res3 = post_client.execute_with_retry(req3).await;
+        let (outcome3, status3) = match &res3 {
+            Ok(r) => ("ok", Some(r.status().as_u16())),
+            Err(_) => ("error", None),
+        };
+        // 给后台线程一点时间确认没有第二次连接
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let post_report = serde_json::json!({
+            "sample": "post_500_no_retry_non_idempotent",
+            "outcome": outcome3,
+            "status": status3,
+            "attempts_observed": hits3.load(Ordering::SeqCst),
+            "client_requests_total": post_client.stats().requests_total,
+            "client_errors_total": post_client.stats().errors_total,
+        });
+
+        println!(
+            "COGNITIVE_STAGE_BASELINE_RETRY_PATHS {}",
+            serde_json::json!({
+                "sample_count": 3,
+                "samples": [retry_report.clone(), timeout_report.clone(), post_report.clone()],
+            })
+        );
+
+        assert_eq!(status, Some(200));
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        assert_eq!(status2, Some(200));
+        assert_eq!(hits2.load(Ordering::SeqCst), 2);
+        assert_eq!(status3, Some(500));
+        assert_eq!(hits3.load(Ordering::SeqCst), 1);
+    }
 }
