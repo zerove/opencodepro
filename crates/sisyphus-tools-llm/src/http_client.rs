@@ -801,7 +801,7 @@ mod tests {
 
     /// ADR-022 P1 补充证据：共享 HTTP 客户端重试/超时失败路径（mock，可复现）。
     #[tokio::test]
-    #[ignore = "ADR-022 P1 baseline evidence (manual)"]
+    #[ignore = "耗时基准（ADR-022 P1 手动取证），按需运行；不作为 CI 断言"]
     async fn test_http_client_retry_timeout_baseline_report() {
         use std::sync::atomic::Ordering;
 
