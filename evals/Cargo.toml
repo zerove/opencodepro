@@ -56,6 +56,10 @@ name = "sop_embed_bench"
 path = "sop_embed_bench.rs"
 
 [[bin]]
+name = "sop_embed_bank_bench"
+path = "sop_embed_bank_bench.rs"
+
+[[bin]]
 name = "self-prog-demo"
 path = "self_prog_demo.rs"
 

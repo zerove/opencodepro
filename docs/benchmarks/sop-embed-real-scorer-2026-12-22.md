@@ -1,7 +1,7 @@
 # Real Embedding Scorer Probes (ADR-022 P3, local fastembed)
 
-- captured_at_utc: 2026-12-21T21:51:47Z
-- base commit: 2889e44c（向量生成脚本与本文证据随本次提交）
+- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）
+- base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）
 - branch: master
 - 运行环境：Python 3.11.18, `fastembed==0.10.0`, `onnxruntime==1.32.0`, `numpy==2.4.6`
 - 模型（本地 ONNX，无外部 API key）：
@@ -9,7 +9,7 @@
   - `sentence-transformers/all-MiniLM-L6-v2`（384 维；HF repo `Qdrant/all-MiniLM-L6-v2-onnx` rev `d13954661f83248295ba75c1ed411eef3b7b936e`）
 - 方法：`scripts/sop_embed_vectors_fastembed.py` 对目录名与查询原文直接生成向量
   （未加 query instruction prefix）；用 `evals/sop_embed_eval.py --codec external` 做 cosine top-5 检索评测。
-- 重要边界：以下探针都是人工/确定性或仓库 golden 夹具，**不是**真实用户流量、真实 held-out DAG 或任务级成功 A/B。
+- 重要边界：以下探针都是人工/确定性或仓库 golden 夹具，**不是**真实用户流量、真实 held-out DAG 或任务级成功 A/B；第 5 节虽走真实 `VectorExperienceBank` 检索路径，但衡量的仍是候选选择质量，不是端到端任务成功率。
 
 ## Held-out results (k=5)
 
@@ -72,6 +72,38 @@
 | hard | bge-small-en-v1.5 | 1.0000 | 0.9737 |
 | hard | all-MiniLM-L6-v2 | 1.0000 | 0.9342 |
 
+### 5. Production `VectorExperienceBank` retrieval path A/B (selection proxy)
+
+- 新增 `evals/sop_embed_bank_bench.rs`（bin `sop_embed_bank_bench`）：把候选集
+  通过 `ExperienceBank::record` 写入内存 `VectorExperienceBank`，再用
+  `query_similar` 查询，对比两条真实生产路径：
+  - `vector`：预计算真实向量经测试用 `EmbeddingClient` 注入，走
+    `VectorMemoryStore::search_similar` + bank 过滤/排序/截断；
+  - `lexical_fallback`：记录完成后强制 embedding 调用失败，触发生产
+    `VectorExperienceBank::lexical_fallback`（`0.6×coverage + 0.4×Jaccard`）。
+- 这验证了真实向量与生产经验库检索路径的端到端接通，但指标仍是
+  top-k 候选选择质量，不是任务执行成功率的 A/B。
+
+| dataset | path | hit@5 | mAP@5 |
+|---|---|---:|---:|
+| task→skill held-out (n=15) | vector / bge-small-en-v1.5 | 0.8667 | 0.7467 |
+| | vector / all-MiniLM-L6-v2 | 0.9333 | 0.7833 |
+| | lexical_fallback | 0.6000 | 0.5333 |
+| real skill paraphrases (n=26) | vector / bge-small-en-v1.5 | 0.9231 | 0.7821 |
+| | vector / all-MiniLM-L6-v2 | 0.8846 | 0.8346 |
+| | lexical_fallback | 0.6923 | 0.6923 |
+| synonym held-out (n=36) | vector / bge-small-en-v1.5 | 1.0000 | 1.0000 |
+| | vector / all-MiniLM-L6-v2 | 1.0000 | 1.0000 |
+| | lexical_fallback | 1.0000 | 0.9259 |
+| golden SOP goal→SOP (n=50) | vector / bge-small-en-v1.5 | 0.9400 | 0.8707 |
+| | vector / all-MiniLM-L6-v2 | 0.9600 | 0.8817 |
+| | lexical_fallback | 0.8000 | 0.7617 |
+
+- production vector 路径与第 1-4 节 `sop_embed_eval.py --codec external` 的离线 cosine
+  结果逐项一致；`lexical_fallback` 与脚本里的 `token_overlap` 口径不同（生产融合
+  公式含覆盖率和 Jaccard），因此数值不相同。四组上两个真实 embedding 模型仍高于
+  生产词法回退路径。
+
 ## Interpretation
 
 - 两个真实预训练 embedding 模型在 task-description → skill held-out 上均超过
@@ -84,9 +116,12 @@
   词法基线（hit@5：0.9400 / 0.9600 vs 0.8800；mAP@5：0.8707 / 0.8817 vs 0.7523），
   且在 easy/medium/hard 三个 difficulty 子集均未见退化。
 - `name_hash` 在各组上均接近随机，仍不适合作为语义检索编码器。
-- 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 探针**上已补齐，但 P3
-  仍不满足生产接入决策条件——缺少真实任务流量/held-out DAG/结构相似度评测，
-  以及接入后的任务级成功 A/B（检索是否改善 plan/selection outcome）。
+- 第 5 节确认真实向量可通过生产 `VectorExperienceBank::query_similar` 走通并在四组
+  候选选择上超过生产 `lexical_fallback`，但这仍是选择代理指标。
+- 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 探针**上已补齐，
+  且已验证接入真实经验库检索路径的选择质量；但 P3 仍不满足生产接入决策条件——
+  缺少真实任务流量/held-out DAG/结构相似度评测，以及接入后的任务级成功 A/B
+  （检索是否改善 plan/selection outcome / 任务成功率）。
   因此生产默认路径仍不接入节点 embedding。
 
 ## Reproduction
@@ -133,7 +168,18 @@ python3 evals/sop_embed_eval.py \
   --codec external \
   --vectors /tmp/opencode/golden_sop_vectors_bge.json \
   --k 5
+
+# 生产 VectorExperienceBank 检索路径 A/B（真实向量 vs lexical_fallback）
+cargo run -q -p eval-runner --bin sop_embed_bank_bench -- \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --vectors /tmp/opencode/golden_sop_vectors_bge.json \
+  --k 5
 ```
+
+（第 5 节其余数据集把 `--truth` / `--vectors` 替换为对应文件即可：
+`task_skill_retrieval_manual.json` + `task_skill_vectors_bge_small.json --split heldout`、
+`real_skill_paraphrase_queries.json` + `real_skill_vectors_bge_small.json`、
+`ground_truth_synonym_heldout.json` + `synonym_heldout_vectors_bge_small.json`。）
 
 （`real_skill_paraphrase_queries.json` 与 `ground_truth_synonym_heldout.json` 去掉 `--split heldout` 即可。）
 
