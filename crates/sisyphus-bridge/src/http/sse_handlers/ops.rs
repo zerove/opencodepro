@@ -424,4 +424,36 @@ mod tests {
             "{text}"
         );
     }
+
+    #[tokio::test]
+    async fn test_metrics_handler_exports_nonzero_cognitive_stage_snapshot() {
+        // 直接记录阶段指标（全局计数器），验证 /api/metrics 导出非零快照。
+        sisyphus_metrics::record_cognitive_stage("sop-prom-smoke", "predict", 0.123);
+        sisyphus_metrics::record_cognitive_stage_tokens("sop-prom-smoke", "reflect", 77);
+
+        let state = make_test_state(None).await;
+        let resp = metrics_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 16384).await.unwrap();
+        let text = String::from_utf8_lossy(&body);
+
+        let predict_count = text
+            .lines()
+            .find(|l| l.starts_with("sisyphus_cognitive_stage_executions_total{stage=\"predict\"}"))
+            .and_then(|l| l.split_whitespace().last())
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        assert!(predict_count >= 1, "predict count should be >=1: {text}");
+
+        let reflect_tokens = text
+            .lines()
+            .find(|l| l.starts_with("sisyphus_cognitive_stage_tokens_total{stage=\"reflect\"}"))
+            .and_then(|l| l.split_whitespace().last())
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
+        assert!(
+            reflect_tokens >= 77,
+            "reflect tokens should be >=77: {text}"
+        );
+    }
 }
