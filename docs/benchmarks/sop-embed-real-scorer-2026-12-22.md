@@ -9,7 +9,7 @@
   - `sentence-transformers/all-MiniLM-L6-v2`（384 维；HF repo `Qdrant/all-MiniLM-L6-v2-onnx` rev `d13954661f83248295ba75c1ed411eef3b7b936e`）
 - 方法：`scripts/sop_embed_vectors_fastembed.py` 对目录名与查询原文直接生成向量
   （未加 query instruction prefix）；用 `evals/sop_embed_eval.py --codec external` 做 cosine top-5 检索评测。
-- 重要边界：这三组都是人工/确定性探针，**不是**真实用户流量、真实 held-out DAG 或任务级成功 A/B。
+- 重要边界：以下探针都是人工/确定性或仓库 golden 夹具，**不是**真实用户流量、真实 held-out DAG 或任务级成功 A/B。
 
 ## Held-out results (k=5)
 
@@ -43,6 +43,35 @@
 | bge-small-en-v1.5 | 1.0000 | 1.0000 |
 | all-MiniLM-L6-v2 | 1.0000 | 1.0000 |
 
+### 4. Golden SOP goal → expected_sop retrieval (`evals/golden_sop_goal_retrieval_truth.json`, n=50)
+
+- 来源：由 `evals/golden_sop/cases.json` 的 50 个用例生成
+  （`evals/golden_sop_retrieval_gen.py`）；候选文本只由 `expected_sop`
+  的节点名/kind/tool_id/边构造，不含 case id/category/notes，避免泄漏答案。
+- 查询为 `goal` 原文，目录为 50 个 SOP 候选文本；`split` 取 difficulty。
+
+| codec | hit@5 | mAP@5 |
+|---|---:|---:|
+| none | 0.1000 | 0.0457 |
+| name_hash | 0.0800 | 0.0500 |
+| token_overlap (lexical baseline) | 0.8800 | 0.7523 |
+| bge-small-en-v1.5 | 0.9400 | 0.8707 |
+| all-MiniLM-L6-v2 | 0.9600 | 0.8817 |
+
+按 difficulty 拆分（n=7 / 24 / 19）：
+
+| split | codec | hit@5 | mAP@5 |
+|---|---|---:|---:|
+| easy | token_overlap | 0.7143 | 0.6429 |
+| easy | bge-small-en-v1.5 | 0.8571 | 0.6476 |
+| easy | all-MiniLM-L6-v2 | 0.8571 | 0.6190 |
+| medium | token_overlap | 0.8750 | 0.7743 |
+| medium | bge-small-en-v1.5 | 0.9167 | 0.8542 |
+| medium | all-MiniLM-L6-v2 | 0.9583 | 0.9167 |
+| hard | token_overlap | 0.9474 | 0.7649 |
+| hard | bge-small-en-v1.5 | 1.0000 | 0.9737 |
+| hard | all-MiniLM-L6-v2 | 1.0000 | 0.9342 |
+
 ## Interpretation
 
 - 两个真实预训练 embedding 模型在 task-description → skill held-out 上均超过
@@ -51,8 +80,11 @@
   mAP@5：0.7821 / 0.8346 vs 0.7179）。
 - 在确定性词法扰动集上，`token_overlap` 已接近上限（hit@5=1.0, mAP@5=0.9444），
   两个 embedding 模型保持 hit@5=1.0 并把 mAP@5 提升到 1.0；没有退化。
-- `name_hash` 在三组上均接近随机，仍不适合作为语义检索编码器。
-- 结论边界：真实 embedding scorer 的缺口在**这三组人工探针**上已补齐，但 P3
+- 在 50 例 golden SOP 的 goal→expected_sop 检索上，两个 embedding 模型同样超过
+  词法基线（hit@5：0.9400 / 0.9600 vs 0.8800；mAP@5：0.8707 / 0.8817 vs 0.7523），
+  且在 easy/medium/hard 三个 difficulty 子集均未见退化。
+- `name_hash` 在各组上均接近随机，仍不适合作为语义检索编码器。
+- 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 探针**上已补齐，但 P3
   仍不满足生产接入决策条件——缺少真实任务流量/held-out DAG/结构相似度评测，
   以及接入后的任务级成功 A/B（检索是否改善 plan/selection outcome）。
   因此生产默认路径仍不接入节点 embedding。
@@ -82,6 +114,25 @@ python3 evals/sop_embed_eval.py \
 python3 evals/sop_embed_eval.py \
   --truth evals/task_skill_retrieval_manual.json \
   --codec token_overlap --k 5 --split heldout
+
+# Golden SOP goal→SOP 探针（truth 已随仓库提供；也可重生成）
+python3 evals/golden_sop_retrieval_gen.py \
+  --out evals/golden_sop_goal_retrieval_truth.json
+python3 evals/sop_embed_eval.py \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --codec token_overlap --k 5
+
+# Golden SOP 探针 + bge-small 向量
+/tmp/opencode/embed-venv/bin/python scripts/sop_embed_vectors_fastembed.py \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --model BAAI/bge-small-en-v1.5 \
+  --cache-dir /tmp/opencode/hf-cache \
+  --out /tmp/opencode/golden_sop_vectors_bge.json
+python3 evals/sop_embed_eval.py \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --codec external \
+  --vectors /tmp/opencode/golden_sop_vectors_bge.json \
+  --k 5
 ```
 
 （`real_skill_paraphrase_queries.json` 与 `ground_truth_synonym_heldout.json` 去掉 `--split heldout` 即可。）

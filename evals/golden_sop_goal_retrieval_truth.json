@@ -1,0 +1,458 @@
+{
+  "description": "Goal -> expected_sop retrieval probe derived from evals/golden_sop/cases.json (50 cases). Not user traffic; candidate text excludes case id/category/notes.",
+  "catalog": [
+    "node0 aggregate_changelog wasm git/log_since_last_tag | node1 bump_workspace_versions wasm cargo/set_version | node2 build_release_binaries retry 3 wasm cargo/build_release_all | node3 tag_and_push wasm git/tag_push | node4 upload_artifacts wasm gh/release_upload | edge0to1 edge1to2 edge2to3 edge3to4",
+    "node0 analyze_complexity wasm complexity/classify | node1 simple_task branch complex yes | node2 set_budget_two wasm depth/set_budget_2 | node3 default_budget_from_analyzer wasm depth/initial_budget | edge0to1 edge1to2 edge1to3",
+    "node0 bump_manifest_version wasm skill/bump_semver | node1 publish_with_backoff retry 3 wasm market/publish | node2 verify_listing wasm market/search_self | edge0to1 edge1to2",
+    "node0 cargo_deny_check wasm deny/audit | node1 vulnerabilities_found branch clean yes | node2 upgrade_critical_crates retry 3 wasm cargo/update_pkgs | node3 report_clean wasm report/no_action | edge0to1 edge1to2 edge1to3",
+    "node0 check_current wasm cargo/tree | node1 bump_version wasm toml/edit | node2 build_check wasm cargo/check | node3 has_errors branch errors | node4 test_after_upgrade test cargo test | edge0to1 edge1to2 edge2to3 edge3to4",
+    "node0 clean_target wasm cargo/clean | node1 full_build retry 3 wasm cargo/build | node2 integration_suite test cargo test --workspace | edge0to1 edge1to2",
+    "node0 collect_evidence_overlap_stats wasm analysis/api_endpoint_counts | node1 write_adr_markdown wasm docs/new_adr | node2 adr_template_conformance test lint/markdown_headings | edge0to1 edge1to2",
+    "node0 collect_warnings wasm clippy/run | node1 fix_each wasm edit/iterative | node2 clippy_clean test cargo clippy -- -D warnings | edge0to1 edge1to2",
+    "node0 configure_proptest_cases wasm env/set_seed | node1 run_proptest test cargo test resolver_proptest | node2 report_minimal_failures wasm log/shrink_report | edge0to1 edge1to2",
+    "node0 craft_adversarial_input wasm fixture/gen_infinite_loop | node1 execute_with_limit wasm sandboxd/execute | node2 assert_fuel_trap wasm verify/fuel_consumed_equals_limit | edge0to1 edge1to2",
+    "node0 define_bench_baseline wasm bench/baseline_capture | node1 wire_cron_job wasm ci/add_workflow | node2 regression_detected branch fail pass | node3 notify_slack wasm webhook/post | node4 archive_trend wasm storage/save_report | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 drain_connections wasm bridge/drain_graceful | node1 reload_binary wasm systemd/restart | node2 health_poll_until_ready wasm http/wait_health | node3 sse_reconnect_verified test sse/client_reconnect_probe | edge0to1 edge1to2 edge2to3",
+    "node0 dump_recent_queries wasm log/extract_query_stats | node1 inspect_embedding_provider wasm config/get_embedding | node2 using_dummy_embeddings branch no yes | node3 conclude_hash_vectors_no_semantics wasm analysis/report | node4 investigate_other_factors wasm analysis/deeper_profile | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 enable_dual_write_flag wasm config/set_feature_flag | node1 wrap_state_set_hook wasm edit/state_layer | node2 consistency_probe test check/stores_match | edge0to1 edge1to2",
+    "node0 enable_json_logging wasm tracing/config_json | node1 install_collector_sidecar wasm deploy/vector_agent | node2 search_across_sources test query/unified_search | edge0to1 edge1to2",
+    "node0 enable_span_export wasm tracing/console_export | node1 run_single_goal wasm kernel/execute_goal | node2 annotate_stage_boundaries wasm analysis/span_tree | edge0to1 edge1to2",
+    "node0 execute_with_prediction wasm core/execute_measured_path | node1 compute_deviation wasm reflect/deviation_score | node2 deviation_over_threshold branch continue pivot | node3 trigger_pivot_reflection wasm reflect/deep | node4 log_continue wasm trace/append_ok | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 export_all_traces wasm trace/export_range | node1 group_by_node_count_fuel_avg wasm analysis/aggregate | node2 render_top_ten_table wasm report/markdown_table | edge0to1 edge1to2",
+    "node0 export_openapi wasm http/dump_openapi | node1 export_proto_desc wasm grpc/descriptor | node2 schema_diff wasm tools/json_diff | node3 contract_gate test check/no_breaking_changes | edge0to2 edge1to2 edge2to3",
+    "node0 export_recent_measurements wasm ctx/export_trace_fuel | node1 feed_detector_observe wasm anomaly/observe_batch | node2 persist_ewma_state wasm store/save_baseline | edge0to1 edge1to2",
+    "node0 fetch_open_issues wasm github/list_issues | node1 classify_component_by_keywords wasm llm/route_label | node2 embed_issue_bodies wasm embed/text | node3 nearest_neighbor_vs_closed wasm vector/search_similar_filtered | node4 duplicate_found branch comment_dup label_only | node5 post_duplicate_comment retry 3 wasm github/comment | node6 apply_labels wasm github/label_add | edge0to1 edge0to2 edge2to3 edge3to4 edge4to5 edge4to6",
+    "node0 find_duplicates wasm grep/multimatch | node1 create_module wasm fs/write | node2 update_call_sites wasm edit/multi | node3 full_test_suite test cargo test | node4 cleanup wasm fmt/all | edge0to1 edge0to2 edge1to3 edge2to3 edge3to4",
+    "node0 gather_requirements wasm analysis/goal_decompose | node1 generate_draft_sop wasm sop/draft | node2 validate_dag_acyclic test graph/topo_check | node3 enroll_golden_if_best wasm golden/enroll | edge0to1 edge1to2 edge2to3",
+    "node0 identify_error_paths wasm analysis/scan_cfg | node1 write_err_tests wasm edit/tests | node2 run_new_tests test cargo test config::tests | edge0to1 edge1to2",
+    "node0 inventory_coupling_points wasm analysis/find_shared_memory_paths | node1 design_ipc_boundary wasm arch/grpc_contract_draft | node2 breaking_change_needed branch compatible major_bump | node3 write_migration_guide wasm docs/migration_md | node4 note_compat_shim wasm docs/version_matrix | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 inventory_unwraps wasm grep/count_unwrap_non_test | node1 propagate_with_thiserror wasm edit/to_typeserror | node2 unwrap_free_check test grep/verify_zero_unwrap | edge0to1 edge1to2",
+    "node0 list_all_experiences wasm mem/list_recent | node1 cluster_by_jaccard_over_08 wasm mem/group_similar | node2 keep_best_of_cluster wasm mem/prune_low_confidence | edge0to1 edge1to2",
+    "node0 list_docs wasm fs/glob | node1 copy_files retry 3 wasm fs/copy | node2 verify_backup wasm fs/list | edge0to1 edge1to2",
+    "node0 list_pub_fns wasm rustdoc/scan | node1 write_docstrings wasm edit/docs | node2 doc_build test cargo doc --no-deps | edge0to1 edge1to2",
+    "node0 load_candidate_config wasm sop/get_config | node1 heuristic_evaluate wasm eval/heuristic_score | node2 score_above_threshold branch accept reject_and_refine | node3 proceed_to_execution wasm kernel/execute | node4 back_to_synthesis retry 3 wasm sop/refine | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 measure_baseline wasm bench/startup | node1 profile_hotspots wasm prof/flamegraph | node2 lazy_init_heavy_deps wasm edit/refactor | node3 measure_after test bench/startup_compare | edge0to1 edge1to2 edge2to3",
+    "node0 metis_ping retry 3 wasm metis/analyse | node1 momus_ping retry 3 wasm momus/review_plan | node2 librarian_ping retry 3 wasm librarian/research | node3 scribe_ping retry 3 wasm scribe/update_docs | node4 security_ping retry 3 wasm security/threat_model",
+    "node0 parse_ci_failures wasm ci/failed_jobs | node1 rerun_failed_three_times retry 3 wasm cargo/test_specific | node2 still_failing branch quarantine transient_flake | node3 move_to_quarantine_list wasm cfg/mark_ignored | node4 log_transient_note wasm report/flake_note | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 parse_workflow_json wasm json/load_n8n | node1 map_nodes_to_kinds wasm sop/convert_nodes | node2 map_connections_to_edges wasm sop/convert_edges | node3 roundtrip_validate test sop/from_config_check | edge0to1 edge1to2 edge2to3",
+    "node0 prepare_query_ground_truth_pairs wasm fixture/recall_dataset | node1 recall_jaccard_path wasm mem/query_forced_lexical | node2 recall_dummy_vector_path wasm mem/query_forced_vector | node3 emit_precision_recall_table wasm report/comparison_csv | edge0to1 edge0to2 edge1to3 edge2to3",
+    "node0 pull_week_traces wasm trace/export_week | node1 compute_health_metrics wasm analysis/loop_stats | node2 post_summary_to_channel wasm webhook/weekly_digest | edge0to1 edge1to2",
+    "node0 query_similar_experiences wasm mem/query_migration_failures | node1 prior_art_exists branch novel reuse | node2 adapt_prior_solution wasm plan/from_experience | node3 synthesize_novel_plan wasm sop/synthesize | edge0to1 edge1to2 edge1to3",
+    "node0 read_config wasm fs/read | node1 extract_settings wasm text/extract_json | edge0to1",
+    "node0 record_as_project_a wasm mem/record_exp | node1 query_as_project_b wasm mem/query_exp | node2 assert_empty_cross_project wasm verify/no_leak | edge0to1 edge1to2",
+    "node0 repro_debug wasm cargo/build_debug | node1 repro_release wasm cargo/build_release | node2 diff_flags wasm config/compare | node3 isolate_opt_issue wasm cargo/build_release_lto_off | edge0to2 edge1to2 edge2to3",
+    "node0 run_failing_test wasm exec/test | node1 locate_bug wasm lsp/diagnostics | node2 apply_fix wasm edit/write | node3 verify_fix test cargo test auth | edge0to1 edge1to2 edge2to3",
+    "node0 run_fmt wasm cargo/fmt | node1 stage_changes wasm git/add | node2 commit_fmt wasm git/commit | edge0to1 edge1to2",
+    "node0 sample_repeat_node_frequency wasm trace/node_repeat_histogram | node1 model_cache_hit_rate wasm analysis/cache_simulation | node2 project_token_savings wasm calc/tokens_times_rate | edge0to1 edge1to2",
+    "node0 search_old_api wasm grep/search | node1 replace_all wasm sed/replace | node2 run_tests test cargo test --quiet | edge0to1 edge1to2",
+    "node0 seed_critique_text wasm fixture/critique_with_keyword | node1 run_reflection wasm core/reflect | node2 assert_no_evolution_signal wasm verify/signals_empty | edge0to1 edge1to2",
+    "node0 soft_reset wasm git/reset_soft | node1 confirm_status wasm git/status | edge0to1",
+    "node0 start_execution wasm kernel/execute_goal | node1 kill_daemon_at_node2 wasm chaos/inject_fault | node2 daemon_alive branch no yes | node3 assert_success_via_bridge wasm verify/event_stream | node4 fallback_local_exec retry 3 wasm sandbox/local_execute | edge0to1 edge1to2 edge2to3 edge2to4",
+    "node0 subscribe_execution_events wasm sse/connect_events | node1 render_fuel_chart_htmx wasm html/partial_update | node2 e2e_chart_populates test browser/probe_dom | edge0to1 edge1to2",
+    "node0 summarize_decisions wasm llm/summarize | node1 record_experiences wasm mem/record_batch | edge0to1",
+    "node0 update_keyring wasm config/set_provider_keys | node1 probe_primary retry 3 wasm llm/chat_ping | node2 primary_ok branch check_fallback yes | node3 done_log wasm log/info_rotated | node4 probe_secondary wasm llm/chat_fallback_ping | edge0to1 edge1to2 edge2to3 edge2to4"
+  ],
+  "dags": [],
+  "queries": [
+    {
+      "id": "gs-file-001",
+      "query": "Read the main configuration file and extract database connection settings",
+      "target": "node0 read_config wasm fs/read | node1 extract_settings wasm text/extract_json | edge0to1",
+      "split": "easy",
+      "category": "file_ops",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-file-002",
+      "query": "Create a backup of all markdown documentation files before refactoring",
+      "target": "node0 list_docs wasm fs/glob | node1 copy_files retry 3 wasm fs/copy | node2 verify_backup wasm fs/list | edge0to1 edge1to2",
+      "split": "easy",
+      "category": "file_ops",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-file-003",
+      "query": "Find and replace all occurrences of the deprecated API name across source files",
+      "target": "node0 search_old_api wasm grep/search | node1 replace_all wasm sed/replace | node2 run_tests test cargo test --quiet | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "file_ops",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-code-004",
+      "query": "Fix the failing unit test in the authentication module and verify the fix",
+      "target": "node0 run_failing_test wasm exec/test | node1 locate_bug wasm lsp/diagnostics | node2 apply_fix wasm edit/write | node3 verify_fix test cargo test auth | edge0to1 edge1to2 edge2to3",
+      "split": "medium",
+      "category": "code_fix",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-code-005",
+      "query": "Refactor the duplicated logging code into a shared utility module",
+      "target": "node0 find_duplicates wasm grep/multimatch | node1 create_module wasm fs/write | node2 update_call_sites wasm edit/multi | node3 full_test_suite test cargo test | node4 cleanup wasm fmt/all | edge0to1 edge0to2 edge1to3 edge2to3 edge3to4",
+      "split": "hard",
+      "category": "refactor",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-dep-006",
+      "query": "Upgrade the serde dependency to the latest version and resolve any breaking changes",
+      "target": "node0 check_current wasm cargo/tree | node1 bump_version wasm toml/edit | node2 build_check wasm cargo/check | node3 has_errors branch errors | node4 test_after_upgrade test cargo test | edge0to1 edge1to2 edge2to3 edge3to4",
+      "split": "hard",
+      "category": "deps",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-lint-007",
+      "query": "Fix all clippy warnings in the memory storage module",
+      "target": "node0 collect_warnings wasm clippy/run | node1 fix_each wasm edit/iterative | node2 clippy_clean test cargo clippy -- -D warnings | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "lint",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-fmt-008",
+      "query": "Format all Rust files and commit only formatting changes separately",
+      "target": "node0 run_fmt wasm cargo/fmt | node1 stage_changes wasm git/add | node2 commit_fmt wasm git/commit | edge0to1 edge1to2",
+      "split": "easy",
+      "category": "format",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-git-009",
+      "query": "Revert the last commit but keep its changes staged for rework",
+      "target": "node0 soft_reset wasm git/reset_soft | node1 confirm_status wasm git/status | edge0to1",
+      "split": "easy",
+      "category": "git_ops",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-doc-010",
+      "query": "Generate API documentation for all public functions in the executor module",
+      "target": "node0 list_pub_fns wasm rustdoc/scan | node1 write_docstrings wasm edit/docs | node2 doc_build test cargo doc --no-deps | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "docs",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-build-011",
+      "query": "Diagnose why the release build fails while debug build succeeds",
+      "target": "node0 repro_debug wasm cargo/build_debug | node1 repro_release wasm cargo/build_release | node2 diff_flags wasm config/compare | node3 isolate_opt_issue wasm cargo/build_release_lto_off | edge0to2 edge1to2 edge2to3",
+      "split": "hard",
+      "category": "build",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-perf-012",
+      "query": "Profile and reduce the startup latency of the TUI by at least 30 percent",
+      "target": "node0 measure_baseline wasm bench/startup | node1 profile_hotspots wasm prof/flamegraph | node2 lazy_init_heavy_deps wasm edit/refactor | node3 measure_after test bench/startup_compare | edge0to1 edge1to2 edge2to3",
+      "split": "hard",
+      "category": "perf",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-013",
+      "query": "Add unit tests covering error paths of the config loader",
+      "target": "node0 identify_error_paths wasm analysis/scan_cfg | node1 write_err_tests wasm edit/tests | node2 run_new_tests test cargo test config::tests | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "testing",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-014",
+      "query": "Ensure the integration suite passes on a clean checkout without cached artifacts",
+      "target": "node0 clean_target wasm cargo/clean | node1 full_build retry 3 wasm cargo/build | node2 integration_suite test cargo test --workspace | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "ci_verify",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-015",
+      "query": "Set up a nightly benchmark job that fails when cognitive loop latency regresses over 10 percent",
+      "target": "node0 define_bench_baseline wasm bench/baseline_capture | node1 wire_cron_job wasm ci/add_workflow | node2 regression_detected branch fail pass | node3 notify_slack wasm webhook/post | node4 archive_trend wasm storage/save_report | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "benchmarking",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-016",
+      "query": "Verify that the WASM sandbox correctly enforces the fuel limit under adversarial input",
+      "target": "node0 craft_adversarial_input wasm fixture/gen_infinite_loop | node1 execute_with_limit wasm sandboxd/execute | node2 assert_fuel_trap wasm verify/fuel_consumed_equals_limit | edge0to1 edge1to2",
+      "split": "hard",
+      "category": "sandbox",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-017",
+      "query": "Run property-based tests on the DAG dependency resolver with 256 random graphs",
+      "target": "node0 configure_proptest_cases wasm env/set_seed | node1 run_proptest test cargo test resolver_proptest | node2 report_minimal_failures wasm log/shrink_report | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "property_testing",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-018",
+      "query": "Validate OpenAPI schema drift between bridge proto definitions and REST handlers",
+      "target": "node0 export_openapi wasm http/dump_openapi | node1 export_proto_desc wasm grpc/descriptor | node2 schema_diff wasm tools/json_diff | node3 contract_gate test check/no_breaking_changes | edge0to2 edge1to2 edge2to3",
+      "split": "hard",
+      "category": "api_contract",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-019",
+      "query": "Chaos test: kill the sandboxd daemon mid-execution and verify graceful degradation to in-process execution",
+      "target": "node0 start_execution wasm kernel/execute_goal | node1 kill_daemon_at_node2 wasm chaos/inject_fault | node2 daemon_alive branch no yes | node3 assert_success_via_bridge wasm verify/event_stream | node4 fallback_local_exec retry 3 wasm sandbox/local_execute | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "chaos",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-020",
+      "query": "Confirm experience retrieval returns zero results from other projects (isolation)",
+      "target": "node0 record_as_project_a wasm mem/record_exp | node1 query_as_project_b wasm mem/query_exp | node2 assert_empty_cross_project wasm verify/no_leak | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "isolation",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-021",
+      "query": "Smoke test all five agent tools respond within their timeout budget",
+      "target": "node0 metis_ping retry 3 wasm metis/analyse | node1 momus_ping retry 3 wasm momus/review_plan | node2 librarian_ping retry 3 wasm librarian/research | node3 scribe_ping retry 3 wasm scribe/update_docs | node4 security_ping retry 3 wasm security/threat_model",
+      "split": "easy",
+      "category": "smoke",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-test-022",
+      "query": "Regression check: evolution must not trigger on critique text containing the word 'critical' alone",
+      "target": "node0 seed_critique_text wasm fixture/critique_with_keyword | node1 run_reflection wasm core/reflect | node2 assert_no_evolution_signal wasm verify/signals_empty | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "evolution_guard",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-mem-023",
+      "query": "Store this session's key decisions as experiences for future retrieval",
+      "target": "node0 summarize_decisions wasm llm/summarize | node1 record_experiences wasm mem/record_batch | edge0to1",
+      "split": "easy",
+      "category": "memory_write",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-mem-024",
+      "query": "Retrieve prior solutions for database migration failures before planning a new migration",
+      "target": "node0 query_similar_experiences wasm mem/query_migration_failures | node1 prior_art_exists branch novel reuse | node2 adapt_prior_solution wasm plan/from_experience | node3 synthesize_novel_plan wasm sop/synthesize | edge0to1 edge1to2 edge1to3",
+      "split": "medium",
+      "category": "memory_read",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-025",
+      "query": "Synthesize a multi-step SOP for deploying the web dashboard behind nginx with TLS",
+      "target": "node0 gather_requirements wasm analysis/goal_decompose | node1 generate_draft_sop wasm sop/draft | node2 validate_dag_acyclic test graph/topo_check | node3 enroll_golden_if_best wasm golden/enroll | edge0to1 edge1to2 edge2to3",
+      "split": "medium",
+      "category": "synthesis",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-026",
+      "query": "Evaluate whether the synthesized SOP meets quality threshold before execution",
+      "target": "node0 load_candidate_config wasm sop/get_config | node1 heuristic_evaluate wasm eval/heuristic_score | node2 score_above_threshold branch accept reject_and_refine | node3 proceed_to_execution wasm kernel/execute | node4 back_to_synthesis retry 3 wasm sop/refine | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "medium",
+      "category": "evaluation",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-027",
+      "query": "Detect and pivot when node execution deviates from the predicted path by over 50 percent deviation score",
+      "target": "node0 execute_with_prediction wasm core/execute_measured_path | node1 compute_deviation wasm reflect/deviation_score | node2 deviation_over_threshold branch continue pivot | node3 trigger_pivot_reflection wasm reflect/deep | node4 log_continue wasm trace/append_ok | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "reflection",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-028",
+      "query": "Enrich the anomaly detector baseline with real fuel consumption from the last hundred executions",
+      "target": "node0 export_recent_measurements wasm ctx/export_trace_fuel | node1 feed_detector_observe wasm anomaly/observe_batch | node2 persist_ewma_state wasm store/save_baseline | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "observability",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-029",
+      "query": "Adapt iteration depth based on task complexity: simple tasks converge in two iterations",
+      "target": "node0 analyze_complexity wasm complexity/classify | node1 simple_task branch complex yes | node2 set_budget_two wasm depth/set_budget_2 | node3 default_budget_from_analyzer wasm depth/initial_budget | edge0to1 edge1to2 edge1to3",
+      "split": "medium",
+      "category": "adaptive_depth",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-cog-030",
+      "query": "Consolidate duplicate experiences in the bank keeping highest-confidence records",
+      "target": "node0 list_all_experiences wasm mem/list_recent | node1 cluster_by_jaccard_over_08 wasm mem/group_similar | node2 keep_best_of_cluster wasm mem/prune_low_confidence | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "dedup",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-ops-031",
+      "query": "Restart the bridge service after a proto schema update without dropping active SSE connections",
+      "target": "node0 drain_connections wasm bridge/drain_graceful | node1 reload_binary wasm systemd/restart | node2 health_poll_until_ready wasm http/wait_health | node3 sse_reconnect_verified test sse/client_reconnect_probe | edge0to1 edge1to2 edge2to3",
+      "split": "hard",
+      "category": "service_ops",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-ops-032",
+      "query": "Rotate the LLM provider credentials and verify fallback chain integrity",
+      "target": "node0 update_keyring wasm config/set_provider_keys | node1 probe_primary retry 3 wasm llm/chat_ping | node2 primary_ok branch check_fallback yes | node3 done_log wasm log/info_rotated | node4 probe_secondary wasm llm/chat_fallback_ping | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "secrets",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-ops-033",
+      "query": "Set up log aggregation so TUI, bridge, and sandboxd logs are searchable in one place",
+      "target": "node0 enable_json_logging wasm tracing/config_json | node1 install_collector_sidecar wasm deploy/vector_agent | node2 search_across_sources test query/unified_search | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "logging",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-int-034",
+      "query": "Import an existing n8n workflow JSON as a Sisyphus SOP graph",
+      "target": "node0 parse_workflow_json wasm json/load_n8n | node1 map_nodes_to_kinds wasm sop/convert_nodes | node2 map_connections_to_edges wasm sop/convert_edges | node3 roundtrip_validate test sop/from_config_check | edge0to1 edge1to2 edge2to3",
+      "split": "hard",
+      "category": "interop",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-int-035",
+      "query": "Publish a new versioned skill package to the internal skill market",
+      "target": "node0 bump_manifest_version wasm skill/bump_semver | node1 publish_with_backoff retry 3 wasm market/publish | node2 verify_listing wasm market/search_self | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "skill_market",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-int-036",
+      "query": "Configure dual-write mode where every state change goes to both SQLite and the roadmap store",
+      "target": "node0 enable_dual_write_flag wasm config/set_feature_flag | node1 wrap_state_set_hook wasm edit/state_layer | node2 consistency_probe test check/stores_match | edge0to1 edge1to2",
+      "split": "hard",
+      "category": "data_sync",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-sec-037",
+      "query": "Scan all crate dependencies for known CVEs and upgrade any critical findings",
+      "target": "node0 cargo_deny_check wasm deny/audit | node1 vulnerabilities_found branch clean yes | node2 upgrade_critical_crates retry 3 wasm cargo/update_pkgs | node3 report_clean wasm report/no_action | edge0to1 edge1to2 edge1to3",
+      "split": "medium",
+      "category": "security_scan",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-sec-038",
+      "query": "Remove all unwrap calls from production paths in the mem crate",
+      "target": "node0 inventory_unwraps wasm grep/count_unwrap_non_test | node1 propagate_with_thiserror wasm edit/to_typeserror | node2 unwrap_free_check test grep/verify_zero_unwrap | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "panic_hygiene",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-webui-039",
+      "query": "Add a live fuel-consumption chart per node to the web dashboard using existing SSE events",
+      "target": "node0 subscribe_execution_events wasm sse/connect_events | node1 render_fuel_chart_htmx wasm html/partial_update | node2 e2e_chart_populates test browser/probe_dom | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "dashboard",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-release-040",
+      "query": "Cut a patch release: bump versions, generate changelog from commits, tag, and publish artifacts",
+      "target": "node0 aggregate_changelog wasm git/log_since_last_tag | node1 bump_workspace_versions wasm cargo/set_version | node2 build_release_binaries retry 3 wasm cargo/build_release_all | node3 tag_and_push wasm git/tag_push | node4 upload_artifacts wasm gh/release_upload | edge0to1 edge1to2 edge2to3 edge3to4",
+      "split": "hard",
+      "category": "release",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-an-041",
+      "query": "Analyze why the embedding recall rate is low despite having hundreds of stored experiences",
+      "target": "node0 dump_recent_queries wasm log/extract_query_stats | node1 inspect_embedding_provider wasm config/get_embedding | node2 using_dummy_embeddings branch no yes | node3 conclude_hash_vectors_no_semantics wasm analysis/report | node4 investigate_other_factors wasm analysis/deeper_profile | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "root_cause",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-an-042",
+      "query": "Compare Jaccard lexical retrieval against pseudo-vector retrieval on a fixed query set",
+      "target": "node0 prepare_query_ground_truth_pairs wasm fixture/recall_dataset | node1 recall_jaccard_path wasm mem/query_forced_lexical | node2 recall_dummy_vector_path wasm mem/query_forced_vector | node3 emit_precision_recall_table wasm report/comparison_csv | edge0to1 edge0to2 edge1to3 edge2to3",
+      "split": "hard",
+      "category": "benchmarking",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-an-043",
+      "query": "Identify the top ten most executed nodes and their average real fuel consumption",
+      "target": "node0 export_all_traces wasm trace/export_range | node1 group_by_node_count_fuel_avg wasm analysis/aggregate | node2 render_top_ten_table wasm report/markdown_table | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "telemetry_analysis",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-an-044",
+      "query": "Trace a single goal end-to-end through predict execute reflect evolve stages and annotate timings",
+      "target": "node0 enable_span_export wasm tracing/console_export | node1 run_single_goal wasm kernel/execute_goal | node2 annotate_stage_boundaries wasm analysis/span_tree | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "tracing",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-syn-045",
+      "query": "Draft an ADR documenting the decision to archive the standalone REST API crate",
+      "target": "node0 collect_evidence_overlap_stats wasm analysis/api_endpoint_counts | node1 write_adr_markdown wasm docs/new_adr | node2 adr_template_conformance test lint/markdown_headings | edge0to1 edge1to2",
+      "split": "easy",
+      "category": "documentation",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-syn-046",
+      "query": "Summarize weekly cognitive-loop health: iterations per goal, pivot rate, anomaly counts",
+      "target": "node0 pull_week_traces wasm trace/export_week | node1 compute_health_metrics wasm analysis/loop_stats | node2 post_summary_to_channel wasm webhook/weekly_digest | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "reporting",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-plan-047",
+      "query": "Plan the migration from single-binary deployment to separate bridge and sandboxd services",
+      "target": "node0 inventory_coupling_points wasm analysis/find_shared_memory_paths | node1 design_ipc_boundary wasm arch/grpc_contract_draft | node2 breaking_change_needed branch compatible major_bump | node3 write_migration_guide wasm docs/migration_md | node4 note_compat_shim wasm docs/version_matrix | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "planning",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-plan-048",
+      "query": "Estimate token cost savings from caching micro-reflector predictions across repeated nodes",
+      "target": "node0 sample_repeat_node_frequency wasm trace/node_repeat_histogram | node1 model_cache_hit_rate wasm analysis/cache_simulation | node2 project_token_savings wasm calc/tokens_times_rate | edge0to1 edge1to2",
+      "split": "medium",
+      "category": "cost_analysis",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-auto-049",
+      "query": "Auto-triage incoming GitHub issues: label by component and detect duplicates against closed issues",
+      "target": "node0 fetch_open_issues wasm github/list_issues | node1 classify_component_by_keywords wasm llm/route_label | node2 embed_issue_bodies wasm embed/text | node3 nearest_neighbor_vs_closed wasm vector/search_similar_filtered | node4 duplicate_found branch comment_dup label_only | node5 post_duplicate_comment retry 3 wasm github/comment | node6 apply_labels wasm github/label_add | edge0to1 edge0to2 edge2to3 edge3to4 edge4to5 edge4to6",
+      "split": "hard",
+      "category": "automation",
+      "kind": "golden_sop_goal_to_expected_sop"
+    },
+    {
+      "id": "gs-auto-050",
+      "query": "Nightly self-heal: detect flaky tests by rerunning failures three times and quarantine persistent flakes",
+      "target": "node0 parse_ci_failures wasm ci/failed_jobs | node1 rerun_failed_three_times retry 3 wasm cargo/test_specific | node2 still_failing branch quarantine transient_flake | node3 move_to_quarantine_list wasm cfg/mark_ignored | node4 log_transient_note wasm report/flake_note | edge0to1 edge1to2 edge2to3 edge2to4",
+      "split": "hard",
+      "category": "self_healing",
+      "kind": "golden_sop_goal_to_expected_sop"
+    }
+  ]
+}
