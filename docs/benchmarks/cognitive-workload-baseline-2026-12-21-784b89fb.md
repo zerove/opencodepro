@@ -39,10 +39,16 @@ Observed: HTTP 200; response report indicated `1 iterations, converged=false` an
 {"available":true,"errors_total":1,"in_flight":0,"requests_total":1,"shutdowns_total":0,"uptime_seconds":97}
 ```
 
-### Prometheus cognitive_stage lines
+### Prometheus cognitive stage lines (`/api/metrics`)
 ```text
-(no sisyphus_cognitive_stage_* series lines observed in /api/metrics text at capture time; stage-metrics JSON endpoint did report non-zero counts/durations)
+(not captured by name in this run; manual grep used wrong prefix `sisyphus_cognitive_stage_*`)
 ```
+
+Expected Prometheus metric names (from `sisyphus-metrics`):
+- `cognitive_loop_stages_total{...}`
+- `cognitive_loop_stage_duration_seconds{...}`
+- `cognitive_loop_stage_tokens_total{...}`
+- `cognitive_loop_stage_tokens{...}`
 
 ## Notes
 - This is real runtime evidence (running bridge + real HTTP request + real cognitive stage metrics).
