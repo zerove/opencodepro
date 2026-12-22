@@ -314,6 +314,7 @@ fn main() -> Result<()> {
     let mut require_clean_flags = false;
     let mut require_selected_null_when_empty = false;
     let mut require_token_count_only = false;
+    let mut max_invalid_ratio: Option<f64> = None;
     let mut json_mode = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -328,6 +329,14 @@ fn main() -> Result<()> {
             "--require-clean-flags" => require_clean_flags = true,
             "--require-selected-null-when-empty" => require_selected_null_when_empty = true,
             "--require-token-count-only" => require_token_count_only = true,
+            "--max-invalid-ratio" => {
+                let raw = args.next().context("--max-invalid-ratio needs a value")?;
+                let value: f64 = raw.parse().context("--max-invalid-ratio must be a number")?;
+                if !(0.0..=1.0).contains(&value) {
+                    bail!("--max-invalid-ratio must be between 0.0 and 1.0");
+                }
+                max_invalid_ratio = Some(value);
+            },
             "--json" => json_mode = true,
             "--max-errors" => {
                 max_errors = args
@@ -338,7 +347,7 @@ fn main() -> Result<()> {
             },
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--require-clean-flags] [--require-selected-null-when-empty] [--require-token-count-only] [--json] [--max-errors 20]"
+                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--require-clean-flags] [--require-selected-null-when-empty] [--require-token-count-only] [--max-invalid-ratio <0..1>] [--json] [--max-errors 20]"
                 );
                 return Ok(());
             },
@@ -378,7 +387,20 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    let invalid_ratio = if report.records == 0 {
+        0.0
+    } else {
+        report.invalid as f64 / report.records as f64
+    };
     let mut strict_errors: Vec<String> = Vec::new();
+    if let Some(max_invalid_ratio) = max_invalid_ratio {
+        if invalid_ratio > max_invalid_ratio {
+            strict_errors.push(format!(
+                "invalid_ratio={invalid_ratio:.4} exceeds max_invalid_ratio={max_invalid_ratio:.4} (invalid={}/{})",
+                report.invalid, report.records
+            ));
+        }
+    }
     if let Some(audit_report) = audit_report.as_ref() {
         if require_clean_flags && audit_report.flag_violations > 0 {
             strict_errors.push(format!(
@@ -410,6 +432,8 @@ fn main() -> Result<()> {
             "valid": report.valid,
             "invalid": report.invalid,
             "duplicates": report.duplicates,
+            "invalid_ratio": invalid_ratio,
+            "max_invalid_ratio": max_invalid_ratio,
             "errors": report.errors.iter().take(max_errors).collect::<Vec<_>>(),
             "audit": audit_report.as_ref().map(audit_json),
             "strict_errors": strict_errors,
@@ -428,6 +452,11 @@ fn main() -> Result<()> {
         }
         if let Some(audit_report) = audit_report.as_ref() {
             print_audit(audit_report);
+        }
+        if let Some(max_invalid_ratio) = max_invalid_ratio {
+            println!(
+                "audit: invalid_ratio={invalid_ratio:.4} max_invalid_ratio={max_invalid_ratio:.4}"
+            );
         }
     }
 

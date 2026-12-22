@@ -113,10 +113,11 @@
 （`make p3-shadow-schema-smoke`），并可对未来 JSONL 日志检查格式与重复
 `sample_id`；加 `--audit` 时只读汇总 Phase 1 所需的 flag 违规、`selected=null`
 比例、control/shadow top-1 一致率、执行状态/成本/延迟与文本保留情况。
-可选严格检查 `--require-clean-flags`（要求 `embedding=off`/`shadow=on` 无违规）
-与 `--require-selected-null-when-empty`（控制候选为空时 `selected` 必须为 null）
-只在显式指定时 fail closed；默认行为不变。它不实现采集或任何写入路径，审计
-输出也不能替代真实任务级 A/B。
+可选严格检查 `--require-clean-flags`（要求 `embedding=off`/`shadow=on` 无违规）、
+`--require-selected-null-when-empty`（控制候选为空时 `selected` 必须为 null）、
+`--require-token-count-only`（D4 文本保留审计）与 `--max-invalid-ratio <0..1>`
+（对应 §2.4 无效记录比例门禁）只在显式指定时 fail closed；默认行为不变。它不
+实现采集或任何写入路径，审计输出也不能替代真实任务级 A/B。
 
 约束：
 
