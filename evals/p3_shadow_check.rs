@@ -54,6 +54,7 @@ fn load_schema(path: &str) -> Result<Value> {
 fn compile_schema(schema: &Value) -> Result<JSONSchema> {
     JSONSchema::options()
         .with_draft(Draft::Draft202012)
+        .should_validate_formats(true)
         .compile(schema)
         .map_err(|err| anyhow::anyhow!("compile schema: {err}"))
 }
@@ -467,6 +468,10 @@ mod tests {
         let mut bad_flag = protocol_example();
         bad_flag["provenance"]["flags"]["embedding"] = Value::from("enabled");
         assert_invalid(&schema, &bad_flag, "flag value");
+
+        let mut bad_captured_at = protocol_example();
+        bad_captured_at["captured_at"] = Value::from("not-a-date-time");
+        assert_invalid(&schema, &bad_captured_at, "captured_at date-time format");
     }
 
     #[test]

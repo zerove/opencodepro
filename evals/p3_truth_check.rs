@@ -45,6 +45,7 @@ fn load_schema(path: &str) -> Result<Value> {
 fn compile_schema(schema: &Value) -> Result<JSONSchema> {
     JSONSchema::options()
         .with_draft(Draft::Draft202012)
+        .should_validate_formats(true)
         .compile(schema)
         .map_err(|err| anyhow::anyhow!("compile schema: {err}"))
 }
@@ -272,6 +273,10 @@ mod tests {
         let mut extra_query = valid_truth();
         extra_query["queries"][0]["raw_prompt"] = Value::from("unredacted");
         assert_invalid(&schema, &extra_query, "extra query property");
+
+        let mut bad_frozen_at = valid_truth();
+        bad_frozen_at["frozen_at"] = Value::from("2026-12-22");
+        assert_invalid(&schema, &bad_frozen_at, "frozen_at must be date-time");
 
         let mut blank_freeze = valid_truth();
         blank_freeze["freeze_id"] = Value::from("   ");

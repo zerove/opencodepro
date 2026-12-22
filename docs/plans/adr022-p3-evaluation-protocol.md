@@ -135,12 +135,14 @@ dag_id}` 结构，额外强制：
 {
   "schema_version": 1,
   "provenance": "real_production_heldout",
-  "freeze_id": "<opaque>",
-  "frozen_at": "<RFC3339>",
+  "freeze_id": "<opaque-freeze-id>",
+  "frozen_at": "2026-12-22T00:00:00Z",
   "freeze_commit": "<git-sha>",
   "split_rule": "<time/project/domain rule>"
 }
 ```
+
+示例中的占位值只说明字段，不是冻结数据；`frozen_at` 必须是 RFC3339 date-time。
 
 完整字段草案的机器可读版本见
 [`adr022-p3-heldout-truth-schema.json`](./adr022-p3-heldout-truth-schema.json)
