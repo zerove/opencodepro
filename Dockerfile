@@ -121,6 +121,7 @@ RUN mkdir -p crates/sisyphus-bridge-api/src && echo "" > crates/sisyphus-bridge-
     mkdir -p evals && echo "fn main() {}" > evals/http_client_bench.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/metrics_coverage.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/no_panic_check.rs && \
+    mkdir -p evals && echo "fn main() {}" > evals/p3_shadow_check.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/runner.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/self_prog_demo.rs && \
     mkdir -p evals && echo "fn main() {}" > evals/sop_embed_bank_bench.rs && \

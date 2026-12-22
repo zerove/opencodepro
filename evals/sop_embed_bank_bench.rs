@@ -28,8 +28,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod p3_truth_gate;
+
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
+use p3_truth_gate::require_real_heldout_truth;
 use serde_json::Value;
 use sisyphus_mem::experience_bank::VectorExperienceBank;
 use sisyphus_mem::store::MfsStore;
@@ -82,11 +85,20 @@ fn parse_vector(value: &Value, context: &str) -> Result<Vec<f32>> {
     Ok(out)
 }
 
-fn load_fixture(truth_path: &str, vectors_path: &str, split: Option<&str>) -> Result<Fixture> {
+fn load_fixture(
+    truth_path: &str,
+    vectors_path: &str,
+    split: Option<&str>,
+    require_real_heldout: bool,
+) -> Result<Fixture> {
     let truth_text =
         std::fs::read_to_string(truth_path).with_context(|| format!("read {truth_path}"))?;
     let truth: Value =
         serde_json::from_str(&truth_text).with_context(|| format!("parse {truth_path}"))?;
+    if require_real_heldout {
+        require_real_heldout_truth(&truth)
+            .with_context(|| format!("{truth_path}: real held-out truth gate failed"))?;
+    }
     let vectors_text =
         std::fs::read_to_string(vectors_path).with_context(|| format!("read {vectors_path}"))?;
     let vectors: Value =
@@ -224,6 +236,7 @@ async fn main() -> Result<()> {
     let mut vectors_path = String::new();
     let mut k: usize = 5;
     let mut split: Option<String> = None;
+    let mut require_real_heldout = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -237,9 +250,10 @@ async fn main() -> Result<()> {
                     .context("--k must be integer")?;
             },
             "--split" => split = args.next(),
+            "--require-real-heldout" => require_real_heldout = true,
             "--help" | "-h" => {
                 println!(
-                    "usage: sop_embed_bank_bench --truth <truth.json> --vectors <vectors.json> [--k 5] [--split <split>]"
+                    "usage: sop_embed_bank_bench --truth <truth.json> --vectors <vectors.json> [--k 5] [--split <split>] [--require-real-heldout]"
                 );
                 return Ok(());
             },
@@ -250,7 +264,12 @@ async fn main() -> Result<()> {
         bail!("--truth and --vectors are required");
     }
 
-    let fixture = load_fixture(&truth_path, &vectors_path, split.as_deref())?;
+    let fixture = load_fixture(
+        &truth_path,
+        &vectors_path,
+        split.as_deref(),
+        require_real_heldout,
+    )?;
     let cache = CacheConfig::default();
     let store = MfsStore::new("sqlite::memory:", &cache).await.context("init MfsStore")?;
     let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.context("connect sqlite")?;

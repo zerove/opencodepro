@@ -80,7 +80,7 @@
 {
   "schema_version": 1,
   "sample_id": "<opaque-uuid>",
-  "captured_at": "<RFC3339>",
+  "captured_at": "2026-12-22T00:00:00Z",
   "project_bucket": "<salted-hash>",
   "assignment_bucket": 0,
   "query": {"text": "<redacted-or-consented>", "lang": "en"},
@@ -90,7 +90,7 @@
     "selected": {"action_id": "<opaque-id>", "rank": 1, "deviation_score": 0.12}
   },
   "execution": {
-    "status": "success|failure|aborted",
+    "status": "success",
     "accepted": true,
     "iterations": 2,
     "tokens_est": 1234,
@@ -106,6 +106,12 @@
   }
 }
 ```
+
+示例中的占位值只说明字段，不是采集数据；`execution.status` 取值为 `success`、
+`failure` 或 `aborted`。schema 以 JSON Schema Draft 2020-12 定义，
+`evals/p3_shadow_check.rs` 对 schema 与上面的示例做只读编译/校验
+（`make p3-shadow-schema-smoke`），并可对未来 JSONL 日志检查格式与重复
+`sample_id`；它不实现采集或任何写入路径。
 
 约束：
 
@@ -139,6 +145,11 @@ dag_id}` 结构，额外强制：
   边拓扑；映射表受控保存，不进入仓库。
 - 合成/改写数据必须标注 `provenance != real_production_heldout`，不能进入
   本协议的 D2 门禁。
+- 现有 `sop_embed_pipeline_bench` 与 `sop_embed_bank_bench` 均提供
+  `--require-real-heldout` opt-in 门禁：开启时要求 truth 为
+  `schema_version=1`、`provenance=real_production_heldout` 且 `freeze_id`/
+  `frozen_at`/`freeze_commit`/`split_rule` 非空，否则拒绝运行；不带该 flag
+  的 golden/合成运行不能作为 Phase 0 证据。
 
 ### 2.3 样本量与冻结
 
@@ -246,7 +257,8 @@ provider / model_id / embedding_dim:
 | golden / 合成 / 真实 embedding 离线探针 | 已完成，仅开发证据 |
 | 生产 `VectorExperienceBank` 路径 A/B | 已完成，仅为选择代理 |
 | 确定性 retrieval→selection→execution 代理 harness | 已完成，含 oracle/敏感性/tie-break 检查；见 benchmark §9 |
-| 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；采集实现未开始 |
+| 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；schema 经 Draft 2020-12 编译/示例/反例 smoke 校验（`make p3-shadow-schema-smoke`）；采集实现未开始 |
+| Phase 0 held-out provenance 门禁（opt-in） | 已加入两个 harness 与单测；不改变 golden/合成默认运行 |
 | 结构相似度探针（含难负样本/tool 匿名化） | 负结果，停止推进接入 |
 | D1 真实脱敏数据、D2 真实 held-out DAG | 缺失，阻塞 |
 | D3 真实 provider/预算、D4 隐私审批 | 缺失，阻塞 |

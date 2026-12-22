@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:sisyphus:adr022-p3-shadow:v1",
   "title": "ADR-022 P3 shadow collection record (design draft)",
-  "description": "Design draft for one assignment/request in the ADR-022 P3 shadow phase. Collection is not implemented and requires approved D1-D4 data/privacy gates.",
+  "description": "Design draft for one assignment/request in the ADR-022 P3 shadow phase. Validated as a Draft 2020-12 JSON Schema by evals/p3_shadow_check.rs (smoke only); collection is not implemented and requires approved D1-D4 data/privacy gates.",
   "type": "object",
   "additionalProperties": false,
   "required": [

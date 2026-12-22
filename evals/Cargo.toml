@@ -15,7 +15,7 @@ serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 async-trait = "0.1"
 regex = "1.10"
-jsonschema = "0.17"
+jsonschema = { version = "0.17", features = ["draft202012"] }
 sisyphus-tools-core = { version = "0.4.2", path = "../crates/sisyphus-tools-core" }
 sisyphus-tools-llm = { version = "0.4.2", path = "../crates/sisyphus-tools-llm" }
 sisyphus-tools-executor = { version = "0.4.2", path = "../crates/sisyphus-tools-executor" }
@@ -62,6 +62,10 @@ path = "sop_embed_bank_bench.rs"
 [[bin]]
 name = "sop_embed_pipeline_bench"
 path = "sop_embed_pipeline_bench.rs"
+
+[[bin]]
+name = "p3-shadow-check"
+path = "p3_shadow_check.rs"
 
 [[bin]]
 name = "self-prog-demo"

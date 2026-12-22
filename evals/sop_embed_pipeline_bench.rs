@@ -46,8 +46,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+mod p3_truth_gate;
+
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
+use p3_truth_gate::require_real_heldout_truth;
 use serde_json::Value;
 use sisyphus_mem::experience_bank::VectorExperienceBank;
 use sisyphus_mem::store::MfsStore;
@@ -305,11 +308,20 @@ fn parse_heldout_dag(value: &Value) -> Result<Graph> {
     })
 }
 
-fn load_fixture(truth_path: &str, vectors_path: &str, workload: Workload) -> Result<Fixture> {
+fn load_fixture(
+    truth_path: &str,
+    vectors_path: &str,
+    workload: Workload,
+    require_real_heldout: bool,
+) -> Result<Fixture> {
     let truth_text =
         std::fs::read_to_string(truth_path).with_context(|| format!("read {truth_path}"))?;
     let truth: Value =
         serde_json::from_str(&truth_text).with_context(|| format!("parse {truth_path}"))?;
+    if require_real_heldout {
+        require_real_heldout_truth(&truth)
+            .with_context(|| format!("{truth_path}: real held-out truth gate failed"))?;
+    }
     let vectors_text =
         std::fs::read_to_string(vectors_path).with_context(|| format!("read {vectors_path}"))?;
     let vectors: Value =
@@ -1394,6 +1406,7 @@ async fn main() -> Result<()> {
     let mut sensitivity_ks: Vec<usize> = Vec::new();
     let mut sensitivity_thresholds: Vec<f64> = Vec::new();
     let mut tie_break_check = false;
+    let mut require_real_heldout = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -1433,9 +1446,10 @@ async fn main() -> Result<()> {
                 sensitivity_thresholds = parse_f64_list(&value, "--sensitivity-thresholds")?;
             },
             "--tie-break-check" => tie_break_check = true,
+            "--require-real-heldout" => require_real_heldout = true,
             "--help" | "-h" => {
                 println!(
-                    "usage: sop_embed_pipeline_bench --workload <golden-sop|heldout-dag> --truth <truth.json> --vectors <vectors.json> [--k 5] [--threshold 0.5] [--examples 5] [--oracle] [--sensitivity-ks 1,3,5,10] [--sensitivity-thresholds 0.3,0.5,0.7] [--tie-break-check]"
+                    "usage: sop_embed_pipeline_bench --workload <golden-sop|heldout-dag> --truth <truth.json> --vectors <vectors.json> [--k 5] [--threshold 0.5] [--examples 5] [--oracle] [--sensitivity-ks 1,3,5,10] [--sensitivity-thresholds 0.3,0.5,0.7] [--tie-break-check] [--require-real-heldout]"
                 );
                 return Ok(());
             },
@@ -1455,6 +1469,9 @@ async fn main() -> Result<()> {
     if !sensitivity_thresholds.is_empty() && workload != Workload::GoldenSop {
         bail!("--sensitivity-thresholds only applies to golden-sop");
     }
+    if require_real_heldout && workload != Workload::HeldoutDag {
+        bail!("--require-real-heldout only applies to --workload heldout-dag");
+    }
     let collect_k = sensitivity_ks.iter().copied().max().unwrap_or(k).max(k);
     let Fixture {
         catalog,
@@ -1462,7 +1479,7 @@ async fn main() -> Result<()> {
         vector_map,
         golden_graphs,
         dags,
-    } = load_fixture(&truth_path, &vectors_path, workload)?;
+    } = load_fixture(&truth_path, &vectors_path, workload, require_real_heldout)?;
     let catalog_len = catalog.len();
     let query_count = queries.len();
     let dag_count = dags.len();
