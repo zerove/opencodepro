@@ -1,5 +1,5 @@
 {
-  "description": "Name-only embedding control for structural probes: candidate texts are original golden SOP node names; query texts are opaque renamed names. Curated repository fixture probe, NOT user traffic.",
+  "description": "Name-only embedding control for structural probes: candidate texts are original golden/synthetic SOP node names; query texts are opaque renamed names. Curated fixture probe, NOT user traffic.",
   "generator": "evals/structural_dag_similarity_gen.py",
   "catalog": [
     "read_config extract_settings",
@@ -51,686 +51,836 @@
     "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
     "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
     "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
-    "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note"
+    "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note",
+    "syn_00_00_scanner syn_00_01_resource syn_00_02_scanner syn_00_03_evaluator syn_00_04_evaluator syn_00_05_checkpoint syn_00_06_scanner syn_00_07_resource syn_00_08_checkpoint syn_00_09_action syn_00_10_evaluator syn_00_11_checkpoint syn_00_12_scanner syn_00_13_checkpoint",
+    "syn_01_00_action syn_01_01_resource syn_01_02_resource syn_01_03_evaluator syn_01_04_resource syn_01_05_resource syn_01_06_resource syn_01_07_evaluator syn_01_08_resource syn_01_09_evaluator syn_01_10_resource syn_01_11_resource syn_01_12_evaluator syn_01_13_evaluator syn_01_14_scanner syn_01_15_scanner syn_01_16_checkpoint syn_01_17_scanner syn_01_18_checkpoint syn_01_19_scanner syn_01_20_evaluator",
+    "syn_02_00_resource syn_02_01_resource syn_02_02_checkpoint syn_02_03_scanner syn_02_04_checkpoint syn_02_05_resource syn_02_06_action syn_02_07_checkpoint syn_02_08_action syn_02_09_checkpoint syn_02_10_evaluator syn_02_11_checkpoint syn_02_12_checkpoint syn_02_13_checkpoint syn_02_14_checkpoint syn_02_15_scanner syn_02_16_action syn_02_17_resource syn_02_18_checkpoint syn_02_19_action syn_02_20_action syn_02_21_scanner syn_02_22_scanner syn_02_23_action syn_02_24_checkpoint syn_02_25_action syn_02_26_evaluator syn_02_27_evaluator",
+    "syn_03_00_action syn_03_01_resource syn_03_02_checkpoint syn_03_03_action syn_03_04_scanner syn_03_05_checkpoint syn_03_06_resource syn_03_07_checkpoint syn_03_08_evaluator syn_03_09_resource syn_03_10_evaluator syn_03_11_resource syn_03_12_evaluator syn_03_13_scanner syn_03_14_scanner syn_03_15_evaluator syn_03_16_action syn_03_17_resource syn_03_18_checkpoint syn_03_19_checkpoint syn_03_20_action syn_03_21_scanner syn_03_22_scanner syn_03_23_scanner syn_03_24_evaluator syn_03_25_scanner syn_03_26_resource syn_03_27_scanner syn_03_28_action syn_03_29_evaluator syn_03_30_resource syn_03_31_resource syn_03_32_action syn_03_33_action syn_03_34_action",
+    "syn_04_00_resource syn_04_01_evaluator syn_04_02_action syn_04_03_evaluator syn_04_04_action syn_04_05_action syn_04_06_scanner syn_04_07_evaluator syn_04_08_scanner syn_04_09_resource syn_04_10_resource syn_04_11_action syn_04_12_scanner syn_04_13_action syn_04_14_resource syn_04_15_evaluator syn_04_16_resource syn_04_17_checkpoint",
+    "syn_05_00_scanner syn_05_01_evaluator syn_05_02_evaluator syn_05_03_action syn_05_04_checkpoint syn_05_05_evaluator syn_05_06_evaluator syn_05_07_evaluator syn_05_08_action syn_05_09_resource syn_05_10_action syn_05_11_scanner syn_05_12_evaluator syn_05_13_checkpoint syn_05_14_action syn_05_15_evaluator syn_05_16_scanner syn_05_17_resource syn_05_18_resource syn_05_19_scanner syn_05_20_checkpoint syn_05_21_resource syn_05_22_action syn_05_23_action syn_05_24_resource",
+    "syn_06_00_evaluator syn_06_01_resource syn_06_02_evaluator syn_06_03_action syn_06_04_scanner syn_06_05_checkpoint syn_06_06_checkpoint syn_06_07_resource syn_06_08_checkpoint syn_06_09_resource syn_06_10_evaluator syn_06_11_evaluator syn_06_12_scanner syn_06_13_scanner syn_06_14_evaluator syn_06_15_action syn_06_16_scanner syn_06_17_action syn_06_18_checkpoint syn_06_19_action syn_06_20_checkpoint syn_06_21_scanner syn_06_22_checkpoint syn_06_23_evaluator syn_06_24_scanner syn_06_25_checkpoint syn_06_26_action syn_06_27_scanner syn_06_28_action syn_06_29_action syn_06_30_action syn_06_31_action",
+    "syn_07_00_resource syn_07_01_action syn_07_02_action syn_07_03_evaluator syn_07_04_resource syn_07_05_scanner syn_07_06_scanner syn_07_07_checkpoint syn_07_08_resource syn_07_09_resource syn_07_10_checkpoint syn_07_11_resource syn_07_12_evaluator syn_07_13_resource syn_07_14_evaluator",
+    "syn_08_00_resource syn_08_01_resource syn_08_02_scanner syn_08_03_action syn_08_04_resource syn_08_05_checkpoint syn_08_06_scanner syn_08_07_resource syn_08_08_resource syn_08_09_action syn_08_10_evaluator syn_08_11_resource syn_08_12_checkpoint syn_08_13_resource syn_08_14_evaluator syn_08_15_evaluator syn_08_16_scanner syn_08_17_action syn_08_18_resource syn_08_19_checkpoint syn_08_20_checkpoint syn_08_21_resource",
+    "syn_09_00_resource syn_09_01_checkpoint syn_09_02_action syn_09_03_scanner syn_09_04_scanner syn_09_05_resource syn_09_06_scanner syn_09_07_checkpoint syn_09_08_action syn_09_09_action syn_09_10_action syn_09_11_checkpoint syn_09_12_evaluator syn_09_13_scanner syn_09_14_checkpoint syn_09_15_checkpoint syn_09_16_evaluator syn_09_17_scanner syn_09_18_resource syn_09_19_scanner syn_09_20_evaluator syn_09_21_evaluator syn_09_22_evaluator syn_09_23_scanner syn_09_24_evaluator syn_09_25_checkpoint syn_09_26_scanner syn_09_27_action syn_09_28_evaluator"
   ],
   "queries": [
     {
       "id": "iso-gs-file-001",
-      "query": "q_eb068442_0 q_e0c97c63_1",
+      "query": "opaque17423f8d5cb1 opaque5828c1b1486e",
       "target": "read_config extract_settings",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "iso-gs-file-002",
-      "query": "q_b3db2eee_0 q_dee5aa6d_1 q_a51eb017_2",
+      "query": "opaque7f1461a7462d opaque12f1397f84e9 opaque14a79fa77b4d",
       "target": "list_docs copy_files verify_backup",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-file-002",
-      "query": "q_b3db2eee_0 q_dee5aa6d_1",
+      "query": "opaque7f1461a7462d opaque12f1397f84e9",
       "target": "list_docs copy_files verify_backup",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-file-003",
-      "query": "q_886c497a_0 q_eb5285fd_1 q_ec1b3104_2",
+      "query": "opaque0afaa333333d opaquef1e09c36d7da opaque3d2943bdc8de",
       "target": "search_old_api replace_all run_tests",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-file-003",
-      "query": "q_886c497a_0 q_eb5285fd_1",
+      "query": "opaque0afaa333333d opaquef1e09c36d7da",
       "target": "search_old_api replace_all run_tests",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-code-004",
-      "query": "q_be12e6f0_0 q_2884669f_1 q_6ca9d4b6_2 q_0697bfb9_3",
+      "query": "opaque63672b5ac42a opaqueb5ec9caf1410 opaque68f590c9903c opaque3def79e488a7",
       "target": "run_failing_test locate_bug apply_fix verify_fix",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-code-004",
-      "query": "q_be12e6f0_0 q_2884669f_1 q_6ca9d4b6_2",
+      "query": "opaque63672b5ac42a opaqueb5ec9caf1410 opaque68f590c9903c",
       "target": "run_failing_test locate_bug apply_fix verify_fix",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-code-005",
-      "query": "q_6dc54784_0 q_b13931fd_1 q_9ea9a418_2 q_dd66a82b_3 q_e72bc853_4",
+      "query": "opaqued80a9ed498b9 opaqueedd370105a71 opaque5cdcfae2ebab opaque53339147a71b opaque69dc45ab8ad1",
       "target": "find_duplicates create_module update_call_sites full_test_suite cleanup",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-code-005",
-      "query": "q_6dc54784_0 q_b13931fd_1 q_9ea9a418_2",
+      "query": "opaqued80a9ed498b9 opaqueedd370105a71 opaque5cdcfae2ebab",
       "target": "find_duplicates create_module update_call_sites full_test_suite cleanup",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-dep-006",
-      "query": "q_59f09cf9_0 q_b1a787bc_1 q_d61819c0_2 q_9c0967a1_3 q_38a7179c_4",
+      "query": "opaquee51f4e3f66d5 opaque1c411c9c55c5 opaque57c1348f59d7 opaque3d2a978231af opaque0c2eea7a474e",
       "target": "check_current bump_version build_check has_errors test_after_upgrade",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-dep-006",
-      "query": "q_59f09cf9_0 q_b1a787bc_1 q_d61819c0_2",
+      "query": "opaquee51f4e3f66d5 opaque1c411c9c55c5 opaque57c1348f59d7",
       "target": "check_current bump_version build_check has_errors test_after_upgrade",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-lint-007",
-      "query": "q_00e35bbc_0 q_64baf693_1 q_1a5568d5_2",
+      "query": "opaquebfebe78e4d17 opaquea96d66aea290 opaque72228e18a6e9",
       "target": "collect_warnings fix_each clippy_clean",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-lint-007",
-      "query": "q_00e35bbc_0 q_64baf693_1",
+      "query": "opaquebfebe78e4d17 opaquea96d66aea290",
       "target": "collect_warnings fix_each clippy_clean",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-fmt-008",
-      "query": "q_4601b4f8_0 q_97002318_1 q_5e6a84fa_2",
+      "query": "opaque5acd1c4e2a41 opaque800939502358 opaque2d141eeb8945",
       "target": "run_fmt stage_changes commit_fmt",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-fmt-008",
-      "query": "q_4601b4f8_0 q_97002318_1",
+      "query": "opaque5acd1c4e2a41 opaque800939502358",
       "target": "run_fmt stage_changes commit_fmt",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-git-009",
-      "query": "q_87b7905d_0 q_7f0dd652_1",
+      "query": "opaque22bfaf378beb opaque8c554738b31b",
       "target": "soft_reset confirm_status",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "iso-gs-doc-010",
-      "query": "q_68789e21_0 q_62a2d255_1 q_3a79d20d_2",
+      "query": "opaquedbef1618f9ec opaque0a9675d98509 opaque8e19828939e8",
       "target": "list_pub_fns write_docstrings doc_build",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-doc-010",
-      "query": "q_68789e21_0 q_62a2d255_1",
+      "query": "opaquedbef1618f9ec opaque0a9675d98509",
       "target": "list_pub_fns write_docstrings doc_build",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-build-011",
-      "query": "q_81cdd314_0 q_b37445eb_1 q_686e8fbf_2 q_50e23154_3",
+      "query": "opaque0202cc421ff7 opaque3045044e4d89 opaque42081cc5489f opaque313a9f3e04a4",
       "target": "repro_debug repro_release diff_flags isolate_opt_issue",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-build-011",
-      "query": "q_81cdd314_0 q_b37445eb_1 q_686e8fbf_2",
+      "query": "opaque0202cc421ff7 opaque3045044e4d89 opaque42081cc5489f",
       "target": "repro_debug repro_release diff_flags isolate_opt_issue",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-perf-012",
-      "query": "q_2621efa9_0 q_6dfe33a9_1 q_a1f1f7fe_2 q_686c5f07_3",
+      "query": "opaquecff75139e1b2 opaque3fa7a4be5a08 opaque7d85a810d3bd opaquea06cdffcb567",
       "target": "measure_baseline profile_hotspots lazy_init_heavy_deps measure_after",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-perf-012",
-      "query": "q_2621efa9_0 q_6dfe33a9_1 q_a1f1f7fe_2",
+      "query": "opaquecff75139e1b2 opaque3fa7a4be5a08 opaque7d85a810d3bd",
       "target": "measure_baseline profile_hotspots lazy_init_heavy_deps measure_after",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-013",
-      "query": "q_b3b1ae35_0 q_bfb37af1_1 q_da2b3d9a_2",
+      "query": "opaquee85c5347a8c1 opaque26bd4be94409 opaque0ab3c6ad8003",
       "target": "identify_error_paths write_err_tests run_new_tests",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-013",
-      "query": "q_b3b1ae35_0 q_bfb37af1_1",
+      "query": "opaquee85c5347a8c1 opaque26bd4be94409",
       "target": "identify_error_paths write_err_tests run_new_tests",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-014",
-      "query": "q_da5b0f64_0 q_1a1edf30_1 q_75e29f87_2",
+      "query": "opaquea40dbc9c3bf9 opaque3474dbde5ceb opaque8d0bf78f199c",
       "target": "clean_target full_build integration_suite",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-014",
-      "query": "q_da5b0f64_0 q_1a1edf30_1",
+      "query": "opaquea40dbc9c3bf9 opaque3474dbde5ceb",
       "target": "clean_target full_build integration_suite",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-015",
-      "query": "q_582fd69f_0 q_1a228923_1 q_8ac8a0de_2 q_2f492ba7_3 q_79e27083_4",
+      "query": "opaqueffe6be45d091 opaque728fbbd6f61e opaque9ab0eb11afed opaque5f2770de849b opaquef044acae2b40",
       "target": "define_bench_baseline wire_cron_job regression_detected notify_slack archive_trend",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-015",
-      "query": "q_582fd69f_0 q_1a228923_1 q_8ac8a0de_2",
+      "query": "opaqueffe6be45d091 opaque728fbbd6f61e opaque9ab0eb11afed",
       "target": "define_bench_baseline wire_cron_job regression_detected notify_slack archive_trend",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-016",
-      "query": "q_e8c2fe14_0 q_ed336361_1 q_b9e2fbe6_2",
+      "query": "opaque5a669bb1e7fd opaquef546d0af601a opaquec451af7f7583",
       "target": "craft_adversarial_input execute_with_limit assert_fuel_trap",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-016",
-      "query": "q_e8c2fe14_0 q_ed336361_1",
+      "query": "opaque5a669bb1e7fd opaquef546d0af601a",
       "target": "craft_adversarial_input execute_with_limit assert_fuel_trap",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-017",
-      "query": "q_bfc48724_0 q_02a12a38_1 q_61015408_2",
+      "query": "opaque6326f2bdc467 opaque868960de14cf opaque1ef596ba51a9",
       "target": "configure_proptest_cases run_proptest report_minimal_failures",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-017",
-      "query": "q_bfc48724_0 q_02a12a38_1",
+      "query": "opaque6326f2bdc467 opaque868960de14cf",
       "target": "configure_proptest_cases run_proptest report_minimal_failures",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-018",
-      "query": "q_618bf1e0_0 q_e0e40a24_1 q_3f04a61f_2 q_7272b3be_3",
+      "query": "opaque3ec919de82ec opaqued0e4ee3f2ed7 opaquee7b1c8a23038 opaque09c1a041aa63",
       "target": "export_openapi export_proto_desc schema_diff contract_gate",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-018",
-      "query": "q_618bf1e0_0 q_e0e40a24_1 q_3f04a61f_2",
+      "query": "opaque3ec919de82ec opaqued0e4ee3f2ed7 opaquee7b1c8a23038",
       "target": "export_openapi export_proto_desc schema_diff contract_gate",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-019",
-      "query": "q_50ebf969_0 q_2a68c54e_1 q_26b0e52d_2 q_82ee27e5_3 q_0209fad3_4",
+      "query": "opaque98c59506abac opaque3e7c80277590 opaque111976de0d2b opaqueef0e8bccd5fe opaque625ce529711d",
       "target": "start_execution kill_daemon_at_node2 daemon_alive assert_success_via_bridge fallback_local_exec",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-019",
-      "query": "q_50ebf969_0 q_2a68c54e_1 q_26b0e52d_2",
+      "query": "opaque98c59506abac opaque3e7c80277590 opaque111976de0d2b",
       "target": "start_execution kill_daemon_at_node2 daemon_alive assert_success_via_bridge fallback_local_exec",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-020",
-      "query": "q_096f75b1_0 q_7642cdde_1 q_b9f82e36_2",
+      "query": "opaque59fff69a08b9 opaque5250394f552e opaque760b56199781",
       "target": "record_as_project_a query_as_project_b assert_empty_cross_project",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-020",
-      "query": "q_096f75b1_0 q_7642cdde_1",
+      "query": "opaque59fff69a08b9 opaque5250394f552e",
       "target": "record_as_project_a query_as_project_b assert_empty_cross_project",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-021",
-      "query": "q_74bb6aeb_0 q_3a5376bb_1 q_feec7223_2 q_2dafc6e2_3 q_550442fb_4",
+      "query": "opaque3347ddae6ed8 opaque762d8afce4d3 opaque300cd5265437 opaque45945da7b01f opaque6d4ca238370f",
       "target": "metis_ping momus_ping librarian_ping scribe_ping security_ping",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-021",
-      "query": "q_74bb6aeb_0",
+      "query": "opaque3347ddae6ed8",
       "target": "metis_ping momus_ping librarian_ping scribe_ping security_ping",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-test-022",
-      "query": "q_440f9a40_0 q_da4cd5b3_1 q_d1ca8999_2",
+      "query": "opaque40e4bbe96a0c opaque4a78ee3cd073 opaqueec467db31f2d",
       "target": "seed_critique_text run_reflection assert_no_evolution_signal",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-test-022",
-      "query": "q_440f9a40_0 q_da4cd5b3_1",
+      "query": "opaque40e4bbe96a0c opaque4a78ee3cd073",
       "target": "seed_critique_text run_reflection assert_no_evolution_signal",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-mem-023",
-      "query": "q_b58c051b_0 q_c3012cfd_1",
+      "query": "opaque49dadd066ee1 opaque05cf4c283a18",
       "target": "summarize_decisions record_experiences",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "iso-gs-mem-024",
-      "query": "q_e1247533_0 q_0e7d8c39_1 q_cdc290f0_2 q_7413a560_3",
+      "query": "opaquebd2336c15f93 opaque6e9911180070 opaque3af3f6fa38de opaquec13356dd3f81",
       "target": "query_similar_experiences prior_art_exists adapt_prior_solution synthesize_novel_plan",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-mem-024",
-      "query": "q_e1247533_0 q_0e7d8c39_1 q_cdc290f0_2",
+      "query": "opaquebd2336c15f93 opaque6e9911180070 opaque3af3f6fa38de",
       "target": "query_similar_experiences prior_art_exists adapt_prior_solution synthesize_novel_plan",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-025",
-      "query": "q_3b130357_0 q_850d7d60_1 q_593ab262_2 q_b0a52d2d_3",
+      "query": "opaque83cfaddac34f opaque781e15a61d45 opaquebb4c60d48e2c opaqued98b14a80b7e",
       "target": "gather_requirements generate_draft_sop validate_dag_acyclic enroll_golden_if_best",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-025",
-      "query": "q_3b130357_0 q_850d7d60_1 q_593ab262_2",
+      "query": "opaque83cfaddac34f opaque781e15a61d45 opaquebb4c60d48e2c",
       "target": "gather_requirements generate_draft_sop validate_dag_acyclic enroll_golden_if_best",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-026",
-      "query": "q_3c552772_0 q_04f23ca2_1 q_3da94e8b_2 q_ae7c723a_3 q_e8de98ec_4",
+      "query": "opaquea906d21a420a opaquef95b0f54aef9 opaquec2aad15da08b opaque59aef3b3c9a7 opaquea163f3f3ff98",
       "target": "load_candidate_config heuristic_evaluate score_above_threshold proceed_to_execution back_to_synthesis",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-026",
-      "query": "q_3c552772_0 q_04f23ca2_1 q_3da94e8b_2",
+      "query": "opaquea906d21a420a opaquef95b0f54aef9 opaquec2aad15da08b",
       "target": "load_candidate_config heuristic_evaluate score_above_threshold proceed_to_execution back_to_synthesis",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-027",
-      "query": "q_b70c452a_0 q_55749d1e_1 q_97384a41_2 q_db20c779_3 q_acbc1a27_4",
+      "query": "opaqueaec2a9f7e0be opaque2b72ab1b0e14 opaqueaee60938334f opaque5c5a2b669aa0 opaqueb6995855c1b7",
       "target": "execute_with_prediction compute_deviation deviation_over_threshold trigger_pivot_reflection log_continue",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-027",
-      "query": "q_b70c452a_0 q_55749d1e_1 q_97384a41_2",
+      "query": "opaqueaec2a9f7e0be opaque2b72ab1b0e14 opaqueaee60938334f",
       "target": "execute_with_prediction compute_deviation deviation_over_threshold trigger_pivot_reflection log_continue",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-028",
-      "query": "q_3dedeb00_0 q_62c5f72c_1 q_2d41d37b_2",
+      "query": "opaque543a7b1c7799 opaque8423c988dd4f opaqueb9f3f67399fd",
       "target": "export_recent_measurements feed_detector_observe persist_ewma_state",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-028",
-      "query": "q_3dedeb00_0 q_62c5f72c_1",
+      "query": "opaque543a7b1c7799 opaque8423c988dd4f",
       "target": "export_recent_measurements feed_detector_observe persist_ewma_state",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-029",
-      "query": "q_63088506_0 q_28a4c8e8_1 q_c5af75e3_2 q_a49ae4a4_3",
+      "query": "opaqued12a7cb4c329 opaquec459633e0ddc opaquef8c3248ec0b8 opaque0fa0e57d8235",
       "target": "analyze_complexity simple_task set_budget_two default_budget_from_analyzer",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-029",
-      "query": "q_63088506_0 q_28a4c8e8_1 q_c5af75e3_2",
+      "query": "opaqued12a7cb4c329 opaquec459633e0ddc opaquef8c3248ec0b8",
       "target": "analyze_complexity simple_task set_budget_two default_budget_from_analyzer",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-cog-030",
-      "query": "q_e476270f_0 q_2bb7b969_1 q_7717da86_2",
+      "query": "opaquee4f12b06b27f opaque4101f372939f opaque37f3041ffbd7",
       "target": "list_all_experiences cluster_by_jaccard_over_08 keep_best_of_cluster",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-cog-030",
-      "query": "q_e476270f_0 q_2bb7b969_1",
+      "query": "opaquee4f12b06b27f opaque4101f372939f",
       "target": "list_all_experiences cluster_by_jaccard_over_08 keep_best_of_cluster",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-ops-031",
-      "query": "q_e9650590_0 q_36cdad60_1 q_8172e04d_2 q_390e5e24_3",
+      "query": "opaque68b38bfb2d76 opaquecce94135e4dc opaque270ec05635e3 opaqueeeaa332b3618",
       "target": "drain_connections reload_binary health_poll_until_ready sse_reconnect_verified",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-ops-031",
-      "query": "q_e9650590_0 q_36cdad60_1 q_8172e04d_2",
+      "query": "opaque68b38bfb2d76 opaquecce94135e4dc opaque270ec05635e3",
       "target": "drain_connections reload_binary health_poll_until_ready sse_reconnect_verified",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-ops-032",
-      "query": "q_18ad8ae9_0 q_7a1b7dec_1 q_9fa803e6_2 q_6d3af4c7_3 q_16e94456_4",
+      "query": "opaque43fe0a9e1c57 opaqueef93af34bb05 opaque92ab0c46b41b opaque61587f9378b3 opaquedb53cbe36fe2",
       "target": "update_keyring probe_primary primary_ok done_log probe_secondary",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-ops-032",
-      "query": "q_18ad8ae9_0 q_7a1b7dec_1 q_9fa803e6_2",
+      "query": "opaque43fe0a9e1c57 opaqueef93af34bb05 opaque92ab0c46b41b",
       "target": "update_keyring probe_primary primary_ok done_log probe_secondary",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-ops-033",
-      "query": "q_404bccb6_0 q_becd094d_1 q_69147f70_2",
+      "query": "opaque472bf98787c5 opaque4dd6287429e5 opaque4750c0efe81c",
       "target": "enable_json_logging install_collector_sidecar search_across_sources",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-ops-033",
-      "query": "q_404bccb6_0 q_becd094d_1",
+      "query": "opaque472bf98787c5 opaque4dd6287429e5",
       "target": "enable_json_logging install_collector_sidecar search_across_sources",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-int-034",
-      "query": "q_86b5dc41_0 q_47ffa243_1 q_ac2a1dd9_2 q_0fbfed84_3",
+      "query": "opaque9bdd1e9bcdf5 opaqued60ec10b631d opaque88f8ae4beffc opaque5730b2d86eae",
       "target": "parse_workflow_json map_nodes_to_kinds map_connections_to_edges roundtrip_validate",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-int-034",
-      "query": "q_86b5dc41_0 q_47ffa243_1 q_ac2a1dd9_2",
+      "query": "opaque9bdd1e9bcdf5 opaqued60ec10b631d opaque88f8ae4beffc",
       "target": "parse_workflow_json map_nodes_to_kinds map_connections_to_edges roundtrip_validate",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-int-035",
-      "query": "q_0421fb80_0 q_6b115fff_1 q_404e36dc_2",
+      "query": "opaque9dd90f1579aa opaque37e904140118 opaque6c91f7d2eb10",
       "target": "bump_manifest_version publish_with_backoff verify_listing",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-int-035",
-      "query": "q_0421fb80_0 q_6b115fff_1",
+      "query": "opaque9dd90f1579aa opaque37e904140118",
       "target": "bump_manifest_version publish_with_backoff verify_listing",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-int-036",
-      "query": "q_ff801c80_0 q_a8e252d9_1 q_10bcde93_2",
+      "query": "opaque7f31da7e3abc opaque5ee8dbad8770 opaquea6e279ff5aa9",
       "target": "enable_dual_write_flag wrap_state_set_hook consistency_probe",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-int-036",
-      "query": "q_ff801c80_0 q_a8e252d9_1",
+      "query": "opaque7f31da7e3abc opaque5ee8dbad8770",
       "target": "enable_dual_write_flag wrap_state_set_hook consistency_probe",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-sec-037",
-      "query": "q_ccaa2d08_0 q_b2f8f592_1 q_deb4cf4c_2 q_34344bbe_3",
+      "query": "opaque318427c78fb3 opaque9ffc27477e96 opaque0f21d89ba5af opaque4731e06b8941",
       "target": "cargo_deny_check vulnerabilities_found upgrade_critical_crates report_clean",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-sec-037",
-      "query": "q_ccaa2d08_0 q_b2f8f592_1 q_deb4cf4c_2",
+      "query": "opaque318427c78fb3 opaque9ffc27477e96 opaque0f21d89ba5af",
       "target": "cargo_deny_check vulnerabilities_found upgrade_critical_crates report_clean",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-sec-038",
-      "query": "q_76aad68c_0 q_1ff32c44_1 q_f59bab96_2",
+      "query": "opaqued30abc0b33a8 opaque12d3f9f63faf opaquedad85227f91b",
       "target": "inventory_unwraps propagate_with_thiserror unwrap_free_check",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-sec-038",
-      "query": "q_76aad68c_0 q_1ff32c44_1",
+      "query": "opaqued30abc0b33a8 opaque12d3f9f63faf",
       "target": "inventory_unwraps propagate_with_thiserror unwrap_free_check",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-webui-039",
-      "query": "q_6988aec0_0 q_31e46d01_1 q_dda62a29_2",
+      "query": "opaque1b672f336762 opaque5e563eb601b9 opaque9d831b4aa18d",
       "target": "subscribe_execution_events render_fuel_chart_htmx e2e_chart_populates",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-webui-039",
-      "query": "q_6988aec0_0 q_31e46d01_1",
+      "query": "opaque1b672f336762 opaque5e563eb601b9",
       "target": "subscribe_execution_events render_fuel_chart_htmx e2e_chart_populates",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-release-040",
-      "query": "q_71db15b4_0 q_71842813_1 q_8ac38a19_2 q_029ee77d_3 q_0cd989e0_4",
+      "query": "opaqueb1856c94793d opaque355f5935d046 opaque06b40f40ce7a opaque7eb19e1f5439 opaquecf69805191fb",
       "target": "aggregate_changelog bump_workspace_versions build_release_binaries tag_and_push upload_artifacts",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-release-040",
-      "query": "q_71db15b4_0 q_71842813_1 q_8ac38a19_2",
+      "query": "opaqueb1856c94793d opaque355f5935d046 opaque06b40f40ce7a",
       "target": "aggregate_changelog bump_workspace_versions build_release_binaries tag_and_push upload_artifacts",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-an-041",
-      "query": "q_2dc1b63b_0 q_7cc144ff_1 q_81056dc2_2 q_c880cf61_3 q_e9929974_4",
+      "query": "opaquecaef98ace675 opaqueb0ee8c8f62cf opaque8259440e1681 opaque00e8d5620d4b opaque2ec505e5f883",
       "target": "dump_recent_queries inspect_embedding_provider using_dummy_embeddings conclude_hash_vectors_no_semantics investigate_other_factors",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-an-041",
-      "query": "q_2dc1b63b_0 q_7cc144ff_1 q_81056dc2_2",
+      "query": "opaquecaef98ace675 opaqueb0ee8c8f62cf opaque8259440e1681",
       "target": "dump_recent_queries inspect_embedding_provider using_dummy_embeddings conclude_hash_vectors_no_semantics investigate_other_factors",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-an-042",
-      "query": "q_4615dc09_0 q_52ac403f_1 q_93ae2eb3_2 q_0a92fd4e_3",
+      "query": "opaque0d08d117bf95 opaque23d72bf5b41b opaquedeeeaf28526c opaque135dd44119aa",
       "target": "prepare_query_ground_truth_pairs recall_jaccard_path recall_dummy_vector_path emit_precision_recall_table",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-an-042",
-      "query": "q_4615dc09_0 q_52ac403f_1 q_93ae2eb3_2",
+      "query": "opaque0d08d117bf95 opaque23d72bf5b41b opaquedeeeaf28526c",
       "target": "prepare_query_ground_truth_pairs recall_jaccard_path recall_dummy_vector_path emit_precision_recall_table",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-an-043",
-      "query": "q_23c06e27_0 q_53f48220_1 q_291abb9d_2",
+      "query": "opaque2e0ced17a4db opaque71e834adb1e7 opaque31040e334b79",
       "target": "export_all_traces group_by_node_count_fuel_avg render_top_ten_table",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-an-043",
-      "query": "q_23c06e27_0 q_53f48220_1",
+      "query": "opaque2e0ced17a4db opaque71e834adb1e7",
       "target": "export_all_traces group_by_node_count_fuel_avg render_top_ten_table",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-an-044",
-      "query": "q_3eb3d683_0 q_c136360a_1 q_0954ae26_2",
+      "query": "opaquecd163d2249e7 opaque37738cc04205 opaque50d0fb0bfc66",
       "target": "enable_span_export run_single_goal annotate_stage_boundaries",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-an-044",
-      "query": "q_3eb3d683_0 q_c136360a_1",
+      "query": "opaquecd163d2249e7 opaque37738cc04205",
       "target": "enable_span_export run_single_goal annotate_stage_boundaries",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-syn-045",
-      "query": "q_a4dd5b89_0 q_6a45041a_1 q_a721e88b_2",
+      "query": "opaque2feda1a55e7f opaque96790d2048d6 opaque0413bb69e6b9",
       "target": "collect_evidence_overlap_stats write_adr_markdown adr_template_conformance",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-syn-045",
-      "query": "q_a4dd5b89_0 q_6a45041a_1",
+      "query": "opaque2feda1a55e7f opaque96790d2048d6",
       "target": "collect_evidence_overlap_stats write_adr_markdown adr_template_conformance",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-syn-046",
-      "query": "q_be412680_0 q_cf3955bf_1 q_3bd0951b_2",
+      "query": "opaque550d50bda025 opaque820366503df2 opaque784cd86fe562",
       "target": "pull_week_traces compute_health_metrics post_summary_to_channel",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-syn-046",
-      "query": "q_be412680_0 q_cf3955bf_1",
+      "query": "opaque550d50bda025 opaque820366503df2",
       "target": "pull_week_traces compute_health_metrics post_summary_to_channel",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-plan-047",
-      "query": "q_af3e2762_0 q_7efba279_1 q_1ede672d_2 q_c3a38a9b_3 q_ffc95d19_4",
+      "query": "opaquebb8bbf8f9fbc opaquec8f722db264f opaque776b24eb52ff opaque732e91e437b8 opaque62e10f78b566",
       "target": "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-plan-047",
-      "query": "q_af3e2762_0 q_7efba279_1 q_1ede672d_2",
+      "query": "opaquebb8bbf8f9fbc opaquec8f722db264f opaque776b24eb52ff",
       "target": "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-plan-048",
-      "query": "q_246e9a3b_0 q_beacbfa1_1 q_9f797c24_2",
+      "query": "opaque11498517e4ed opaque02f820146b8a opaque8c5fbd0a1035",
       "target": "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-plan-048",
-      "query": "q_246e9a3b_0 q_beacbfa1_1",
+      "query": "opaque11498517e4ed opaque02f820146b8a",
       "target": "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-auto-049",
-      "query": "q_57bb2f8d_0 q_ebf783fc_1 q_815e786f_2 q_03b71cca_3 q_74be3db1_4 q_0da4bc97_5 q_3a25152e_6",
+      "query": "opaqued03138547908 opaque59712d63f7cd opaque347c64af9bad opaque9ee6b9dcf01a opaque92920dd52e7b opaque26340fe6b856 opaquea339fd8b1ce7",
       "target": "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-auto-049",
-      "query": "q_57bb2f8d_0 q_ebf783fc_1 q_815e786f_2 q_03b71cca_3 q_74be3db1_4",
+      "query": "opaqued03138547908 opaque59712d63f7cd opaque347c64af9bad opaque9ee6b9dcf01a opaque92920dd52e7b",
       "target": "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
       "split": "partial_subgraph",
       "kind": "shared_subgraph_renamed"
     },
     {
       "id": "iso-gs-auto-050",
-      "query": "q_c76c007b_0 q_0d9dd62f_1 q_3bbb6618_2 q_94765a79_3 q_a750cbc3_4",
+      "query": "opaquec2a238d8bab7 opaqueda16e5736feb opaquedab08738ddd6 opaquee236141ce3c5 opaquefe72d5ee798f",
       "target": "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note",
       "split": "renamed_iso",
       "kind": "isomorphic_renamed"
     },
     {
       "id": "partial-gs-auto-050",
-      "query": "q_c76c007b_0 q_0d9dd62f_1 q_3bbb6618_2",
+      "query": "opaquec2a238d8bab7 opaqueda16e5736feb opaquedab08738ddd6",
       "target": "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note",
       "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-00",
+      "query": "opaqueaae2c672b3fb opaque6e35ec84c149 opaque06ea7699bd9b opaque5d32b176c1b3 opaquea3bd1ce9c94e opaque384bba6dcce9 opaque84b3b2e6a567 opaque211b09998b5e opaque73c88735163a opaque9f605563f17c opaque3bad72f21595 opaque3cb09c5eb339 opaquedb55ac8684c3 opaquee2c243a3347a",
+      "target": "syn_00_00_scanner syn_00_01_resource syn_00_02_scanner syn_00_03_evaluator syn_00_04_evaluator syn_00_05_checkpoint syn_00_06_scanner syn_00_07_resource syn_00_08_checkpoint syn_00_09_action syn_00_10_evaluator syn_00_11_checkpoint syn_00_12_scanner syn_00_13_checkpoint",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-00",
+      "query": "opaquef52ef15d228e opaquec684af3928cb opaqueecd60c4a8871 opaque7c6429d42396 opaque0cbaa1a1f501 opaque885ef2fa7bde opaque781182a35c4c opaque49dfbdfac4a0 opaque4bdc31cc2b0e",
+      "target": "syn_00_00_scanner syn_00_01_resource syn_00_02_scanner syn_00_03_evaluator syn_00_04_evaluator syn_00_05_checkpoint syn_00_06_scanner syn_00_07_resource syn_00_08_checkpoint syn_00_09_action syn_00_10_evaluator syn_00_11_checkpoint syn_00_12_scanner syn_00_13_checkpoint",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-01",
+      "query": "opaque21b893931c40 opaquec9b82dfeadc2 opaque238012d0f0d3 opaqued08549b0c8c1 opaquee86df2fe9626 opaque5cd4b47266f4 opaque14095fff388c opaquef21ccbd9d9fd opaque473453b13b09 opaque52dfb274faae opaque3270fa01adce opaquef3215e7f9bca opaquefc792d87e0ae opaquef1f1bfb657e7 opaque5f4d6ea50538 opaque6060c38b9d21 opaque98720494689a opaque3ce3e7dc138e opaque133e138eb3ac opaque43d28321cbf3 opaque8e51ee6bf6e4",
+      "target": "syn_01_00_action syn_01_01_resource syn_01_02_resource syn_01_03_evaluator syn_01_04_resource syn_01_05_resource syn_01_06_resource syn_01_07_evaluator syn_01_08_resource syn_01_09_evaluator syn_01_10_resource syn_01_11_resource syn_01_12_evaluator syn_01_13_evaluator syn_01_14_scanner syn_01_15_scanner syn_01_16_checkpoint syn_01_17_scanner syn_01_18_checkpoint syn_01_19_scanner syn_01_20_evaluator",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-01",
+      "query": "opaqueb93d6805a6f8 opaque83cc752315ca opaquea084ef44d48c opaque354bd5e8be5b opaquecc0c78677ef8 opaque1c0aab837fc5 opaqueb158fbfb1e81 opaque83f537d7dfc1 opaqueb1458402c290 opaque70c2ff688d4a opaque3c210c294d2a opaque9cbdce64b2c2 opaque587f30c254fc",
+      "target": "syn_01_00_action syn_01_01_resource syn_01_02_resource syn_01_03_evaluator syn_01_04_resource syn_01_05_resource syn_01_06_resource syn_01_07_evaluator syn_01_08_resource syn_01_09_evaluator syn_01_10_resource syn_01_11_resource syn_01_12_evaluator syn_01_13_evaluator syn_01_14_scanner syn_01_15_scanner syn_01_16_checkpoint syn_01_17_scanner syn_01_18_checkpoint syn_01_19_scanner syn_01_20_evaluator",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-02",
+      "query": "opaque6be076574224 opaqueffbba34b711f opaque92244f198137 opaque2444457a7cfb opaque2c3d521c65c2 opaque13999ec877ca opaque49021f41cf34 opaque0e5e2916574d opaque7d8ecb2ab096 opaque49eddce070bd opaquef42ca6339e3e opaque9b8584ac02b5 opaque3487fcff0692 opaque234efa887888 opaquefec6ab2b1cd6 opaque81692c954742 opaque23e84a134433 opaque2e97da780e99 opaque027d086e1e88 opaque6ff2c0e854df opaquebc625fcf45d0 opaque9acde80fca77 opaque676e9fef3f75 opaque2fc7207fd6d4 opaque6f37ce82e4c3 opaque93987a8af783 opaqueef1e15a8439c opaquefa6bfe1aedf8",
+      "target": "syn_02_00_resource syn_02_01_resource syn_02_02_checkpoint syn_02_03_scanner syn_02_04_checkpoint syn_02_05_resource syn_02_06_action syn_02_07_checkpoint syn_02_08_action syn_02_09_checkpoint syn_02_10_evaluator syn_02_11_checkpoint syn_02_12_checkpoint syn_02_13_checkpoint syn_02_14_checkpoint syn_02_15_scanner syn_02_16_action syn_02_17_resource syn_02_18_checkpoint syn_02_19_action syn_02_20_action syn_02_21_scanner syn_02_22_scanner syn_02_23_action syn_02_24_checkpoint syn_02_25_action syn_02_26_evaluator syn_02_27_evaluator",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-02",
+      "query": "opaquef5a379b34e06 opaque8828e5f3644d opaque76e6c6a84e21 opaquee41a3ffeb8c6 opaque5b9e29d555c3 opaque03988137d1d4 opaque541dec9a5bc4 opaqueed53ccd08273 opaqueea9836988caa opaquefe8ed184a253 opaque04be17b277a2 opaquea08676fcd897 opaque8e7c5b17fd83 opaque780ac9e0c144 opaque1991add4319a opaquec583651ea97e opaqueaa994020b1d1",
+      "target": "syn_02_00_resource syn_02_01_resource syn_02_02_checkpoint syn_02_03_scanner syn_02_04_checkpoint syn_02_05_resource syn_02_06_action syn_02_07_checkpoint syn_02_08_action syn_02_09_checkpoint syn_02_10_evaluator syn_02_11_checkpoint syn_02_12_checkpoint syn_02_13_checkpoint syn_02_14_checkpoint syn_02_15_scanner syn_02_16_action syn_02_17_resource syn_02_18_checkpoint syn_02_19_action syn_02_20_action syn_02_21_scanner syn_02_22_scanner syn_02_23_action syn_02_24_checkpoint syn_02_25_action syn_02_26_evaluator syn_02_27_evaluator",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-03",
+      "query": "opaque41afa67e64a5 opaque89941a91ea30 opaque82a0a6c63383 opaquea45d5518e9fd opaquef5de28795515 opaque276d014b086c opaqueed3663634d20 opaquea681c8f20e8c opaque1df775cdf3be opaque1bd60b0748fb opaque5030ed5d8189 opaque39905152f9c5 opaqued0ba244cc75b opaque8e85b8987c78 opaque7caa4168d3c4 opaquec5ac136a2daa opaquebfe263e50198 opaque875b0158dc6b opaque0cc45dfca39d opaque3cceedf332c7 opaqued040c69fde59 opaqueb80d5bcc9252 opaque99505c85ccde opaquefcd16127a29a opaque3092aba0ce35 opaque4b20d0a8b352 opaque157229ebab7e opaqueaf5710881c9f opaque4de4e8a23219 opaquebe58bc42dbc3 opaquebd9d6bdabd81 opaqueeb8576fd7368 opaquec0e5bd09e720 opaquee3ff050e938f opaque5b3c6ceeadf9",
+      "target": "syn_03_00_action syn_03_01_resource syn_03_02_checkpoint syn_03_03_action syn_03_04_scanner syn_03_05_checkpoint syn_03_06_resource syn_03_07_checkpoint syn_03_08_evaluator syn_03_09_resource syn_03_10_evaluator syn_03_11_resource syn_03_12_evaluator syn_03_13_scanner syn_03_14_scanner syn_03_15_evaluator syn_03_16_action syn_03_17_resource syn_03_18_checkpoint syn_03_19_checkpoint syn_03_20_action syn_03_21_scanner syn_03_22_scanner syn_03_23_scanner syn_03_24_evaluator syn_03_25_scanner syn_03_26_resource syn_03_27_scanner syn_03_28_action syn_03_29_evaluator syn_03_30_resource syn_03_31_resource syn_03_32_action syn_03_33_action syn_03_34_action",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-03",
+      "query": "opaque3d66890259e2 opaque42fb6d9ee9c0 opaque30084ccca6c0 opaque03452c358452 opaque41c42d177c37 opaque8d381806c5ae opaquedd5f04200f62 opaquec348a17944c1 opaque4e2136a2fdc4 opaque93ab4d092eb4 opaque6ae9921b5517 opaquee1e671bbd92e opaqueb6636c969c3a opaque6aaa8d424f15 opaque78af8d9a2635 opaque1d8beab6624b opaquecaf089b7e4ea opaquecf9492c63d4f opaque57440fe61f28 opaque5894be9d5471 opaquea038bf480b6a",
+      "target": "syn_03_00_action syn_03_01_resource syn_03_02_checkpoint syn_03_03_action syn_03_04_scanner syn_03_05_checkpoint syn_03_06_resource syn_03_07_checkpoint syn_03_08_evaluator syn_03_09_resource syn_03_10_evaluator syn_03_11_resource syn_03_12_evaluator syn_03_13_scanner syn_03_14_scanner syn_03_15_evaluator syn_03_16_action syn_03_17_resource syn_03_18_checkpoint syn_03_19_checkpoint syn_03_20_action syn_03_21_scanner syn_03_22_scanner syn_03_23_scanner syn_03_24_evaluator syn_03_25_scanner syn_03_26_resource syn_03_27_scanner syn_03_28_action syn_03_29_evaluator syn_03_30_resource syn_03_31_resource syn_03_32_action syn_03_33_action syn_03_34_action",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-04",
+      "query": "opaque5d518f10c4ae opaque576b3bf794ab opaquea7ca2a5e10b8 opaque7178bf1e5727 opaque4952766a0e0e opaqueed1a9a7ba8fb opaque7a13bea111f9 opaquee1c8f4e15a63 opaqueaa6fb64ccb67 opaquef2d50dc06e6c opaque363bc9aa55c8 opaqueff00304b93ae opaquef7d51251f2ef opaque09a3dcbacd70 opaque9a11840c2ca9 opaque8bbd1f35438e opaque95ee36c1d12b opaqueb6f0b8b63ec9",
+      "target": "syn_04_00_resource syn_04_01_evaluator syn_04_02_action syn_04_03_evaluator syn_04_04_action syn_04_05_action syn_04_06_scanner syn_04_07_evaluator syn_04_08_scanner syn_04_09_resource syn_04_10_resource syn_04_11_action syn_04_12_scanner syn_04_13_action syn_04_14_resource syn_04_15_evaluator syn_04_16_resource syn_04_17_checkpoint",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-04",
+      "query": "opaque9b332ddea016 opaque016183601ccc opaque3d06d691ab4a opaquef58994a43848 opaque43135e173e58 opaque2d8d0db5bffb opaqueae3ab73c438c opaque630e8fc88f9b opaque5c783a03c16a opaque6c6e1e5228db opaque3f929feef8e7",
+      "target": "syn_04_00_resource syn_04_01_evaluator syn_04_02_action syn_04_03_evaluator syn_04_04_action syn_04_05_action syn_04_06_scanner syn_04_07_evaluator syn_04_08_scanner syn_04_09_resource syn_04_10_resource syn_04_11_action syn_04_12_scanner syn_04_13_action syn_04_14_resource syn_04_15_evaluator syn_04_16_resource syn_04_17_checkpoint",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-05",
+      "query": "opaque9d1bc1cf316a opaque10a5d3aba48a opaque92d553b37402 opaque99393d980e4e opaque92a7211bbc17 opaque1fc4ad0c6b28 opaqued551d488a8d0 opaqued9d2374ced51 opaqueeaff0f04f49f opaque2d7eb6d98f85 opaqueef13ce3e9e44 opaqued429040db5f8 opaque79cb175bce64 opaque78f5de21aaa6 opaquefc722928a51d opaque88bc73b68c1a opaquedd1a0dd83ac8 opaque39d64142b7c7 opaque48dfab974123 opaqueaf293a4834df opaque07d34129855a opaquea250d5874a7c opaqueb23eeac1dbbf opaque9f5e5a177d77 opaque87cbd9694159",
+      "target": "syn_05_00_scanner syn_05_01_evaluator syn_05_02_evaluator syn_05_03_action syn_05_04_checkpoint syn_05_05_evaluator syn_05_06_evaluator syn_05_07_evaluator syn_05_08_action syn_05_09_resource syn_05_10_action syn_05_11_scanner syn_05_12_evaluator syn_05_13_checkpoint syn_05_14_action syn_05_15_evaluator syn_05_16_scanner syn_05_17_resource syn_05_18_resource syn_05_19_scanner syn_05_20_checkpoint syn_05_21_resource syn_05_22_action syn_05_23_action syn_05_24_resource",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-05",
+      "query": "opaque1a30733641d5 opaque74d0ae799215 opaque1296ef7e74a3 opaqueee358541bd72 opaque12d41ee083d2 opaque2fca4324e64a opaque105c09f7c30a opaque56fc3a8a5d6a opaque0cbb502f07ba opaque46334387defe opaque0cb805acb14f opaquebb64836bdf7c opaqueb283711f85d4 opaquec889b31dfed6 opaquebc294f1ca309",
+      "target": "syn_05_00_scanner syn_05_01_evaluator syn_05_02_evaluator syn_05_03_action syn_05_04_checkpoint syn_05_05_evaluator syn_05_06_evaluator syn_05_07_evaluator syn_05_08_action syn_05_09_resource syn_05_10_action syn_05_11_scanner syn_05_12_evaluator syn_05_13_checkpoint syn_05_14_action syn_05_15_evaluator syn_05_16_scanner syn_05_17_resource syn_05_18_resource syn_05_19_scanner syn_05_20_checkpoint syn_05_21_resource syn_05_22_action syn_05_23_action syn_05_24_resource",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-06",
+      "query": "opaque4d6d805958e2 opaque2e188258dff6 opaque02cd0c800126 opaque620d46cc28e1 opaque8d6296688536 opaque543b49175dee opaque2e68f9138d46 opaqueea2f6789aaa7 opaque26900cb5d7a8 opaque320ea758db8e opaque5b88bd6108c8 opaque801df67bb484 opaque7f0371450dcd opaquece14ebf50acc opaquee016a526f495 opaquee6a749d664f7 opaquee310cf61d550 opaque1720b6b45c26 opaque0ec2bf591836 opaquebc5bf5ad24c0 opaque3c6cae49f45b opaque0dd242610ccf opaquef744c7cfeeb6 opaquea061780254eb opaqueb8b8c1086f4d opaque5449c1933148 opaque69e0807d0b0f opaque86fbedc1d8ae opaque12efd812aad9 opaquec90bd58535f5 opaquebe3e39613f67 opaqueb82ed81e706f",
+      "target": "syn_06_00_evaluator syn_06_01_resource syn_06_02_evaluator syn_06_03_action syn_06_04_scanner syn_06_05_checkpoint syn_06_06_checkpoint syn_06_07_resource syn_06_08_checkpoint syn_06_09_resource syn_06_10_evaluator syn_06_11_evaluator syn_06_12_scanner syn_06_13_scanner syn_06_14_evaluator syn_06_15_action syn_06_16_scanner syn_06_17_action syn_06_18_checkpoint syn_06_19_action syn_06_20_checkpoint syn_06_21_scanner syn_06_22_checkpoint syn_06_23_evaluator syn_06_24_scanner syn_06_25_checkpoint syn_06_26_action syn_06_27_scanner syn_06_28_action syn_06_29_action syn_06_30_action syn_06_31_action",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-06",
+      "query": "opaque713da33b771d opaquec3a8752d7fd2 opaque76680b22c1da opaqueef479f54e775 opaqueabe20083707d opaque8b3deeecc71e opaquebd4b2418f247 opaquec2d1704b3078 opaque12a2e38a4750 opaque38b3a03e8afb opaque129da4d67f57 opaque0dfcc53a0a19 opaqueb017c13f5abf opaque751e38e58d09 opaqueab7d85ae843a opaque75aa091dcadd opaquecedf4f3382ff opaque02e6d14c762d opaquee3c8a887f0a6 opaqued07af1af8c60",
+      "target": "syn_06_00_evaluator syn_06_01_resource syn_06_02_evaluator syn_06_03_action syn_06_04_scanner syn_06_05_checkpoint syn_06_06_checkpoint syn_06_07_resource syn_06_08_checkpoint syn_06_09_resource syn_06_10_evaluator syn_06_11_evaluator syn_06_12_scanner syn_06_13_scanner syn_06_14_evaluator syn_06_15_action syn_06_16_scanner syn_06_17_action syn_06_18_checkpoint syn_06_19_action syn_06_20_checkpoint syn_06_21_scanner syn_06_22_checkpoint syn_06_23_evaluator syn_06_24_scanner syn_06_25_checkpoint syn_06_26_action syn_06_27_scanner syn_06_28_action syn_06_29_action syn_06_30_action syn_06_31_action",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-07",
+      "query": "opaque0d067c86350a opaque22b0932ab589 opaque9a87b2897675 opaque4a5f6efbf368 opaque2657f09b2231 opaque56b0e6b5d99e opaque8618a9159a1c opaque00679afd418b opaquead15a8e7f56e opaquef4949c90ef23 opaque9ace8aead591 opaque0526357040fc opaque7ef39d2f2c56 opaquef9c83bda89d8 opaqueb03da089ffd1",
+      "target": "syn_07_00_resource syn_07_01_action syn_07_02_action syn_07_03_evaluator syn_07_04_resource syn_07_05_scanner syn_07_06_scanner syn_07_07_checkpoint syn_07_08_resource syn_07_09_resource syn_07_10_checkpoint syn_07_11_resource syn_07_12_evaluator syn_07_13_resource syn_07_14_evaluator",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-07",
+      "query": "opaqueee40cfbe48fd opaquef4116d0a7051 opaquef6b99c3e80db opaquec25717a01766 opaque65d0c53107bd opaque7643fcb023fe opaquea69a217473cb opaque548b73fc5a36 opaque20c3783fd73c",
+      "target": "syn_07_00_resource syn_07_01_action syn_07_02_action syn_07_03_evaluator syn_07_04_resource syn_07_05_scanner syn_07_06_scanner syn_07_07_checkpoint syn_07_08_resource syn_07_09_resource syn_07_10_checkpoint syn_07_11_resource syn_07_12_evaluator syn_07_13_resource syn_07_14_evaluator",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-08",
+      "query": "opaquefbec87023638 opaquee295559c13f1 opaque790df2bc5b18 opaque079c2fc76eff opaque76e9ea11a969 opaque55fc03442bc3 opaque910b2eeabb44 opaque041625c0076e opaquef294696719e7 opaqued80299b5708a opaque8e993957f5e6 opaque8659af2caef5 opaquefed691946247 opaquead747257a786 opaquec78bfbc9c54c opaque6effc8612c3a opaque87d1cba7b70c opaque599191584081 opaquee756fe2ef277 opaque64474d7d48b8 opaquec6b89d2d4155 opaque3904ab44299f",
+      "target": "syn_08_00_resource syn_08_01_resource syn_08_02_scanner syn_08_03_action syn_08_04_resource syn_08_05_checkpoint syn_08_06_scanner syn_08_07_resource syn_08_08_resource syn_08_09_action syn_08_10_evaluator syn_08_11_resource syn_08_12_checkpoint syn_08_13_resource syn_08_14_evaluator syn_08_15_evaluator syn_08_16_scanner syn_08_17_action syn_08_18_resource syn_08_19_checkpoint syn_08_20_checkpoint syn_08_21_resource",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-08",
+      "query": "opaque0dfef95a7fdc opaque10f5b615bb2d opaqueab75c79ae3a9 opaque01d600c4a284 opaque7597c41cc751 opaqueba3998d82431 opaquea74bf1ab1ec2 opaque7b86c34391ef opaquef3f1d5ea6674 opaque08763bef99bf opaquee3bdc91ff9c0 opaque4558f04019e9 opaquebee4df116014 opaquef2f9e55b6417",
+      "target": "syn_08_00_resource syn_08_01_resource syn_08_02_scanner syn_08_03_action syn_08_04_resource syn_08_05_checkpoint syn_08_06_scanner syn_08_07_resource syn_08_08_resource syn_08_09_action syn_08_10_evaluator syn_08_11_resource syn_08_12_checkpoint syn_08_13_resource syn_08_14_evaluator syn_08_15_evaluator syn_08_16_scanner syn_08_17_action syn_08_18_resource syn_08_19_checkpoint syn_08_20_checkpoint syn_08_21_resource",
+      "split": "synthetic_partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "syn-iso-syn-09",
+      "query": "opaqued1a97e1c2f4e opaque124fcb49f1bf opaque997042775ff0 opaque22853ec097ca opaque61f65346ab5b opaque5a72acc7db0a opaque14271f51c301 opaquec39bfc2657ba opaque728305e3d493 opaque2ef300ce0ac3 opaque984cb0c60231 opaque158e5cb4f181 opaque9795c48dc3d3 opaquedee9138c13eb opaque56f580ad4478 opaque375886c0fe9e opaquedcd80533fc63 opaque59a015cf7fa1 opaqueee96c5149082 opaque65ea8139e27b opaque7b34f43f7362 opaque1e598f3bec5a opaquecdc7920ff304 opaque5b65a078fb81 opaquef104b996b0a2 opaque140a58c68777 opaqueda069a4c7088 opaqueb44fd2332535 opaque9518eb80027b",
+      "target": "syn_09_00_resource syn_09_01_checkpoint syn_09_02_action syn_09_03_scanner syn_09_04_scanner syn_09_05_resource syn_09_06_scanner syn_09_07_checkpoint syn_09_08_action syn_09_09_action syn_09_10_action syn_09_11_checkpoint syn_09_12_evaluator syn_09_13_scanner syn_09_14_checkpoint syn_09_15_checkpoint syn_09_16_evaluator syn_09_17_scanner syn_09_18_resource syn_09_19_scanner syn_09_20_evaluator syn_09_21_evaluator syn_09_22_evaluator syn_09_23_scanner syn_09_24_evaluator syn_09_25_checkpoint syn_09_26_scanner syn_09_27_action syn_09_28_evaluator",
+      "split": "synthetic_renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "syn-partial-syn-09",
+      "query": "opaque3124e76d5c24 opaque7ea2d86a86f1 opaque5b058b92d95e opaquebad8c8c1a580 opaqueb2265b731e06 opaque448a13e0fca2 opaque743bc093cd30 opaque2ff1b5527fa5 opaqueed20102f40bd opaque31090051a17c opaquebbcd2cfdbf4f opaquec6852bb0930a opaqueba756517e0c8 opaque38b79b886d9e opaque3ae6e44e8488 opaquefa09ec986769 opaque6afb66c93cbf opaque3d086c738fd5",
+      "target": "syn_09_00_resource syn_09_01_checkpoint syn_09_02_action syn_09_03_scanner syn_09_04_scanner syn_09_05_resource syn_09_06_scanner syn_09_07_checkpoint syn_09_08_action syn_09_09_action syn_09_10_action syn_09_11_checkpoint syn_09_12_evaluator syn_09_13_scanner syn_09_14_checkpoint syn_09_15_checkpoint syn_09_16_evaluator syn_09_17_scanner syn_09_18_resource syn_09_19_scanner syn_09_20_evaluator syn_09_21_evaluator syn_09_22_evaluator syn_09_23_scanner syn_09_24_evaluator syn_09_25_checkpoint syn_09_26_scanner syn_09_27_action syn_09_28_evaluator",
+      "split": "synthetic_partial_subgraph",
       "kind": "shared_subgraph_renamed"
     }
   ]

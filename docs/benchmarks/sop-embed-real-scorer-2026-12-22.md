@@ -1,6 +1,6 @@
 # Real Embedding Scorer Probes (ADR-022 P3, local fastembed)
 
-- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）；2026-12-22T00:15:21Z（held-out 合成 DAG 与结构相似度探针）
+- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）；2026-12-22T00:15:21Z（held-out 合成 DAG 与结构相似度探针）；2026-12-22T00:43:07Z（结构探针难负样本 / tool 匿名化 / 重复节点类型合成 DAG 补充）
 - base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）、faaa9145（生产路径 A/B）
 - branch: master
 - 运行环境：Python 3.11.18, `fastembed==0.10.0`, `onnxruntime==1.32.0`, `numpy==2.4.6`
@@ -123,26 +123,78 @@
   离线 cosine 逐项一致（bge 0.7969/0.5531，MiniLM 0.9062/0.7263），生产
   `lexical_fallback` 为 0.2344/0.1070。
 
-### 7. Structural similarity probes (golden-derived renamed/partial DAGs)
+### 7. Structural similarity probes (golden-derived + synthetic repeated types)
 
 - 新增 `evals/structural_dag_similarity_gen.py` + `evals/structural_dag_similarity_eval.py`，
   从 50 个 golden SOP 夹具派生：
   - `renamed_iso`（n=50）：完整节点/kind/边不变，所有节点名替换为不透明 ID；
   - `partial_subgraph`（n=47，仅 ≥3 节点的用例）：约 60% 节点的确定性 BFS
     诱导子图，同样使用不透明节点名，测试共享子图匹配。
-- 离线结构特征 scorer（节点 kind/tool token、边 token、in/out-degree 组合，
-  相似度公式与生产词法回退同形：`0.6×containment + 0.4×Jaccard`）在
-  `kind_only` / `kind_edges` / `kind_edges_degree` 三种特征集上均为
-  hit@5=1.0000、top1=1.0000、mAP@5=1.0000；golden 夹具的 tool/kind 多重集合
-  本就区分度很高，结构特征在此探针上没有区分度损失。
-- 对照：只依赖节点名称的真实 embedding（目录文本=原始 golden 节点名拼接，
-  查询文本=不透明改写名拼接）接近随机：
-  - `renamed_iso`：bge 0.1400/0.0700，MiniLM 0.1000/0.0467；
-  - `partial_subgraph`：bge 0.1277/0.1011，MiniLM 0.0851/0.0404；
-  - 生产 `VectorExperienceBank` 路径 vector 结果与离线一致，`token_overlap`
-    与生产 `lexical_fallback` 均为 0.0000/0.0000（查询名与目录名无词法交集）。
-- 该探针刻意剥离节点名的语义信号，只证明结构特征是名称语义之外的必要补充
-  信号；离线结构 scorer 尚未接入生产，也不是真实 DAG/任务级成功证据。
+- 扩展结构探针：
+  - golden 难负样本目录（200 个候选 = 50 基础 + 150 近邻干扰项）：
+    `mut_tool`（改一个节点 kind 字段）、`mut_edge`（删一条边）、
+    `supergraph`（保留完整子图并加一个叶子）；
+  - tool 匿名化特征族 `anon_*`：剥离 tool_id / command / branch label，
+    只保留节点类型、边拓扑与度数特征；
+  - 合成重复节点类型 DAG（10 个 14-37 节点图 + 30 个干扰项，20 条查询）；
+    合成图使用确定性生成、节点 ID 无碰撞，不是直接读取含重复 hash 的
+    `ground_truth_42.json` 拓扑。
+- 离线结构特征 scorer 相似度公式与生产词法回退同形：
+  `0.6×containment + 0.4×Jaccard`。以下为 `hit@5 / top1 / mAP@5`：
+
+Golden base catalog（50）:
+
+| split | scorer | hit@5 | top1 | mAP@5 | AUC | margin |
+|---|---|---:|---:|---:|---:|---:|
+| renamed_iso | kind_only | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.9814 |
+| renamed_iso | kind_edges | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.9898 |
+| renamed_iso | kind_edges_degree | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.9912 |
+| renamed_iso | anon_kind_only | 0.7800 | 0.3200 | 0.4870 | 0.9498 | +0.0421 |
+| renamed_iso | anon_kind_edges | 0.8200 | 0.4000 | 0.5553 | 0.9576 | +0.0621 |
+| partial_subgraph | kind_edges | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.8310 |
+| partial_subgraph | anon_kind_edges | 0.3617 | 0.1489 | 0.2248 | 0.8276 | -0.0879 |
+
+Golden hard catalog（200，含近邻干扰项）:
+
+| split | scorer | hit@5 | top1 | mAP@5 | AUC | margin |
+|---|---|---:|---:|---:|---:|---:|
+| renamed_iso | kind_edges | 1.0000 | 1.0000 | 1.0000 | 0.9999 | +0.0985 |
+| renamed_iso | kind_edges_degree | 1.0000 | 1.0000 | 1.0000 | 0.9999 | +0.2087 |
+| renamed_iso | anon_kind_edges | 0.8200 | 0.4000 | 0.5553 | 0.9735 | 0.0000 |
+| partial_subgraph | kind_only | 1.0000 | 1.0000 | 1.0000 | 0.9975 | 0.0000 |
+| partial_subgraph | kind_edges | 1.0000 | 0.0213 | 0.5106 | 0.9950 | -0.0471 |
+| partial_subgraph | kind_edges_degree | 1.0000 | 0.0213 | 0.5106 | 0.9950 | -0.1521 |
+| partial_subgraph | anon_kind_edges | 0.1915 | 0.0000 | 0.0610 | 0.8442 | -0.1081 |
+
+Synthetic repeated-type catalog（40，含近邻干扰项）:
+
+| split | scorer | hit@5 | top1 | mAP@5 | AUC | margin |
+|---|---|---:|---:|---:|---:|---:|
+| synthetic_renamed_iso | kind_only | 1.0000 | 0.0000 | 0.5000 | 0.9872 | 0.0000 |
+| synthetic_renamed_iso | kind_edges | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.0159 |
+| synthetic_renamed_iso | kind_edges_degree | 1.0000 | 1.0000 | 1.0000 | 1.0000 | +0.1411 |
+| synthetic_partial_subgraph | kind_only | 0.7000 | 0.0000 | 0.2417 | 0.9385 | -0.0123 |
+| synthetic_partial_subgraph | kind_edges | 1.0000 | 0.0000 | 0.4667 | 0.9718 | -0.0052 |
+
+- 对照：只依赖节点名称的真实 embedding（目录文本=60 个基础 DAG 原始节点名
+  拼接，查询文本=不透明改写名拼接；不含干扰项）接近随机（hit@5/mAP@5）：
+
+| split | token_overlap | bge-small-en-v1.5 | all-MiniLM-L6-v2 |
+|---|---:|---:|---:|
+| renamed_iso (n=50) | 0.1000 / 0.0457 | 0.0200 / 0.0100 | 0.1200 / 0.0370 |
+| partial_subgraph (n=47) | 0.1064 / 0.0486 | 0.0213 / 0.0106 | 0.1489 / 0.0535 |
+| synthetic_renamed_iso (n=10) | 0.0000 / 0.0000 | 0.4000 / 0.2083 | 0.5000 / 0.2917 |
+| synthetic_partial_subgraph (n=10) | 0.0000 / 0.0000 | 0.4000 / 0.2333 | 0.4000 / 0.2667 |
+
+- 生产 `VectorExperienceBank` 路径复核：vector 结果与离线 cosine 一致，
+  `lexical_fallback` 在四组上均为 0.0000/0.0000（查询名与目录名无词法交集）。
+- 探针结论：保留 tool/kind token 时结构 scorer 在 golden 上区分度很高；但
+  难负样本下 `partial_subgraph` 的 top1/mAP 显著下降（近子图候选因
+  containment/Jaccard 偏向更小图），tool 匿名化后 golden 同构 hit@5 降到
+  0.82、partial 降到 0.36；合成重复类型图上 `kind_edges` 比 `kind_only`
+  有明确增益（iso top1 0→1.0），但 partial top1 仍为 0。结构信号有效但
+  对部分子图/匿名 tool 的排序仍不稳，不能据此直接接入生产；也不是真实
+  DAG/任务级成功证据。
 
 ## Interpretation
 
@@ -161,9 +213,10 @@
 - 第 6 节合成的未见 DAG 上，两个真实 embedding 模型相对生产词法回退有大幅 lift
   （hit@5：0.7969 / 0.9062 vs 0.2344），但查询由生成器同义改写，仍非真实生产
   DAG/流量。
-- 第 7 节结构探针中，结构特征 scorer 在节点名被剥离后仍能稳定命中同构/共享子图
-  目标，而只依赖节点名的真实 embedding 接近随机；说明结构信号与名称语义互补，
-  但该探针基于 golden 夹具且结构 scorer 尚未接入生产。
+- 第 7 节结构探针中，结构特征 scorer 在 golden 基础/难负样本目录上仍明显优于
+  只依赖节点名的真实 embedding；但难负样本下 `partial_subgraph` 的 top1/mAP
+  下降、tool 匿名化后同构/部分子图检索也明显退化，说明结构信号有效但排序仍不
+  稳定，且该探针基于 golden/合成夹具且结构 scorer 尚未接入生产。
 - 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 与合成探针**上
   已补齐，且已验证接入真实经验库检索路径的选择质量；但 P3 仍不满足生产接入决策
   条件——缺少真实用户/任务流量、真实生产 held-out DAG、生产级结构相似度实现，
