@@ -68,6 +68,10 @@ name = "p3-shadow-check"
 path = "p3_shadow_check.rs"
 
 [[bin]]
+name = "p3-truth-check"
+path = "p3_truth_check.rs"
+
+[[bin]]
 name = "self-prog-demo"
 path = "self_prog_demo.rs"
 

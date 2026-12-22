@@ -142,6 +142,16 @@ dag_id}` 结构，额外强制：
 }
 ```
 
+完整字段草案的机器可读版本见
+[`adr022-p3-heldout-truth-schema.json`](./adr022-p3-heldout-truth-schema.json)
+（Draft 2020-12，未批准、未采集）。只读校验器
+`evals/p3_truth_check.rs`（`p3-truth-check --truth <file>`，
+`make p3-truth-schema-smoke`）先按 schema 拒绝缺失/额外字段与非法类型，再执行
+与 harness 相同的结构门禁：非空冻结元数据、唯一 catalog/DAG/query id、DAG
+节点必须属于 catalog 且查询 `target` 属于所引用 DAG、边端点不越界、无重复边
+且 DAG 无环。schema 与结构门禁不能替代 D1/D2 数据与隐私审批；合成/开发 truth
+不能通过 `provenance` 与结构门禁。
+
 - 冻结后文件只读并记录哈希；禁止用 held-out 结果调参。
 - 节点名如需脱敏，必须保持 catalog、queries 与 DAG 共享同一映射，并保留
   边拓扑；映射表受控保存，不进入仓库。
@@ -149,9 +159,9 @@ dag_id}` 结构，额外强制：
   本协议的 D2 门禁。
 - 现有 `sop_embed_pipeline_bench` 与 `sop_embed_bank_bench` 均提供
   `--require-real-heldout` opt-in 门禁：开启时要求 truth 为
-  `schema_version=1`、`provenance=real_production_heldout` 且 `freeze_id`/
-  `frozen_at`/`freeze_commit`/`split_rule` 非空，否则拒绝运行；不带该 flag
-  的 golden/合成运行不能作为 Phase 0 证据。
+  `schema_version=1`、`provenance=real_production_heldout`、`freeze_id`/
+  `frozen_at`/`freeze_commit`/`split_rule` 非空，并通过上述结构门禁，否则拒绝
+  运行；不带该 flag 的 golden/合成运行不能作为 Phase 0 证据。
 
 ### 2.3 样本量与冻结
 
@@ -260,7 +270,7 @@ provider / model_id / embedding_dim:
 | 生产 `VectorExperienceBank` 路径 A/B | 已完成，仅为选择代理 |
 | 确定性 retrieval→selection→execution 代理 harness | 已完成，含 oracle/敏感性/tie-break 检查；见 benchmark §9 |
 | 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；schema 经 Draft 2020-12 编译/示例/反例 smoke 校验（`make p3-shadow-schema-smoke`）；校验器可对 JSONL 做 `--audit` 只读汇总（flag 违规、top-1 一致率、执行/成本/延迟、文本保留），采集实现未开始 |
-| Phase 0 held-out provenance 门禁（opt-in） | 已加入两个 harness 与单测；不改变 golden/合成默认运行 |
+| Phase 0 held-out truth schema 与只读校验器（opt-in 门禁） | 已加入 `adr022-p3-heldout-truth-schema.json` 与 `p3-truth-check`（`make p3-truth-schema-smoke`）；两个 harness 的 `--require-real-heldout` 执行 provenance+结构门禁；不改变 golden/合成默认运行 |
 | 结构相似度探针（含难负样本/tool 匿名化） | 负结果，停止推进接入 |
 | D1 真实脱敏数据、D2 真实 held-out DAG | 缺失，阻塞 |
 | D3 真实 provider/预算、D4 隐私审批 | 缺失，阻塞 |

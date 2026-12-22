@@ -885,7 +885,12 @@ sop-embed-pipeline-smoke:
 p3-shadow-schema-smoke:
 	cargo test -p eval-runner --bin p3-shadow-check
 
-.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke cognitive-stage-snapshot
+# ADR-022 P3 真实 held-out DAG truth schema（Draft 2020-12）/ 元数据示例 / 结构门禁 smoke
+# （只读校验器；不生成或采集数据、不改变生产路径）
+p3-truth-schema-smoke:
+	cargo test -p eval-runner --bin p3-truth-check
+
+.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke cognitive-stage-snapshot
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容
