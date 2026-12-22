@@ -1,0 +1,7013 @@
+{
+  "description": "Structural similarity probes derived from golden SOP fixtures: renamed-node isomorphic DAGs and partial shared-subgraph queries. Curated repository fixture probe, NOT user traffic or task-level A/B.",
+  "generator": "evals/structural_dag_similarity_gen.py",
+  "source": "evals/golden_sop/cases.json",
+  "catalog": [
+    {
+      "id": "base:gs-file-001",
+      "case_id": "gs-file-001",
+      "nodes": [
+        {
+          "name": "read_config",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/read",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "extract_settings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "text/extract_json",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-file-002",
+      "case_id": "gs-file-002",
+      "nodes": [
+        {
+          "name": "list_docs",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/glob",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "copy_files",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "fs/copy",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "verify_backup",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/list",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-file-003",
+      "case_id": "gs-file-003",
+      "nodes": [
+        {
+          "name": "search_old_api",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/search",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "replace_all",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sed/replace",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_tests",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --quiet",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-code-004",
+      "case_id": "gs-code-004",
+      "nodes": [
+        {
+          "name": "run_failing_test",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "exec/test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "locate_bug",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "lsp/diagnostics",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "apply_fix",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "verify_fix",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test auth",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-code-005",
+      "case_id": "gs-code-005",
+      "nodes": [
+        {
+          "name": "find_duplicates",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/multimatch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "create_module",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "update_call_sites",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/multi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "full_test_suite",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        },
+        {
+          "name": "cleanup",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fmt/all",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-dep-006",
+      "case_id": "gs-dep-006",
+      "nodes": [
+        {
+          "name": "check_current",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/tree",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "bump_version",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "toml/edit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "build_check",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/check",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "has_errors",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "errors": 3
+            },
+            "default_next": 2
+          }
+        },
+        {
+          "name": "test_after_upgrade",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-lint-007",
+      "case_id": "gs-lint-007",
+      "nodes": [
+        {
+          "name": "collect_warnings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "clippy/run",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "fix_each",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/iterative",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "clippy_clean",
+          "kind": {
+            "type": "Test",
+            "command": "cargo clippy -- -D warnings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-fmt-008",
+      "case_id": "gs-fmt-008",
+      "nodes": [
+        {
+          "name": "run_fmt",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/fmt",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "stage_changes",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/add",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "commit_fmt",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/commit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-git-009",
+      "case_id": "gs-git-009",
+      "nodes": [
+        {
+          "name": "soft_reset",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/reset_soft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "confirm_status",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/status",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-doc-010",
+      "case_id": "gs-doc-010",
+      "nodes": [
+        {
+          "name": "list_pub_fns",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "rustdoc/scan",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_docstrings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/docs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "doc_build",
+          "kind": {
+            "type": "Test",
+            "command": "cargo doc --no-deps",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-build-011",
+      "case_id": "gs-build-011",
+      "nodes": [
+        {
+          "name": "repro_debug",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_debug",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "repro_release",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "diff_flags",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/compare",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "isolate_opt_issue",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release_lto_off",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-perf-012",
+      "case_id": "gs-perf-012",
+      "nodes": [
+        {
+          "name": "measure_baseline",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/startup",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "profile_hotspots",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "prof/flamegraph",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "lazy_init_heavy_deps",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/refactor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "measure_after",
+          "kind": {
+            "type": "Test",
+            "command": "bench/startup_compare",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-013",
+      "case_id": "gs-test-013",
+      "nodes": [
+        {
+          "name": "identify_error_paths",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/scan_cfg",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_err_tests",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/tests",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_new_tests",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test config::tests",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-014",
+      "case_id": "gs-test-014",
+      "nodes": [
+        {
+          "name": "clean_target",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/clean",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "full_build",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "integration_suite",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --workspace",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-015",
+      "case_id": "gs-test-015",
+      "nodes": [
+        {
+          "name": "define_bench_baseline",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/baseline_capture",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "wire_cron_job",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/add_workflow",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "regression_detected",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "fail": 2,
+              "pass": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "notify_slack",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/post",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "archive_trend",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "storage/save_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-016",
+      "case_id": "gs-test-016",
+      "nodes": [
+        {
+          "name": "craft_adversarial_input",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/gen_infinite_loop",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "execute_with_limit",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sandboxd/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_fuel_trap",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/fuel_consumed_equals_limit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-017",
+      "case_id": "gs-test-017",
+      "nodes": [
+        {
+          "name": "configure_proptest_cases",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "env/set_seed",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_proptest",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test resolver_proptest",
+            "workdir": null
+          }
+        },
+        {
+          "name": "report_minimal_failures",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/shrink_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-018",
+      "case_id": "gs-test-018",
+      "nodes": [
+        {
+          "name": "export_openapi",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/dump_openapi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "export_proto_desc",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grpc/descriptor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "schema_diff",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tools/json_diff",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "contract_gate",
+          "kind": {
+            "type": "Test",
+            "command": "check/no_breaking_changes",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-019",
+      "case_id": "gs-test-019",
+      "nodes": [
+        {
+          "name": "start_execution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "kill_daemon_at_node2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "chaos/inject_fault",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "daemon_alive",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "assert_success_via_bridge",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/event_stream",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "fallback_local_exec",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sandbox/local_execute",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-020",
+      "case_id": "gs-test-020",
+      "nodes": [
+        {
+          "name": "record_as_project_a",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "query_as_project_b",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_empty_cross_project",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/no_leak",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-test-021",
+      "case_id": "gs-test-021",
+      "nodes": [
+        {
+          "name": "metis_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "metis/analyse",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "momus_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "momus/review_plan",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "librarian_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "librarian/research",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "scribe_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "scribe/update_docs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "security_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "security/threat_model",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": []
+    },
+    {
+      "id": "base:gs-test-022",
+      "case_id": "gs-test-022",
+      "nodes": [
+        {
+          "name": "seed_critique_text",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/critique_with_keyword",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_reflection",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/reflect",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_no_evolution_signal",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/signals_empty",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-mem-023",
+      "case_id": "gs-mem-023",
+      "nodes": [
+        {
+          "name": "summarize_decisions",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/summarize",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "record_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_batch",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-mem-024",
+      "case_id": "gs-mem-024",
+      "nodes": [
+        {
+          "name": "query_similar_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_migration_failures",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "prior_art_exists",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "reuse": 2,
+              "novel": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "adapt_prior_solution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "plan/from_experience",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "synthesize_novel_plan",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/synthesize",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-025",
+      "case_id": "gs-cog-025",
+      "nodes": [
+        {
+          "name": "gather_requirements",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/goal_decompose",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "generate_draft_sop",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "validate_dag_acyclic",
+          "kind": {
+            "type": "Test",
+            "command": "graph/topo_check",
+            "workdir": null
+          }
+        },
+        {
+          "name": "enroll_golden_if_best",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "golden/enroll",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-026",
+      "case_id": "gs-cog-026",
+      "nodes": [
+        {
+          "name": "load_candidate_config",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/get_config",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "heuristic_evaluate",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "eval/heuristic_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "score_above_threshold",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "accept": 3,
+              "reject_and_refine": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "proceed_to_execution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "back_to_synthesis",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sop/refine",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-027",
+      "case_id": "gs-cog-027",
+      "nodes": [
+        {
+          "name": "execute_with_prediction",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/execute_measured_path",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "compute_deviation",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deviation_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "deviation_over_threshold",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "pivot": 3,
+              "continue": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "trigger_pivot_reflection",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deep",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "log_continue",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/append_ok",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-028",
+      "case_id": "gs-cog-028",
+      "nodes": [
+        {
+          "name": "export_recent_measurements",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ctx/export_trace_fuel",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "feed_detector_observe",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "anomaly/observe_batch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "persist_ewma_state",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "store/save_baseline",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-029",
+      "case_id": "gs-cog-029",
+      "nodes": [
+        {
+          "name": "analyze_complexity",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "complexity/classify",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "simple_task",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "complex": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "set_budget_two",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/set_budget_2",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "default_budget_from_analyzer",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/initial_budget",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-cog-030",
+      "case_id": "gs-cog-030",
+      "nodes": [
+        {
+          "name": "list_all_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/list_recent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "cluster_by_jaccard_over_08",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/group_similar",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "keep_best_of_cluster",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/prune_low_confidence",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-ops-031",
+      "case_id": "gs-ops-031",
+      "nodes": [
+        {
+          "name": "drain_connections",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bridge/drain_graceful",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "reload_binary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "systemd/restart",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "health_poll_until_ready",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/wait_health",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "sse_reconnect_verified",
+          "kind": {
+            "type": "Test",
+            "command": "sse/client_reconnect_probe",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-ops-032",
+      "case_id": "gs-ops-032",
+      "nodes": [
+        {
+          "name": "update_keyring",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_provider_keys",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "probe_primary",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "llm/chat_ping",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "primary_ok",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "check_fallback": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "done_log",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/info_rotated",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "probe_secondary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/chat_fallback_ping",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-ops-033",
+      "case_id": "gs-ops-033",
+      "nodes": [
+        {
+          "name": "enable_json_logging",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/config_json",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "install_collector_sidecar",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deploy/vector_agent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "search_across_sources",
+          "kind": {
+            "type": "Test",
+            "command": "query/unified_search",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-int-034",
+      "case_id": "gs-int-034",
+      "nodes": [
+        {
+          "name": "parse_workflow_json",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "json/load_n8n",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "map_nodes_to_kinds",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_nodes",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "map_connections_to_edges",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_edges",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "roundtrip_validate",
+          "kind": {
+            "type": "Test",
+            "command": "sop/from_config_check",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-int-035",
+      "case_id": "gs-int-035",
+      "nodes": [
+        {
+          "name": "bump_manifest_version",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "skill/bump_semver",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "publish_with_backoff",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "market/publish",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "verify_listing",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "market/search_self",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-int-036",
+      "case_id": "gs-int-036",
+      "nodes": [
+        {
+          "name": "enable_dual_write_flag",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_feature_flag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "wrap_state_set_hook",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/state_layer",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "consistency_probe",
+          "kind": {
+            "type": "Test",
+            "command": "check/stores_match",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-sec-037",
+      "case_id": "gs-sec-037",
+      "nodes": [
+        {
+          "name": "cargo_deny_check",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deny/audit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "vulnerabilities_found",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "clean": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "upgrade_critical_crates",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/update_pkgs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "report_clean",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/no_action",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-sec-038",
+      "case_id": "gs-sec-038",
+      "nodes": [
+        {
+          "name": "inventory_unwraps",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/count_unwrap_non_test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "propagate_with_thiserror",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/to_typeserror",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "unwrap_free_check",
+          "kind": {
+            "type": "Test",
+            "command": "grep/verify_zero_unwrap",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-webui-039",
+      "case_id": "gs-webui-039",
+      "nodes": [
+        {
+          "name": "subscribe_execution_events",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sse/connect_events",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "render_fuel_chart_htmx",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "html/partial_update",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "e2e_chart_populates",
+          "kind": {
+            "type": "Test",
+            "command": "browser/probe_dom",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-release-040",
+      "case_id": "gs-release-040",
+      "nodes": [
+        {
+          "name": "aggregate_changelog",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/log_since_last_tag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "bump_workspace_versions",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/set_version",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "build_release_binaries",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build_release_all",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "tag_and_push",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/tag_push",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "upload_artifacts",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "gh/release_upload",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-an-041",
+      "case_id": "gs-an-041",
+      "nodes": [
+        {
+          "name": "dump_recent_queries",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/extract_query_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "inspect_embedding_provider",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/get_embedding",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "using_dummy_embeddings",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "conclude_hash_vectors_no_semantics",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/report",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "investigate_other_factors",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/deeper_profile",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-an-042",
+      "case_id": "gs-an-042",
+      "nodes": [
+        {
+          "name": "prepare_query_ground_truth_pairs",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/recall_dataset",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "recall_jaccard_path",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_lexical",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "recall_dummy_vector_path",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_vector",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "emit_precision_recall_table",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/comparison_csv",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-an-043",
+      "case_id": "gs-an-043",
+      "nodes": [
+        {
+          "name": "export_all_traces",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_range",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "group_by_node_count_fuel_avg",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/aggregate",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "render_top_ten_table",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/markdown_table",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-an-044",
+      "case_id": "gs-an-044",
+      "nodes": [
+        {
+          "name": "enable_span_export",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/console_export",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_single_goal",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "annotate_stage_boundaries",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/span_tree",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-syn-045",
+      "case_id": "gs-syn-045",
+      "nodes": [
+        {
+          "name": "collect_evidence_overlap_stats",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/api_endpoint_counts",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_adr_markdown",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/new_adr",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "adr_template_conformance",
+          "kind": {
+            "type": "Test",
+            "command": "lint/markdown_headings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-syn-046",
+      "case_id": "gs-syn-046",
+      "nodes": [
+        {
+          "name": "pull_week_traces",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_week",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "compute_health_metrics",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/loop_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "post_summary_to_channel",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/weekly_digest",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-plan-047",
+      "case_id": "gs-plan-047",
+      "nodes": [
+        {
+          "name": "inventory_coupling_points",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/find_shared_memory_paths",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "design_ipc_boundary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "arch/grpc_contract_draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "breaking_change_needed",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "major_bump": 3,
+              "compatible": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "write_migration_guide",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/migration_md",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "note_compat_shim",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/version_matrix",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-plan-048",
+      "case_id": "gs-plan-048",
+      "nodes": [
+        {
+          "name": "sample_repeat_node_frequency",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/node_repeat_histogram",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "model_cache_hit_rate",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/cache_simulation",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "project_token_savings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "calc/tokens_times_rate",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-auto-049",
+      "case_id": "gs-auto-049",
+      "nodes": [
+        {
+          "name": "fetch_open_issues",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/list_issues",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "classify_component_by_keywords",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/route_label",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "embed_issue_bodies",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "embed/text",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "nearest_neighbor_vs_closed",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "vector/search_similar_filtered",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "duplicate_found",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "comment_dup": 5,
+              "label_only": 6
+            },
+            "default_next": 6
+          }
+        },
+        {
+          "name": "post_duplicate_comment",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "github/comment",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "apply_labels",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/label_add",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "base:gs-auto-050",
+      "case_id": "gs-auto-050",
+      "nodes": [
+        {
+          "name": "parse_ci_failures",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/failed_jobs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "rerun_failed_three_times",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/test_specific",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "still_failing",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "quarantine": 3,
+              "transient_flake": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "move_to_quarantine_list",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cfg/mark_ignored",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "log_transient_note",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/flake_note",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "iso-gs-file-001",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-file-001",
+      "target": "base:gs-file-001",
+      "nodes": [
+        {
+          "name": "q_eb068442_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/read",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_e0c97c63_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "text/extract_json",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-file-002",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-file-002",
+      "target": "base:gs-file-002",
+      "nodes": [
+        {
+          "name": "q_b3db2eee_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/glob",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_dee5aa6d_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "fs/copy",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_a51eb017_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/list",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-file-002",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-file-002",
+      "target": "base:gs-file-002",
+      "nodes": [
+        {
+          "name": "q_b3db2eee_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/glob",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_dee5aa6d_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "fs/copy",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-file-003",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-file-003",
+      "target": "base:gs-file-003",
+      "nodes": [
+        {
+          "name": "q_886c497a_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/search",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_eb5285fd_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sed/replace",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ec1b3104_2",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --quiet",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-file-003",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-file-003",
+      "target": "base:gs-file-003",
+      "nodes": [
+        {
+          "name": "q_886c497a_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/search",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_eb5285fd_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sed/replace",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-code-004",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-code-004",
+      "target": "base:gs-code-004",
+      "nodes": [
+        {
+          "name": "q_be12e6f0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "exec/test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2884669f_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "lsp/diagnostics",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6ca9d4b6_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0697bfb9_3",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test auth",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-code-004",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-code-004",
+      "target": "base:gs-code-004",
+      "nodes": [
+        {
+          "name": "q_be12e6f0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "exec/test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2884669f_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "lsp/diagnostics",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6ca9d4b6_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/write",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-code-005",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-code-005",
+      "target": "base:gs-code-005",
+      "nodes": [
+        {
+          "name": "q_6dc54784_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/multimatch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b13931fd_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_9ea9a418_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/multi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_dd66a82b_3",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        },
+        {
+          "name": "q_e72bc853_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fmt/all",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-code-005",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-code-005",
+      "target": "base:gs-code-005",
+      "nodes": [
+        {
+          "name": "q_6dc54784_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/multimatch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b13931fd_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_9ea9a418_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/multi",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-dep-006",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-dep-006",
+      "target": "base:gs-dep-006",
+      "nodes": [
+        {
+          "name": "q_59f09cf9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/tree",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b1a787bc_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "toml/edit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_d61819c0_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/check",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_9c0967a1_3",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "errors": 3
+            },
+            "default_next": 2
+          }
+        },
+        {
+          "name": "q_38a7179c_4",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-dep-006",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-dep-006",
+      "target": "base:gs-dep-006",
+      "nodes": [
+        {
+          "name": "q_59f09cf9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/tree",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b1a787bc_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "toml/edit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_d61819c0_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/check",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-lint-007",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-lint-007",
+      "target": "base:gs-lint-007",
+      "nodes": [
+        {
+          "name": "q_00e35bbc_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "clippy/run",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_64baf693_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/iterative",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1a5568d5_2",
+          "kind": {
+            "type": "Test",
+            "command": "cargo clippy -- -D warnings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-lint-007",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-lint-007",
+      "target": "base:gs-lint-007",
+      "nodes": [
+        {
+          "name": "q_00e35bbc_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "clippy/run",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_64baf693_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/iterative",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-fmt-008",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-fmt-008",
+      "target": "base:gs-fmt-008",
+      "nodes": [
+        {
+          "name": "q_4601b4f8_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/fmt",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_97002318_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/add",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_5e6a84fa_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/commit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-fmt-008",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-fmt-008",
+      "target": "base:gs-fmt-008",
+      "nodes": [
+        {
+          "name": "q_4601b4f8_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/fmt",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_97002318_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/add",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-git-009",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-git-009",
+      "target": "base:gs-git-009",
+      "nodes": [
+        {
+          "name": "q_87b7905d_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/reset_soft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7f0dd652_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/status",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-doc-010",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-doc-010",
+      "target": "base:gs-doc-010",
+      "nodes": [
+        {
+          "name": "q_68789e21_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "rustdoc/scan",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_62a2d255_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/docs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3a79d20d_2",
+          "kind": {
+            "type": "Test",
+            "command": "cargo doc --no-deps",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-doc-010",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-doc-010",
+      "target": "base:gs-doc-010",
+      "nodes": [
+        {
+          "name": "q_68789e21_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "rustdoc/scan",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_62a2d255_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/docs",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-build-011",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-build-011",
+      "target": "base:gs-build-011",
+      "nodes": [
+        {
+          "name": "q_81cdd314_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_debug",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b37445eb_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_686e8fbf_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/compare",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_50e23154_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release_lto_off",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-build-011",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-build-011",
+      "target": "base:gs-build-011",
+      "nodes": [
+        {
+          "name": "q_81cdd314_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_debug",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b37445eb_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_686e8fbf_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/compare",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-perf-012",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-perf-012",
+      "target": "base:gs-perf-012",
+      "nodes": [
+        {
+          "name": "q_2621efa9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/startup",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6dfe33a9_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "prof/flamegraph",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a1f1f7fe_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/refactor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_686c5f07_3",
+          "kind": {
+            "type": "Test",
+            "command": "bench/startup_compare",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-perf-012",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-perf-012",
+      "target": "base:gs-perf-012",
+      "nodes": [
+        {
+          "name": "q_2621efa9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/startup",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6dfe33a9_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "prof/flamegraph",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a1f1f7fe_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/refactor",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-013",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-013",
+      "target": "base:gs-test-013",
+      "nodes": [
+        {
+          "name": "q_b3b1ae35_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/scan_cfg",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_bfb37af1_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/tests",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_da2b3d9a_2",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test config::tests",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-013",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-013",
+      "target": "base:gs-test-013",
+      "nodes": [
+        {
+          "name": "q_b3b1ae35_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/scan_cfg",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_bfb37af1_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/tests",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-014",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-014",
+      "target": "base:gs-test-014",
+      "nodes": [
+        {
+          "name": "q_da5b0f64_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/clean",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1a1edf30_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_75e29f87_2",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --workspace",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-014",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-014",
+      "target": "base:gs-test-014",
+      "nodes": [
+        {
+          "name": "q_da5b0f64_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/clean",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1a1edf30_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-015",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-015",
+      "target": "base:gs-test-015",
+      "nodes": [
+        {
+          "name": "q_582fd69f_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/baseline_capture",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1a228923_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/add_workflow",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8ac8a0de_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "fail": 2,
+              "pass": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_2f492ba7_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/post",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_79e27083_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "storage/save_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-015",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-015",
+      "target": "base:gs-test-015",
+      "nodes": [
+        {
+          "name": "q_582fd69f_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/baseline_capture",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1a228923_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/add_workflow",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8ac8a0de_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "fail": 2,
+              "pass": 3
+            },
+            "default_next": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-016",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-016",
+      "target": "base:gs-test-016",
+      "nodes": [
+        {
+          "name": "q_e8c2fe14_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/gen_infinite_loop",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ed336361_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sandboxd/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b9e2fbe6_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/fuel_consumed_equals_limit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-016",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-016",
+      "target": "base:gs-test-016",
+      "nodes": [
+        {
+          "name": "q_e8c2fe14_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/gen_infinite_loop",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ed336361_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sandboxd/execute",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-017",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-017",
+      "target": "base:gs-test-017",
+      "nodes": [
+        {
+          "name": "q_bfc48724_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "env/set_seed",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_02a12a38_1",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test resolver_proptest",
+            "workdir": null
+          }
+        },
+        {
+          "name": "q_61015408_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/shrink_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-017",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-017",
+      "target": "base:gs-test-017",
+      "nodes": [
+        {
+          "name": "q_bfc48724_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "env/set_seed",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_02a12a38_1",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test resolver_proptest",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-018",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-018",
+      "target": "base:gs-test-018",
+      "nodes": [
+        {
+          "name": "q_618bf1e0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/dump_openapi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_e0e40a24_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grpc/descriptor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3f04a61f_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tools/json_diff",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7272b3be_3",
+          "kind": {
+            "type": "Test",
+            "command": "check/no_breaking_changes",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-018",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-018",
+      "target": "base:gs-test-018",
+      "nodes": [
+        {
+          "name": "q_618bf1e0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/dump_openapi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_e0e40a24_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grpc/descriptor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3f04a61f_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tools/json_diff",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-019",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-019",
+      "target": "base:gs-test-019",
+      "nodes": [
+        {
+          "name": "q_50ebf969_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2a68c54e_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "chaos/inject_fault",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_26b0e52d_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_82ee27e5_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/event_stream",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0209fad3_4",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sandbox/local_execute",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-019",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-019",
+      "target": "base:gs-test-019",
+      "nodes": [
+        {
+          "name": "q_50ebf969_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2a68c54e_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "chaos/inject_fault",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_26b0e52d_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-020",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-020",
+      "target": "base:gs-test-020",
+      "nodes": [
+        {
+          "name": "q_096f75b1_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7642cdde_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b9f82e36_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/no_leak",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-020",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-020",
+      "target": "base:gs-test-020",
+      "nodes": [
+        {
+          "name": "q_096f75b1_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7642cdde_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_exp",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-test-021",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-021",
+      "target": "base:gs-test-021",
+      "nodes": [
+        {
+          "name": "q_74bb6aeb_0",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "metis/analyse",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_3a5376bb_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "momus/review_plan",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_feec7223_2",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "librarian/research",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_2dafc6e2_3",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "scribe/update_docs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_550442fb_4",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "security/threat_model",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": []
+    },
+    {
+      "id": "partial-gs-test-021",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-021",
+      "target": "base:gs-test-021",
+      "nodes": [
+        {
+          "name": "q_74bb6aeb_0",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "metis/analyse",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": []
+    },
+    {
+      "id": "iso-gs-test-022",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-test-022",
+      "target": "base:gs-test-022",
+      "nodes": [
+        {
+          "name": "q_440f9a40_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/critique_with_keyword",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_da4cd5b3_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/reflect",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_d1ca8999_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/signals_empty",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-test-022",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-test-022",
+      "target": "base:gs-test-022",
+      "nodes": [
+        {
+          "name": "q_440f9a40_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/critique_with_keyword",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_da4cd5b3_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/reflect",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-mem-023",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-mem-023",
+      "target": "base:gs-mem-023",
+      "nodes": [
+        {
+          "name": "q_b58c051b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/summarize",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_c3012cfd_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_batch",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-mem-024",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-mem-024",
+      "target": "base:gs-mem-024",
+      "nodes": [
+        {
+          "name": "q_e1247533_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_migration_failures",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0e7d8c39_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "reuse": 2,
+              "novel": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_cdc290f0_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "plan/from_experience",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7413a560_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/synthesize",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-mem-024",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-mem-024",
+      "target": "base:gs-mem-024",
+      "nodes": [
+        {
+          "name": "q_e1247533_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_migration_failures",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0e7d8c39_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "reuse": 2,
+              "novel": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_cdc290f0_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "plan/from_experience",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-025",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-025",
+      "target": "base:gs-cog-025",
+      "nodes": [
+        {
+          "name": "q_3b130357_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/goal_decompose",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_850d7d60_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_593ab262_2",
+          "kind": {
+            "type": "Test",
+            "command": "graph/topo_check",
+            "workdir": null
+          }
+        },
+        {
+          "name": "q_b0a52d2d_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "golden/enroll",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-025",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-025",
+      "target": "base:gs-cog-025",
+      "nodes": [
+        {
+          "name": "q_3b130357_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/goal_decompose",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_850d7d60_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_593ab262_2",
+          "kind": {
+            "type": "Test",
+            "command": "graph/topo_check",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-026",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-026",
+      "target": "base:gs-cog-026",
+      "nodes": [
+        {
+          "name": "q_3c552772_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/get_config",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_04f23ca2_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "eval/heuristic_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3da94e8b_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "accept": 3,
+              "reject_and_refine": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_ae7c723a_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_e8de98ec_4",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sop/refine",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-026",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-026",
+      "target": "base:gs-cog-026",
+      "nodes": [
+        {
+          "name": "q_3c552772_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/get_config",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_04f23ca2_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "eval/heuristic_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3da94e8b_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "accept": 3,
+              "reject_and_refine": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-027",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-027",
+      "target": "base:gs-cog-027",
+      "nodes": [
+        {
+          "name": "q_b70c452a_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/execute_measured_path",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_55749d1e_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deviation_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_97384a41_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "pivot": 3,
+              "continue": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_db20c779_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deep",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_acbc1a27_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/append_ok",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-027",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-027",
+      "target": "base:gs-cog-027",
+      "nodes": [
+        {
+          "name": "q_b70c452a_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/execute_measured_path",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_55749d1e_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deviation_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_97384a41_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "pivot": 3,
+              "continue": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-028",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-028",
+      "target": "base:gs-cog-028",
+      "nodes": [
+        {
+          "name": "q_3dedeb00_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ctx/export_trace_fuel",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_62c5f72c_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "anomaly/observe_batch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2d41d37b_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "store/save_baseline",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-028",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-028",
+      "target": "base:gs-cog-028",
+      "nodes": [
+        {
+          "name": "q_3dedeb00_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ctx/export_trace_fuel",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_62c5f72c_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "anomaly/observe_batch",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-029",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-029",
+      "target": "base:gs-cog-029",
+      "nodes": [
+        {
+          "name": "q_63088506_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "complexity/classify",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_28a4c8e8_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "complex": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_c5af75e3_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/set_budget_2",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a49ae4a4_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/initial_budget",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-029",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-029",
+      "target": "base:gs-cog-029",
+      "nodes": [
+        {
+          "name": "q_63088506_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "complexity/classify",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_28a4c8e8_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "complex": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_c5af75e3_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/set_budget_2",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-cog-030",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-cog-030",
+      "target": "base:gs-cog-030",
+      "nodes": [
+        {
+          "name": "q_e476270f_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/list_recent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2bb7b969_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/group_similar",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7717da86_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/prune_low_confidence",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-cog-030",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-cog-030",
+      "target": "base:gs-cog-030",
+      "nodes": [
+        {
+          "name": "q_e476270f_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/list_recent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_2bb7b969_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/group_similar",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-ops-031",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-ops-031",
+      "target": "base:gs-ops-031",
+      "nodes": [
+        {
+          "name": "q_e9650590_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bridge/drain_graceful",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_36cdad60_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "systemd/restart",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8172e04d_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/wait_health",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_390e5e24_3",
+          "kind": {
+            "type": "Test",
+            "command": "sse/client_reconnect_probe",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-ops-031",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-ops-031",
+      "target": "base:gs-ops-031",
+      "nodes": [
+        {
+          "name": "q_e9650590_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bridge/drain_graceful",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_36cdad60_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "systemd/restart",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8172e04d_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/wait_health",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-ops-032",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-ops-032",
+      "target": "base:gs-ops-032",
+      "nodes": [
+        {
+          "name": "q_18ad8ae9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_provider_keys",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7a1b7dec_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "llm/chat_ping",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_9fa803e6_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "check_fallback": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_6d3af4c7_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/info_rotated",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_16e94456_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/chat_fallback_ping",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-ops-032",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-ops-032",
+      "target": "base:gs-ops-032",
+      "nodes": [
+        {
+          "name": "q_18ad8ae9_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_provider_keys",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7a1b7dec_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "llm/chat_ping",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_9fa803e6_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "check_fallback": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-ops-033",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-ops-033",
+      "target": "base:gs-ops-033",
+      "nodes": [
+        {
+          "name": "q_404bccb6_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/config_json",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_becd094d_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deploy/vector_agent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_69147f70_2",
+          "kind": {
+            "type": "Test",
+            "command": "query/unified_search",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-ops-033",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-ops-033",
+      "target": "base:gs-ops-033",
+      "nodes": [
+        {
+          "name": "q_404bccb6_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/config_json",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_becd094d_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deploy/vector_agent",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-int-034",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-int-034",
+      "target": "base:gs-int-034",
+      "nodes": [
+        {
+          "name": "q_86b5dc41_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "json/load_n8n",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_47ffa243_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_nodes",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ac2a1dd9_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_edges",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0fbfed84_3",
+          "kind": {
+            "type": "Test",
+            "command": "sop/from_config_check",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-int-034",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-int-034",
+      "target": "base:gs-int-034",
+      "nodes": [
+        {
+          "name": "q_86b5dc41_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "json/load_n8n",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_47ffa243_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_nodes",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ac2a1dd9_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_edges",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-int-035",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-int-035",
+      "target": "base:gs-int-035",
+      "nodes": [
+        {
+          "name": "q_0421fb80_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "skill/bump_semver",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6b115fff_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "market/publish",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_404e36dc_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "market/search_self",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-int-035",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-int-035",
+      "target": "base:gs-int-035",
+      "nodes": [
+        {
+          "name": "q_0421fb80_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "skill/bump_semver",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6b115fff_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "market/publish",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-int-036",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-int-036",
+      "target": "base:gs-int-036",
+      "nodes": [
+        {
+          "name": "q_ff801c80_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_feature_flag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a8e252d9_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/state_layer",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_10bcde93_2",
+          "kind": {
+            "type": "Test",
+            "command": "check/stores_match",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-int-036",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-int-036",
+      "target": "base:gs-int-036",
+      "nodes": [
+        {
+          "name": "q_ff801c80_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_feature_flag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a8e252d9_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/state_layer",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-sec-037",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-sec-037",
+      "target": "base:gs-sec-037",
+      "nodes": [
+        {
+          "name": "q_ccaa2d08_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deny/audit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b2f8f592_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "clean": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_deb4cf4c_2",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/update_pkgs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_34344bbe_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/no_action",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-sec-037",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-sec-037",
+      "target": "base:gs-sec-037",
+      "nodes": [
+        {
+          "name": "q_ccaa2d08_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deny/audit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_b2f8f592_1",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "clean": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_deb4cf4c_2",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/update_pkgs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-sec-038",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-sec-038",
+      "target": "base:gs-sec-038",
+      "nodes": [
+        {
+          "name": "q_76aad68c_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/count_unwrap_non_test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1ff32c44_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/to_typeserror",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_f59bab96_2",
+          "kind": {
+            "type": "Test",
+            "command": "grep/verify_zero_unwrap",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-sec-038",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-sec-038",
+      "target": "base:gs-sec-038",
+      "nodes": [
+        {
+          "name": "q_76aad68c_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/count_unwrap_non_test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1ff32c44_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/to_typeserror",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-webui-039",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-webui-039",
+      "target": "base:gs-webui-039",
+      "nodes": [
+        {
+          "name": "q_6988aec0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sse/connect_events",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_31e46d01_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "html/partial_update",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_dda62a29_2",
+          "kind": {
+            "type": "Test",
+            "command": "browser/probe_dom",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-webui-039",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-webui-039",
+      "target": "base:gs-webui-039",
+      "nodes": [
+        {
+          "name": "q_6988aec0_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sse/connect_events",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_31e46d01_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "html/partial_update",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-release-040",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-release-040",
+      "target": "base:gs-release-040",
+      "nodes": [
+        {
+          "name": "q_71db15b4_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/log_since_last_tag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_71842813_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/set_version",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8ac38a19_2",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build_release_all",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_029ee77d_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/tag_push",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0cd989e0_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "gh/release_upload",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-release-040",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-release-040",
+      "target": "base:gs-release-040",
+      "nodes": [
+        {
+          "name": "q_71db15b4_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/log_since_last_tag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_71842813_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/set_version",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_8ac38a19_2",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build_release_all",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-an-041",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-an-041",
+      "target": "base:gs-an-041",
+      "nodes": [
+        {
+          "name": "q_2dc1b63b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/extract_query_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7cc144ff_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/get_embedding",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_81056dc2_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "q_c880cf61_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/report",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_e9929974_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/deeper_profile",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-an-041",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-an-041",
+      "target": "base:gs-an-041",
+      "nodes": [
+        {
+          "name": "q_2dc1b63b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/extract_query_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7cc144ff_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/get_embedding",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_81056dc2_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-an-042",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-an-042",
+      "target": "base:gs-an-042",
+      "nodes": [
+        {
+          "name": "q_4615dc09_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/recall_dataset",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_52ac403f_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_lexical",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_93ae2eb3_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_vector",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0a92fd4e_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/comparison_csv",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-an-042",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-an-042",
+      "target": "base:gs-an-042",
+      "nodes": [
+        {
+          "name": "q_4615dc09_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/recall_dataset",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_52ac403f_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_lexical",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_93ae2eb3_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_vector",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-an-043",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-an-043",
+      "target": "base:gs-an-043",
+      "nodes": [
+        {
+          "name": "q_23c06e27_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_range",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_53f48220_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/aggregate",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_291abb9d_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/markdown_table",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-an-043",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-an-043",
+      "target": "base:gs-an-043",
+      "nodes": [
+        {
+          "name": "q_23c06e27_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_range",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_53f48220_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/aggregate",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-an-044",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-an-044",
+      "target": "base:gs-an-044",
+      "nodes": [
+        {
+          "name": "q_3eb3d683_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/console_export",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_c136360a_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0954ae26_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/span_tree",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-an-044",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-an-044",
+      "target": "base:gs-an-044",
+      "nodes": [
+        {
+          "name": "q_3eb3d683_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/console_export",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_c136360a_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-syn-045",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-syn-045",
+      "target": "base:gs-syn-045",
+      "nodes": [
+        {
+          "name": "q_a4dd5b89_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/api_endpoint_counts",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6a45041a_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/new_adr",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a721e88b_2",
+          "kind": {
+            "type": "Test",
+            "command": "lint/markdown_headings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-syn-045",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-syn-045",
+      "target": "base:gs-syn-045",
+      "nodes": [
+        {
+          "name": "q_a4dd5b89_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/api_endpoint_counts",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_6a45041a_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/new_adr",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-syn-046",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-syn-046",
+      "target": "base:gs-syn-046",
+      "nodes": [
+        {
+          "name": "q_be412680_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_week",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_cf3955bf_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/loop_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_3bd0951b_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/weekly_digest",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-syn-046",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-syn-046",
+      "target": "base:gs-syn-046",
+      "nodes": [
+        {
+          "name": "q_be412680_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_week",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_cf3955bf_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/loop_stats",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-plan-047",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-plan-047",
+      "target": "base:gs-plan-047",
+      "nodes": [
+        {
+          "name": "q_af3e2762_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/find_shared_memory_paths",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7efba279_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "arch/grpc_contract_draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1ede672d_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "major_bump": 3,
+              "compatible": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_c3a38a9b_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/migration_md",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ffc95d19_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/version_matrix",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-plan-047",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-plan-047",
+      "target": "base:gs-plan-047",
+      "nodes": [
+        {
+          "name": "q_af3e2762_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/find_shared_memory_paths",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_7efba279_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "arch/grpc_contract_draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_1ede672d_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "major_bump": 3,
+              "compatible": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-plan-048",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-plan-048",
+      "target": "base:gs-plan-048",
+      "nodes": [
+        {
+          "name": "q_246e9a3b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/node_repeat_histogram",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_beacbfa1_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/cache_simulation",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_9f797c24_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "calc/tokens_times_rate",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-plan-048",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-plan-048",
+      "target": "base:gs-plan-048",
+      "nodes": [
+        {
+          "name": "q_246e9a3b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/node_repeat_histogram",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_beacbfa1_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/cache_simulation",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-auto-049",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-auto-049",
+      "target": "base:gs-auto-049",
+      "nodes": [
+        {
+          "name": "q_57bb2f8d_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/list_issues",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ebf783fc_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/route_label",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_815e786f_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "embed/text",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_03b71cca_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "vector/search_similar_filtered",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_74be3db1_4",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "comment_dup": 5,
+              "label_only": 6
+            },
+            "default_next": 6
+          }
+        },
+        {
+          "name": "q_0da4bc97_5",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "github/comment",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_3a25152e_6",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/label_add",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-auto-049",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-auto-049",
+      "target": "base:gs-auto-049",
+      "nodes": [
+        {
+          "name": "q_57bb2f8d_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/list_issues",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_ebf783fc_1",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/route_label",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_815e786f_2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "embed/text",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_03b71cca_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "vector/search_similar_filtered",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_74be3db1_4",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "comment_dup": 5,
+              "label_only": 6
+            },
+            "default_next": 6
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "iso-gs-auto-050",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed",
+      "case_id": "gs-auto-050",
+      "target": "base:gs-auto-050",
+      "nodes": [
+        {
+          "name": "q_c76c007b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/failed_jobs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0d9dd62f_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/test_specific",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_3bbb6618_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "quarantine": 3,
+              "transient_flake": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "q_94765a79_3",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cfg/mark_ignored",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_a750cbc3_4",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/flake_note",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "partial-gs-auto-050",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed",
+      "case_id": "gs-auto-050",
+      "target": "base:gs-auto-050",
+      "nodes": [
+        {
+          "name": "q_c76c007b_0",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/failed_jobs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "q_0d9dd62f_1",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/test_specific",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "q_3bbb6618_2",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "quarantine": 3,
+              "transient_flake": 4
+            },
+            "default_next": 4
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    }
+  ]
+}

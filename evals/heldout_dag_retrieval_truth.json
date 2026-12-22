@@ -1,0 +1,1066 @@
+{
+  "description": "Held-out synthetic SOP DAG node-retrieval probe: 8 fresh domain DAGs (64 nodes) and 64 synonym-worded queries. Curated/synthetic, NOT user traffic.",
+  "generator": "evals/heldout_dag_retrieval_gen.py",
+  "catalog": [
+    "archive_backup_record",
+    "archive_invoice_record",
+    "archive_payment_record",
+    "archive_refund_record",
+    "archive_report_record",
+    "archive_shipment_record",
+    "archive_subscription_record",
+    "archive_ticket_record",
+    "authorize_backup",
+    "authorize_invoice",
+    "authorize_payment",
+    "authorize_refund",
+    "authorize_report",
+    "authorize_shipment",
+    "authorize_subscription",
+    "authorize_ticket",
+    "capture_backup",
+    "capture_invoice",
+    "capture_payment",
+    "capture_refund",
+    "capture_report",
+    "capture_shipment",
+    "capture_subscription",
+    "capture_ticket",
+    "notify_backup_owner",
+    "notify_invoice_owner",
+    "notify_payment_owner",
+    "notify_refund_owner",
+    "notify_report_owner",
+    "notify_shipment_owner",
+    "notify_subscription_owner",
+    "notify_ticket_owner",
+    "record_backup_ledger_entry",
+    "record_invoice_ledger_entry",
+    "record_payment_ledger_entry",
+    "record_refund_ledger_entry",
+    "record_report_ledger_entry",
+    "record_shipment_ledger_entry",
+    "record_subscription_ledger_entry",
+    "record_ticket_ledger_entry",
+    "retry_failed_backup",
+    "retry_failed_invoice",
+    "retry_failed_payment",
+    "retry_failed_refund",
+    "retry_failed_report",
+    "retry_failed_shipment",
+    "retry_failed_subscription",
+    "retry_failed_ticket",
+    "send_backup_receipt",
+    "send_invoice_receipt",
+    "send_payment_receipt",
+    "send_refund_receipt",
+    "send_report_receipt",
+    "send_shipment_receipt",
+    "send_subscription_receipt",
+    "send_ticket_receipt",
+    "validate_backup_request",
+    "validate_invoice_request",
+    "validate_payment_request",
+    "validate_refund_request",
+    "validate_report_request",
+    "validate_shipment_request",
+    "validate_subscription_request",
+    "validate_ticket_request"
+  ],
+  "dags": [
+    {
+      "id": "heldout-dag-00",
+      "domain": "payment",
+      "node_names": [
+        "validate_payment_request",
+        "authorize_payment",
+        "capture_payment",
+        "send_payment_receipt",
+        "record_payment_ledger_entry",
+        "notify_payment_owner",
+        "retry_failed_payment",
+        "archive_payment_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-01",
+      "domain": "refund",
+      "node_names": [
+        "validate_refund_request",
+        "authorize_refund",
+        "capture_refund",
+        "send_refund_receipt",
+        "record_refund_ledger_entry",
+        "notify_refund_owner",
+        "retry_failed_refund",
+        "archive_refund_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-02",
+      "domain": "shipment",
+      "node_names": [
+        "validate_shipment_request",
+        "authorize_shipment",
+        "capture_shipment",
+        "send_shipment_receipt",
+        "record_shipment_ledger_entry",
+        "notify_shipment_owner",
+        "retry_failed_shipment",
+        "archive_shipment_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-03",
+      "domain": "subscription",
+      "node_names": [
+        "validate_subscription_request",
+        "authorize_subscription",
+        "capture_subscription",
+        "send_subscription_receipt",
+        "record_subscription_ledger_entry",
+        "notify_subscription_owner",
+        "retry_failed_subscription",
+        "archive_subscription_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-04",
+      "domain": "invoice",
+      "node_names": [
+        "validate_invoice_request",
+        "authorize_invoice",
+        "capture_invoice",
+        "send_invoice_receipt",
+        "record_invoice_ledger_entry",
+        "notify_invoice_owner",
+        "retry_failed_invoice",
+        "archive_invoice_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-05",
+      "domain": "ticket",
+      "node_names": [
+        "validate_ticket_request",
+        "authorize_ticket",
+        "capture_ticket",
+        "send_ticket_receipt",
+        "record_ticket_ledger_entry",
+        "notify_ticket_owner",
+        "retry_failed_ticket",
+        "archive_ticket_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-06",
+      "domain": "backup",
+      "node_names": [
+        "validate_backup_request",
+        "authorize_backup",
+        "capture_backup",
+        "send_backup_receipt",
+        "record_backup_ledger_entry",
+        "notify_backup_owner",
+        "retry_failed_backup",
+        "archive_backup_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    },
+    {
+      "id": "heldout-dag-07",
+      "domain": "report",
+      "node_names": [
+        "validate_report_request",
+        "authorize_report",
+        "capture_report",
+        "send_report_receipt",
+        "record_report_ledger_entry",
+        "notify_report_owner",
+        "retry_failed_report",
+        "archive_report_record"
+      ],
+      "edges": [
+        {
+          "u": 0,
+          "v": 1
+        },
+        {
+          "u": 1,
+          "v": 2
+        },
+        {
+          "u": 1,
+          "v": 4
+        },
+        {
+          "u": 2,
+          "v": 3
+        },
+        {
+          "u": 2,
+          "v": 4
+        },
+        {
+          "u": 3,
+          "v": 5
+        },
+        {
+          "u": 4,
+          "v": 5
+        },
+        {
+          "u": 5,
+          "v": 6
+        },
+        {
+          "u": 6,
+          "v": 7
+        }
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "hd-00-00",
+      "query": "check the transaction submission",
+      "target": "validate_payment_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-01",
+      "query": "approve the transaction",
+      "target": "authorize_payment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-02",
+      "query": "collect the transaction",
+      "target": "capture_payment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-03",
+      "query": "deliver the transaction confirmation",
+      "target": "send_payment_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-04",
+      "query": "store the transaction accounting entry",
+      "target": "record_payment_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-05",
+      "query": "alert the transaction owner",
+      "target": "notify_payment_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-06",
+      "query": "attempt the transaction again after failure",
+      "target": "retry_failed_payment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-00-07",
+      "query": "file the transaction record",
+      "target": "archive_payment_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-00"
+    },
+    {
+      "id": "hd-01-00",
+      "query": "check the reimbursement submission",
+      "target": "validate_refund_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-01",
+      "query": "approve the reimbursement",
+      "target": "authorize_refund",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-02",
+      "query": "collect the reimbursement",
+      "target": "capture_refund",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-03",
+      "query": "deliver the reimbursement confirmation",
+      "target": "send_refund_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-04",
+      "query": "store the reimbursement accounting entry",
+      "target": "record_refund_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-05",
+      "query": "alert the reimbursement owner",
+      "target": "notify_refund_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-06",
+      "query": "attempt the reimbursement again after failure",
+      "target": "retry_failed_refund",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-01-07",
+      "query": "file the reimbursement record",
+      "target": "archive_refund_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-01"
+    },
+    {
+      "id": "hd-02-00",
+      "query": "check the delivery submission",
+      "target": "validate_shipment_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-01",
+      "query": "approve the delivery",
+      "target": "authorize_shipment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-02",
+      "query": "collect the delivery",
+      "target": "capture_shipment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-03",
+      "query": "deliver the delivery confirmation",
+      "target": "send_shipment_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-04",
+      "query": "store the delivery accounting entry",
+      "target": "record_shipment_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-05",
+      "query": "alert the delivery owner",
+      "target": "notify_shipment_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-06",
+      "query": "attempt the delivery again after failure",
+      "target": "retry_failed_shipment",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-02-07",
+      "query": "file the delivery record",
+      "target": "archive_shipment_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-02"
+    },
+    {
+      "id": "hd-03-00",
+      "query": "check the membership submission",
+      "target": "validate_subscription_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-01",
+      "query": "approve the membership",
+      "target": "authorize_subscription",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-02",
+      "query": "collect the membership",
+      "target": "capture_subscription",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-03",
+      "query": "deliver the membership confirmation",
+      "target": "send_subscription_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-04",
+      "query": "store the membership accounting entry",
+      "target": "record_subscription_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-05",
+      "query": "alert the membership owner",
+      "target": "notify_subscription_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-06",
+      "query": "attempt the membership again after failure",
+      "target": "retry_failed_subscription",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-03-07",
+      "query": "file the membership record",
+      "target": "archive_subscription_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-03"
+    },
+    {
+      "id": "hd-04-00",
+      "query": "check the bill submission",
+      "target": "validate_invoice_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-01",
+      "query": "approve the bill",
+      "target": "authorize_invoice",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-02",
+      "query": "collect the bill",
+      "target": "capture_invoice",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-03",
+      "query": "deliver the bill confirmation",
+      "target": "send_invoice_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-04",
+      "query": "store the bill accounting entry",
+      "target": "record_invoice_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-05",
+      "query": "alert the bill owner",
+      "target": "notify_invoice_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-06",
+      "query": "attempt the bill again after failure",
+      "target": "retry_failed_invoice",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-04-07",
+      "query": "file the bill record",
+      "target": "archive_invoice_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-04"
+    },
+    {
+      "id": "hd-05-00",
+      "query": "check the issue submission",
+      "target": "validate_ticket_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-01",
+      "query": "approve the issue",
+      "target": "authorize_ticket",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-02",
+      "query": "collect the issue",
+      "target": "capture_ticket",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-03",
+      "query": "deliver the issue confirmation",
+      "target": "send_ticket_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-04",
+      "query": "store the issue accounting entry",
+      "target": "record_ticket_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-05",
+      "query": "alert the issue owner",
+      "target": "notify_ticket_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-06",
+      "query": "attempt the issue again after failure",
+      "target": "retry_failed_ticket",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-05-07",
+      "query": "file the issue record",
+      "target": "archive_ticket_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-05"
+    },
+    {
+      "id": "hd-06-00",
+      "query": "check the snapshot submission",
+      "target": "validate_backup_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-01",
+      "query": "approve the snapshot",
+      "target": "authorize_backup",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-02",
+      "query": "collect the snapshot",
+      "target": "capture_backup",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-03",
+      "query": "deliver the snapshot confirmation",
+      "target": "send_backup_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-04",
+      "query": "store the snapshot accounting entry",
+      "target": "record_backup_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-05",
+      "query": "alert the snapshot owner",
+      "target": "notify_backup_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-06",
+      "query": "attempt the snapshot again after failure",
+      "target": "retry_failed_backup",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-06-07",
+      "query": "file the snapshot record",
+      "target": "archive_backup_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-06"
+    },
+    {
+      "id": "hd-07-00",
+      "query": "check the summary submission",
+      "target": "validate_report_request",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-01",
+      "query": "approve the summary",
+      "target": "authorize_report",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-02",
+      "query": "collect the summary",
+      "target": "capture_report",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-03",
+      "query": "deliver the summary confirmation",
+      "target": "send_report_receipt",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-04",
+      "query": "store the summary accounting entry",
+      "target": "record_report_ledger_entry",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-05",
+      "query": "alert the summary owner",
+      "target": "notify_report_owner",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-06",
+      "query": "attempt the summary again after failure",
+      "target": "retry_failed_report",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    },
+    {
+      "id": "hd-07-07",
+      "query": "file the summary record",
+      "target": "archive_report_record",
+      "quality": "a",
+      "split": "heldout_dag",
+      "kind": "synthetic_domain_synonym",
+      "dag_id": "heldout-dag-07"
+    }
+  ]
+}

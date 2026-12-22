@@ -1,0 +1,737 @@
+{
+  "description": "Name-only embedding control for structural probes: candidate texts are original golden SOP node names; query texts are opaque renamed names. Curated repository fixture probe, NOT user traffic.",
+  "generator": "evals/structural_dag_similarity_gen.py",
+  "catalog": [
+    "read_config extract_settings",
+    "list_docs copy_files verify_backup",
+    "search_old_api replace_all run_tests",
+    "run_failing_test locate_bug apply_fix verify_fix",
+    "find_duplicates create_module update_call_sites full_test_suite cleanup",
+    "check_current bump_version build_check has_errors test_after_upgrade",
+    "collect_warnings fix_each clippy_clean",
+    "run_fmt stage_changes commit_fmt",
+    "soft_reset confirm_status",
+    "list_pub_fns write_docstrings doc_build",
+    "repro_debug repro_release diff_flags isolate_opt_issue",
+    "measure_baseline profile_hotspots lazy_init_heavy_deps measure_after",
+    "identify_error_paths write_err_tests run_new_tests",
+    "clean_target full_build integration_suite",
+    "define_bench_baseline wire_cron_job regression_detected notify_slack archive_trend",
+    "craft_adversarial_input execute_with_limit assert_fuel_trap",
+    "configure_proptest_cases run_proptest report_minimal_failures",
+    "export_openapi export_proto_desc schema_diff contract_gate",
+    "start_execution kill_daemon_at_node2 daemon_alive assert_success_via_bridge fallback_local_exec",
+    "record_as_project_a query_as_project_b assert_empty_cross_project",
+    "metis_ping momus_ping librarian_ping scribe_ping security_ping",
+    "seed_critique_text run_reflection assert_no_evolution_signal",
+    "summarize_decisions record_experiences",
+    "query_similar_experiences prior_art_exists adapt_prior_solution synthesize_novel_plan",
+    "gather_requirements generate_draft_sop validate_dag_acyclic enroll_golden_if_best",
+    "load_candidate_config heuristic_evaluate score_above_threshold proceed_to_execution back_to_synthesis",
+    "execute_with_prediction compute_deviation deviation_over_threshold trigger_pivot_reflection log_continue",
+    "export_recent_measurements feed_detector_observe persist_ewma_state",
+    "analyze_complexity simple_task set_budget_two default_budget_from_analyzer",
+    "list_all_experiences cluster_by_jaccard_over_08 keep_best_of_cluster",
+    "drain_connections reload_binary health_poll_until_ready sse_reconnect_verified",
+    "update_keyring probe_primary primary_ok done_log probe_secondary",
+    "enable_json_logging install_collector_sidecar search_across_sources",
+    "parse_workflow_json map_nodes_to_kinds map_connections_to_edges roundtrip_validate",
+    "bump_manifest_version publish_with_backoff verify_listing",
+    "enable_dual_write_flag wrap_state_set_hook consistency_probe",
+    "cargo_deny_check vulnerabilities_found upgrade_critical_crates report_clean",
+    "inventory_unwraps propagate_with_thiserror unwrap_free_check",
+    "subscribe_execution_events render_fuel_chart_htmx e2e_chart_populates",
+    "aggregate_changelog bump_workspace_versions build_release_binaries tag_and_push upload_artifacts",
+    "dump_recent_queries inspect_embedding_provider using_dummy_embeddings conclude_hash_vectors_no_semantics investigate_other_factors",
+    "prepare_query_ground_truth_pairs recall_jaccard_path recall_dummy_vector_path emit_precision_recall_table",
+    "export_all_traces group_by_node_count_fuel_avg render_top_ten_table",
+    "enable_span_export run_single_goal annotate_stage_boundaries",
+    "collect_evidence_overlap_stats write_adr_markdown adr_template_conformance",
+    "pull_week_traces compute_health_metrics post_summary_to_channel",
+    "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
+    "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
+    "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
+    "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note"
+  ],
+  "queries": [
+    {
+      "id": "iso-gs-file-001",
+      "query": "q_eb068442_0 q_e0c97c63_1",
+      "target": "read_config extract_settings",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "iso-gs-file-002",
+      "query": "q_b3db2eee_0 q_dee5aa6d_1 q_a51eb017_2",
+      "target": "list_docs copy_files verify_backup",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-file-002",
+      "query": "q_b3db2eee_0 q_dee5aa6d_1",
+      "target": "list_docs copy_files verify_backup",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-file-003",
+      "query": "q_886c497a_0 q_eb5285fd_1 q_ec1b3104_2",
+      "target": "search_old_api replace_all run_tests",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-file-003",
+      "query": "q_886c497a_0 q_eb5285fd_1",
+      "target": "search_old_api replace_all run_tests",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-code-004",
+      "query": "q_be12e6f0_0 q_2884669f_1 q_6ca9d4b6_2 q_0697bfb9_3",
+      "target": "run_failing_test locate_bug apply_fix verify_fix",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-code-004",
+      "query": "q_be12e6f0_0 q_2884669f_1 q_6ca9d4b6_2",
+      "target": "run_failing_test locate_bug apply_fix verify_fix",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-code-005",
+      "query": "q_6dc54784_0 q_b13931fd_1 q_9ea9a418_2 q_dd66a82b_3 q_e72bc853_4",
+      "target": "find_duplicates create_module update_call_sites full_test_suite cleanup",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-code-005",
+      "query": "q_6dc54784_0 q_b13931fd_1 q_9ea9a418_2",
+      "target": "find_duplicates create_module update_call_sites full_test_suite cleanup",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-dep-006",
+      "query": "q_59f09cf9_0 q_b1a787bc_1 q_d61819c0_2 q_9c0967a1_3 q_38a7179c_4",
+      "target": "check_current bump_version build_check has_errors test_after_upgrade",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-dep-006",
+      "query": "q_59f09cf9_0 q_b1a787bc_1 q_d61819c0_2",
+      "target": "check_current bump_version build_check has_errors test_after_upgrade",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-lint-007",
+      "query": "q_00e35bbc_0 q_64baf693_1 q_1a5568d5_2",
+      "target": "collect_warnings fix_each clippy_clean",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-lint-007",
+      "query": "q_00e35bbc_0 q_64baf693_1",
+      "target": "collect_warnings fix_each clippy_clean",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-fmt-008",
+      "query": "q_4601b4f8_0 q_97002318_1 q_5e6a84fa_2",
+      "target": "run_fmt stage_changes commit_fmt",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-fmt-008",
+      "query": "q_4601b4f8_0 q_97002318_1",
+      "target": "run_fmt stage_changes commit_fmt",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-git-009",
+      "query": "q_87b7905d_0 q_7f0dd652_1",
+      "target": "soft_reset confirm_status",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "iso-gs-doc-010",
+      "query": "q_68789e21_0 q_62a2d255_1 q_3a79d20d_2",
+      "target": "list_pub_fns write_docstrings doc_build",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-doc-010",
+      "query": "q_68789e21_0 q_62a2d255_1",
+      "target": "list_pub_fns write_docstrings doc_build",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-build-011",
+      "query": "q_81cdd314_0 q_b37445eb_1 q_686e8fbf_2 q_50e23154_3",
+      "target": "repro_debug repro_release diff_flags isolate_opt_issue",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-build-011",
+      "query": "q_81cdd314_0 q_b37445eb_1 q_686e8fbf_2",
+      "target": "repro_debug repro_release diff_flags isolate_opt_issue",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-perf-012",
+      "query": "q_2621efa9_0 q_6dfe33a9_1 q_a1f1f7fe_2 q_686c5f07_3",
+      "target": "measure_baseline profile_hotspots lazy_init_heavy_deps measure_after",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-perf-012",
+      "query": "q_2621efa9_0 q_6dfe33a9_1 q_a1f1f7fe_2",
+      "target": "measure_baseline profile_hotspots lazy_init_heavy_deps measure_after",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-013",
+      "query": "q_b3b1ae35_0 q_bfb37af1_1 q_da2b3d9a_2",
+      "target": "identify_error_paths write_err_tests run_new_tests",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-013",
+      "query": "q_b3b1ae35_0 q_bfb37af1_1",
+      "target": "identify_error_paths write_err_tests run_new_tests",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-014",
+      "query": "q_da5b0f64_0 q_1a1edf30_1 q_75e29f87_2",
+      "target": "clean_target full_build integration_suite",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-014",
+      "query": "q_da5b0f64_0 q_1a1edf30_1",
+      "target": "clean_target full_build integration_suite",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-015",
+      "query": "q_582fd69f_0 q_1a228923_1 q_8ac8a0de_2 q_2f492ba7_3 q_79e27083_4",
+      "target": "define_bench_baseline wire_cron_job regression_detected notify_slack archive_trend",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-015",
+      "query": "q_582fd69f_0 q_1a228923_1 q_8ac8a0de_2",
+      "target": "define_bench_baseline wire_cron_job regression_detected notify_slack archive_trend",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-016",
+      "query": "q_e8c2fe14_0 q_ed336361_1 q_b9e2fbe6_2",
+      "target": "craft_adversarial_input execute_with_limit assert_fuel_trap",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-016",
+      "query": "q_e8c2fe14_0 q_ed336361_1",
+      "target": "craft_adversarial_input execute_with_limit assert_fuel_trap",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-017",
+      "query": "q_bfc48724_0 q_02a12a38_1 q_61015408_2",
+      "target": "configure_proptest_cases run_proptest report_minimal_failures",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-017",
+      "query": "q_bfc48724_0 q_02a12a38_1",
+      "target": "configure_proptest_cases run_proptest report_minimal_failures",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-018",
+      "query": "q_618bf1e0_0 q_e0e40a24_1 q_3f04a61f_2 q_7272b3be_3",
+      "target": "export_openapi export_proto_desc schema_diff contract_gate",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-018",
+      "query": "q_618bf1e0_0 q_e0e40a24_1 q_3f04a61f_2",
+      "target": "export_openapi export_proto_desc schema_diff contract_gate",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-019",
+      "query": "q_50ebf969_0 q_2a68c54e_1 q_26b0e52d_2 q_82ee27e5_3 q_0209fad3_4",
+      "target": "start_execution kill_daemon_at_node2 daemon_alive assert_success_via_bridge fallback_local_exec",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-019",
+      "query": "q_50ebf969_0 q_2a68c54e_1 q_26b0e52d_2",
+      "target": "start_execution kill_daemon_at_node2 daemon_alive assert_success_via_bridge fallback_local_exec",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-020",
+      "query": "q_096f75b1_0 q_7642cdde_1 q_b9f82e36_2",
+      "target": "record_as_project_a query_as_project_b assert_empty_cross_project",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-020",
+      "query": "q_096f75b1_0 q_7642cdde_1",
+      "target": "record_as_project_a query_as_project_b assert_empty_cross_project",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-021",
+      "query": "q_74bb6aeb_0 q_3a5376bb_1 q_feec7223_2 q_2dafc6e2_3 q_550442fb_4",
+      "target": "metis_ping momus_ping librarian_ping scribe_ping security_ping",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-021",
+      "query": "q_74bb6aeb_0",
+      "target": "metis_ping momus_ping librarian_ping scribe_ping security_ping",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-test-022",
+      "query": "q_440f9a40_0 q_da4cd5b3_1 q_d1ca8999_2",
+      "target": "seed_critique_text run_reflection assert_no_evolution_signal",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-test-022",
+      "query": "q_440f9a40_0 q_da4cd5b3_1",
+      "target": "seed_critique_text run_reflection assert_no_evolution_signal",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-mem-023",
+      "query": "q_b58c051b_0 q_c3012cfd_1",
+      "target": "summarize_decisions record_experiences",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "iso-gs-mem-024",
+      "query": "q_e1247533_0 q_0e7d8c39_1 q_cdc290f0_2 q_7413a560_3",
+      "target": "query_similar_experiences prior_art_exists adapt_prior_solution synthesize_novel_plan",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-mem-024",
+      "query": "q_e1247533_0 q_0e7d8c39_1 q_cdc290f0_2",
+      "target": "query_similar_experiences prior_art_exists adapt_prior_solution synthesize_novel_plan",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-025",
+      "query": "q_3b130357_0 q_850d7d60_1 q_593ab262_2 q_b0a52d2d_3",
+      "target": "gather_requirements generate_draft_sop validate_dag_acyclic enroll_golden_if_best",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-025",
+      "query": "q_3b130357_0 q_850d7d60_1 q_593ab262_2",
+      "target": "gather_requirements generate_draft_sop validate_dag_acyclic enroll_golden_if_best",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-026",
+      "query": "q_3c552772_0 q_04f23ca2_1 q_3da94e8b_2 q_ae7c723a_3 q_e8de98ec_4",
+      "target": "load_candidate_config heuristic_evaluate score_above_threshold proceed_to_execution back_to_synthesis",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-026",
+      "query": "q_3c552772_0 q_04f23ca2_1 q_3da94e8b_2",
+      "target": "load_candidate_config heuristic_evaluate score_above_threshold proceed_to_execution back_to_synthesis",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-027",
+      "query": "q_b70c452a_0 q_55749d1e_1 q_97384a41_2 q_db20c779_3 q_acbc1a27_4",
+      "target": "execute_with_prediction compute_deviation deviation_over_threshold trigger_pivot_reflection log_continue",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-027",
+      "query": "q_b70c452a_0 q_55749d1e_1 q_97384a41_2",
+      "target": "execute_with_prediction compute_deviation deviation_over_threshold trigger_pivot_reflection log_continue",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-028",
+      "query": "q_3dedeb00_0 q_62c5f72c_1 q_2d41d37b_2",
+      "target": "export_recent_measurements feed_detector_observe persist_ewma_state",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-028",
+      "query": "q_3dedeb00_0 q_62c5f72c_1",
+      "target": "export_recent_measurements feed_detector_observe persist_ewma_state",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-029",
+      "query": "q_63088506_0 q_28a4c8e8_1 q_c5af75e3_2 q_a49ae4a4_3",
+      "target": "analyze_complexity simple_task set_budget_two default_budget_from_analyzer",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-029",
+      "query": "q_63088506_0 q_28a4c8e8_1 q_c5af75e3_2",
+      "target": "analyze_complexity simple_task set_budget_two default_budget_from_analyzer",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-cog-030",
+      "query": "q_e476270f_0 q_2bb7b969_1 q_7717da86_2",
+      "target": "list_all_experiences cluster_by_jaccard_over_08 keep_best_of_cluster",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-cog-030",
+      "query": "q_e476270f_0 q_2bb7b969_1",
+      "target": "list_all_experiences cluster_by_jaccard_over_08 keep_best_of_cluster",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-ops-031",
+      "query": "q_e9650590_0 q_36cdad60_1 q_8172e04d_2 q_390e5e24_3",
+      "target": "drain_connections reload_binary health_poll_until_ready sse_reconnect_verified",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-ops-031",
+      "query": "q_e9650590_0 q_36cdad60_1 q_8172e04d_2",
+      "target": "drain_connections reload_binary health_poll_until_ready sse_reconnect_verified",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-ops-032",
+      "query": "q_18ad8ae9_0 q_7a1b7dec_1 q_9fa803e6_2 q_6d3af4c7_3 q_16e94456_4",
+      "target": "update_keyring probe_primary primary_ok done_log probe_secondary",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-ops-032",
+      "query": "q_18ad8ae9_0 q_7a1b7dec_1 q_9fa803e6_2",
+      "target": "update_keyring probe_primary primary_ok done_log probe_secondary",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-ops-033",
+      "query": "q_404bccb6_0 q_becd094d_1 q_69147f70_2",
+      "target": "enable_json_logging install_collector_sidecar search_across_sources",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-ops-033",
+      "query": "q_404bccb6_0 q_becd094d_1",
+      "target": "enable_json_logging install_collector_sidecar search_across_sources",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-int-034",
+      "query": "q_86b5dc41_0 q_47ffa243_1 q_ac2a1dd9_2 q_0fbfed84_3",
+      "target": "parse_workflow_json map_nodes_to_kinds map_connections_to_edges roundtrip_validate",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-int-034",
+      "query": "q_86b5dc41_0 q_47ffa243_1 q_ac2a1dd9_2",
+      "target": "parse_workflow_json map_nodes_to_kinds map_connections_to_edges roundtrip_validate",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-int-035",
+      "query": "q_0421fb80_0 q_6b115fff_1 q_404e36dc_2",
+      "target": "bump_manifest_version publish_with_backoff verify_listing",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-int-035",
+      "query": "q_0421fb80_0 q_6b115fff_1",
+      "target": "bump_manifest_version publish_with_backoff verify_listing",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-int-036",
+      "query": "q_ff801c80_0 q_a8e252d9_1 q_10bcde93_2",
+      "target": "enable_dual_write_flag wrap_state_set_hook consistency_probe",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-int-036",
+      "query": "q_ff801c80_0 q_a8e252d9_1",
+      "target": "enable_dual_write_flag wrap_state_set_hook consistency_probe",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-sec-037",
+      "query": "q_ccaa2d08_0 q_b2f8f592_1 q_deb4cf4c_2 q_34344bbe_3",
+      "target": "cargo_deny_check vulnerabilities_found upgrade_critical_crates report_clean",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-sec-037",
+      "query": "q_ccaa2d08_0 q_b2f8f592_1 q_deb4cf4c_2",
+      "target": "cargo_deny_check vulnerabilities_found upgrade_critical_crates report_clean",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-sec-038",
+      "query": "q_76aad68c_0 q_1ff32c44_1 q_f59bab96_2",
+      "target": "inventory_unwraps propagate_with_thiserror unwrap_free_check",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-sec-038",
+      "query": "q_76aad68c_0 q_1ff32c44_1",
+      "target": "inventory_unwraps propagate_with_thiserror unwrap_free_check",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-webui-039",
+      "query": "q_6988aec0_0 q_31e46d01_1 q_dda62a29_2",
+      "target": "subscribe_execution_events render_fuel_chart_htmx e2e_chart_populates",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-webui-039",
+      "query": "q_6988aec0_0 q_31e46d01_1",
+      "target": "subscribe_execution_events render_fuel_chart_htmx e2e_chart_populates",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-release-040",
+      "query": "q_71db15b4_0 q_71842813_1 q_8ac38a19_2 q_029ee77d_3 q_0cd989e0_4",
+      "target": "aggregate_changelog bump_workspace_versions build_release_binaries tag_and_push upload_artifacts",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-release-040",
+      "query": "q_71db15b4_0 q_71842813_1 q_8ac38a19_2",
+      "target": "aggregate_changelog bump_workspace_versions build_release_binaries tag_and_push upload_artifacts",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-an-041",
+      "query": "q_2dc1b63b_0 q_7cc144ff_1 q_81056dc2_2 q_c880cf61_3 q_e9929974_4",
+      "target": "dump_recent_queries inspect_embedding_provider using_dummy_embeddings conclude_hash_vectors_no_semantics investigate_other_factors",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-an-041",
+      "query": "q_2dc1b63b_0 q_7cc144ff_1 q_81056dc2_2",
+      "target": "dump_recent_queries inspect_embedding_provider using_dummy_embeddings conclude_hash_vectors_no_semantics investigate_other_factors",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-an-042",
+      "query": "q_4615dc09_0 q_52ac403f_1 q_93ae2eb3_2 q_0a92fd4e_3",
+      "target": "prepare_query_ground_truth_pairs recall_jaccard_path recall_dummy_vector_path emit_precision_recall_table",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-an-042",
+      "query": "q_4615dc09_0 q_52ac403f_1 q_93ae2eb3_2",
+      "target": "prepare_query_ground_truth_pairs recall_jaccard_path recall_dummy_vector_path emit_precision_recall_table",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-an-043",
+      "query": "q_23c06e27_0 q_53f48220_1 q_291abb9d_2",
+      "target": "export_all_traces group_by_node_count_fuel_avg render_top_ten_table",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-an-043",
+      "query": "q_23c06e27_0 q_53f48220_1",
+      "target": "export_all_traces group_by_node_count_fuel_avg render_top_ten_table",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-an-044",
+      "query": "q_3eb3d683_0 q_c136360a_1 q_0954ae26_2",
+      "target": "enable_span_export run_single_goal annotate_stage_boundaries",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-an-044",
+      "query": "q_3eb3d683_0 q_c136360a_1",
+      "target": "enable_span_export run_single_goal annotate_stage_boundaries",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-syn-045",
+      "query": "q_a4dd5b89_0 q_6a45041a_1 q_a721e88b_2",
+      "target": "collect_evidence_overlap_stats write_adr_markdown adr_template_conformance",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-syn-045",
+      "query": "q_a4dd5b89_0 q_6a45041a_1",
+      "target": "collect_evidence_overlap_stats write_adr_markdown adr_template_conformance",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-syn-046",
+      "query": "q_be412680_0 q_cf3955bf_1 q_3bd0951b_2",
+      "target": "pull_week_traces compute_health_metrics post_summary_to_channel",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-syn-046",
+      "query": "q_be412680_0 q_cf3955bf_1",
+      "target": "pull_week_traces compute_health_metrics post_summary_to_channel",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-plan-047",
+      "query": "q_af3e2762_0 q_7efba279_1 q_1ede672d_2 q_c3a38a9b_3 q_ffc95d19_4",
+      "target": "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-plan-047",
+      "query": "q_af3e2762_0 q_7efba279_1 q_1ede672d_2",
+      "target": "inventory_coupling_points design_ipc_boundary breaking_change_needed write_migration_guide note_compat_shim",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-plan-048",
+      "query": "q_246e9a3b_0 q_beacbfa1_1 q_9f797c24_2",
+      "target": "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-plan-048",
+      "query": "q_246e9a3b_0 q_beacbfa1_1",
+      "target": "sample_repeat_node_frequency model_cache_hit_rate project_token_savings",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-auto-049",
+      "query": "q_57bb2f8d_0 q_ebf783fc_1 q_815e786f_2 q_03b71cca_3 q_74be3db1_4 q_0da4bc97_5 q_3a25152e_6",
+      "target": "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-auto-049",
+      "query": "q_57bb2f8d_0 q_ebf783fc_1 q_815e786f_2 q_03b71cca_3 q_74be3db1_4",
+      "target": "fetch_open_issues classify_component_by_keywords embed_issue_bodies nearest_neighbor_vs_closed duplicate_found post_duplicate_comment apply_labels",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    },
+    {
+      "id": "iso-gs-auto-050",
+      "query": "q_c76c007b_0 q_0d9dd62f_1 q_3bbb6618_2 q_94765a79_3 q_a750cbc3_4",
+      "target": "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note",
+      "split": "renamed_iso",
+      "kind": "isomorphic_renamed"
+    },
+    {
+      "id": "partial-gs-auto-050",
+      "query": "q_c76c007b_0 q_0d9dd62f_1 q_3bbb6618_2",
+      "target": "parse_ci_failures rerun_failed_three_times still_failing move_to_quarantine_list log_transient_note",
+      "split": "partial_subgraph",
+      "kind": "shared_subgraph_renamed"
+    }
+  ]
+}

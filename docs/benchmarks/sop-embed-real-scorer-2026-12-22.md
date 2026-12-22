@@ -1,7 +1,7 @@
 # Real Embedding Scorer Probes (ADR-022 P3, local fastembed)
 
-- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）
-- base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）
+- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）；2026-12-22T00:15:21Z（held-out 合成 DAG 与结构相似度探针）
+- base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）、faaa9145（生产路径 A/B）
 - branch: master
 - 运行环境：Python 3.11.18, `fastembed==0.10.0`, `onnxruntime==1.32.0`, `numpy==2.4.6`
 - 模型（本地 ONNX，无外部 API key）：
@@ -9,7 +9,7 @@
   - `sentence-transformers/all-MiniLM-L6-v2`（384 维；HF repo `Qdrant/all-MiniLM-L6-v2-onnx` rev `d13954661f83248295ba75c1ed411eef3b7b936e`）
 - 方法：`scripts/sop_embed_vectors_fastembed.py` 对目录名与查询原文直接生成向量
   （未加 query instruction prefix）；用 `evals/sop_embed_eval.py --codec external` 做 cosine top-5 检索评测。
-- 重要边界：以下探针都是人工/确定性或仓库 golden 夹具，**不是**真实用户流量、真实 held-out DAG 或任务级成功 A/B；第 5 节虽走真实 `VectorExperienceBank` 检索路径，但衡量的仍是候选选择质量，不是端到端任务成功率。
+- 重要边界：以下探针都是人工/确定性或仓库 golden 夹具；第 6 节的 held-out DAG 是合成未见 DAG，第 7 节是 golden 派生结构探针；均**不是**真实用户流量、真实生产 held-out DAG 或任务级成功 A/B。第 5 节虽走真实 `VectorExperienceBank` 检索路径，但衡量的仍是候选选择质量，不是端到端任务成功率。
 
 ## Held-out results (k=5)
 
@@ -104,6 +104,46 @@
   公式含覆盖率和 Jaccard），因此数值不相同。四组上两个真实 embedding 模型仍高于
   生产词法回退路径。
 
+### 6. Held-out synthetic DAG node retrieval (`evals/heldout_dag_retrieval_truth.json`, n=64)
+
+- 由 `evals/heldout_dag_retrieval_gen.py` 生成 8 个此前未用过的合成领域
+  DAG（每图 8 节点，固定含 fork/join 的拓扑），查询用领域/动作同义改写
+  （如 `payment` 节点配 `transaction` 查询），刻意避开节点名 token。
+- 目录 64 个节点、64 条查询；仍是合成探针，不是真实生产 DAG 或用户查询。
+
+| codec | hit@5 | mAP@5 |
+|---|---:|---:|
+| none | 0.0781 | 0.0357 |
+| name_hash | 0.0938 | 0.0482 |
+| token_overlap (lexical baseline) | 0.2344 | 0.1070 |
+| bge-small-en-v1.5 | 0.7969 | 0.5531 |
+| all-MiniLM-L6-v2 | 0.9062 | 0.7263 |
+
+- 生产 `VectorExperienceBank` 路径（`sop_embed_bank_bench`）复核：`vector` 与
+  离线 cosine 逐项一致（bge 0.7969/0.5531，MiniLM 0.9062/0.7263），生产
+  `lexical_fallback` 为 0.2344/0.1070。
+
+### 7. Structural similarity probes (golden-derived renamed/partial DAGs)
+
+- 新增 `evals/structural_dag_similarity_gen.py` + `evals/structural_dag_similarity_eval.py`，
+  从 50 个 golden SOP 夹具派生：
+  - `renamed_iso`（n=50）：完整节点/kind/边不变，所有节点名替换为不透明 ID；
+  - `partial_subgraph`（n=47，仅 ≥3 节点的用例）：约 60% 节点的确定性 BFS
+    诱导子图，同样使用不透明节点名，测试共享子图匹配。
+- 离线结构特征 scorer（节点 kind/tool token、边 token、in/out-degree 组合，
+  相似度公式与生产词法回退同形：`0.6×containment + 0.4×Jaccard`）在
+  `kind_only` / `kind_edges` / `kind_edges_degree` 三种特征集上均为
+  hit@5=1.0000、top1=1.0000、mAP@5=1.0000；golden 夹具的 tool/kind 多重集合
+  本就区分度很高，结构特征在此探针上没有区分度损失。
+- 对照：只依赖节点名称的真实 embedding（目录文本=原始 golden 节点名拼接，
+  查询文本=不透明改写名拼接）接近随机：
+  - `renamed_iso`：bge 0.1400/0.0700，MiniLM 0.1000/0.0467；
+  - `partial_subgraph`：bge 0.1277/0.1011，MiniLM 0.0851/0.0404；
+  - 生产 `VectorExperienceBank` 路径 vector 结果与离线一致，`token_overlap`
+    与生产 `lexical_fallback` 均为 0.0000/0.0000（查询名与目录名无词法交集）。
+- 该探针刻意剥离节点名的语义信号，只证明结构特征是名称语义之外的必要补充
+  信号；离线结构 scorer 尚未接入生产，也不是真实 DAG/任务级成功证据。
+
 ## Interpretation
 
 - 两个真实预训练 embedding 模型在 task-description → skill held-out 上均超过
@@ -118,10 +158,16 @@
 - `name_hash` 在各组上均接近随机，仍不适合作为语义检索编码器。
 - 第 5 节确认真实向量可通过生产 `VectorExperienceBank::query_similar` 走通并在四组
   候选选择上超过生产 `lexical_fallback`，但这仍是选择代理指标。
-- 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 探针**上已补齐，
-  且已验证接入真实经验库检索路径的选择质量；但 P3 仍不满足生产接入决策条件——
-  缺少真实任务流量/held-out DAG/结构相似度评测，以及接入后的任务级成功 A/B
-  （检索是否改善 plan/selection outcome / 任务成功率）。
+- 第 6 节合成的未见 DAG 上，两个真实 embedding 模型相对生产词法回退有大幅 lift
+  （hit@5：0.7969 / 0.9062 vs 0.2344），但查询由生成器同义改写，仍非真实生产
+  DAG/流量。
+- 第 7 节结构探针中，结构特征 scorer 在节点名被剥离后仍能稳定命中同构/共享子图
+  目标，而只依赖节点名的真实 embedding 接近随机；说明结构信号与名称语义互补，
+  但该探针基于 golden 夹具且结构 scorer 尚未接入生产。
+- 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 与合成探针**上
+  已补齐，且已验证接入真实经验库检索路径的选择质量；但 P3 仍不满足生产接入决策
+  条件——缺少真实用户/任务流量、真实生产 held-out DAG、生产级结构相似度实现，
+  以及接入后的任务级成功 A/B（检索是否改善 plan/selection outcome / 任务成功率）。
   因此生产默认路径仍不接入节点 embedding。
 
 ## Reproduction
@@ -174,6 +220,42 @@ cargo run -q -p eval-runner --bin sop_embed_bank_bench -- \
   --truth evals/golden_sop_goal_retrieval_truth.json \
   --vectors /tmp/opencode/golden_sop_vectors_bge.json \
   --k 5
+
+# Held-out 合成 DAG 探针（truth 可重生成）
+python3 evals/heldout_dag_retrieval_gen.py
+/tmp/opencode/embed-venv/bin/python scripts/sop_embed_vectors_fastembed.py \
+  --truth evals/heldout_dag_retrieval_truth.json \
+  --model BAAI/bge-small-en-v1.5 \
+  --cache-dir /tmp/opencode/hf-cache \
+  --out /tmp/opencode/heldout_dag_vectors_bge_small.json
+python3 evals/sop_embed_eval.py \
+  --truth evals/heldout_dag_retrieval_truth.json \
+  --codec external \
+  --vectors /tmp/opencode/heldout_dag_vectors_bge_small.json \
+  --k 5 --split heldout_dag
+cargo run -q -p eval-runner --bin sop_embed_bank_bench -- \
+  --truth evals/heldout_dag_retrieval_truth.json \
+  --vectors /tmp/opencode/heldout_dag_vectors_bge_small.json \
+  --k 5 --split heldout_dag
+
+# 结构相似度探针（golden 派生改名/部分子图 + 名称 embedding 对照）
+python3 evals/structural_dag_similarity_gen.py
+python3 evals/structural_dag_similarity_eval.py --k 5
+/tmp/opencode/embed-venv/bin/python scripts/sop_embed_vectors_fastembed.py \
+  --truth evals/structural_dag_name_embedding_truth.json \
+  --model BAAI/bge-small-en-v1.5 \
+  --cache-dir /tmp/opencode/hf-cache \
+  --out /tmp/opencode/structural_dag_name_vectors_bge_small.json
+python3 evals/sop_embed_eval.py \
+  --truth evals/structural_dag_name_embedding_truth.json \
+  --codec external \
+  --vectors /tmp/opencode/structural_dag_name_vectors_bge_small.json \
+  --k 5 --split renamed_iso
+python3 evals/sop_embed_eval.py \
+  --truth evals/structural_dag_name_embedding_truth.json \
+  --codec external \
+  --vectors /tmp/opencode/structural_dag_name_vectors_bge_small.json \
+  --k 5 --split partial_subgraph
 ```
 
 （第 5 节其余数据集把 `--truth` / `--vectors` 替换为对应文件即可：
