@@ -454,5 +454,2478 @@
       "category": "self_healing",
       "kind": "golden_sop_goal_to_expected_sop"
     }
-  ]
+  ],
+  "graphs": {
+    "node0 read_config wasm fs/read | node1 extract_settings wasm text/extract_json | edge0to1": {
+      "case_id": "gs-file-001",
+      "nodes": [
+        {
+          "name": "read_config",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/read",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "extract_settings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "text/extract_json",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "node0 list_docs wasm fs/glob | node1 copy_files retry 3 wasm fs/copy | node2 verify_backup wasm fs/list | edge0to1 edge1to2": {
+      "case_id": "gs-file-002",
+      "nodes": [
+        {
+          "name": "list_docs",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/glob",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "copy_files",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "fs/copy",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "verify_backup",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/list",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 search_old_api wasm grep/search | node1 replace_all wasm sed/replace | node2 run_tests test cargo test --quiet | edge0to1 edge1to2": {
+      "case_id": "gs-file-003",
+      "nodes": [
+        {
+          "name": "search_old_api",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/search",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "replace_all",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sed/replace",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_tests",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --quiet",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 run_failing_test wasm exec/test | node1 locate_bug wasm lsp/diagnostics | node2 apply_fix wasm edit/write | node3 verify_fix test cargo test auth | edge0to1 edge1to2 edge2to3": {
+      "case_id": "gs-code-004",
+      "nodes": [
+        {
+          "name": "run_failing_test",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "exec/test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "locate_bug",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "lsp/diagnostics",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "apply_fix",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "verify_fix",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test auth",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 find_duplicates wasm grep/multimatch | node1 create_module wasm fs/write | node2 update_call_sites wasm edit/multi | node3 full_test_suite test cargo test | node4 cleanup wasm fmt/all | edge0to1 edge0to2 edge1to3 edge2to3 edge3to4": {
+      "case_id": "gs-code-005",
+      "nodes": [
+        {
+          "name": "find_duplicates",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/multimatch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "create_module",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fs/write",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "update_call_sites",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/multi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "full_test_suite",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        },
+        {
+          "name": "cleanup",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fmt/all",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    "node0 check_current wasm cargo/tree | node1 bump_version wasm toml/edit | node2 build_check wasm cargo/check | node3 has_errors branch errors | node4 test_after_upgrade test cargo test | edge0to1 edge1to2 edge2to3 edge3to4": {
+      "case_id": "gs-dep-006",
+      "nodes": [
+        {
+          "name": "check_current",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/tree",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "bump_version",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "toml/edit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "build_check",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/check",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "has_errors",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "errors": 3
+            },
+            "default_next": 2
+          }
+        },
+        {
+          "name": "test_after_upgrade",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    "node0 collect_warnings wasm clippy/run | node1 fix_each wasm edit/iterative | node2 clippy_clean test cargo clippy -- -D warnings | edge0to1 edge1to2": {
+      "case_id": "gs-lint-007",
+      "nodes": [
+        {
+          "name": "collect_warnings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "clippy/run",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "fix_each",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/iterative",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "clippy_clean",
+          "kind": {
+            "type": "Test",
+            "command": "cargo clippy -- -D warnings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 run_fmt wasm cargo/fmt | node1 stage_changes wasm git/add | node2 commit_fmt wasm git/commit | edge0to1 edge1to2": {
+      "case_id": "gs-fmt-008",
+      "nodes": [
+        {
+          "name": "run_fmt",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/fmt",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "stage_changes",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/add",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "commit_fmt",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/commit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 soft_reset wasm git/reset_soft | node1 confirm_status wasm git/status | edge0to1": {
+      "case_id": "gs-git-009",
+      "nodes": [
+        {
+          "name": "soft_reset",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/reset_soft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "confirm_status",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/status",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "node0 list_pub_fns wasm rustdoc/scan | node1 write_docstrings wasm edit/docs | node2 doc_build test cargo doc --no-deps | edge0to1 edge1to2": {
+      "case_id": "gs-doc-010",
+      "nodes": [
+        {
+          "name": "list_pub_fns",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "rustdoc/scan",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_docstrings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/docs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "doc_build",
+          "kind": {
+            "type": "Test",
+            "command": "cargo doc --no-deps",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 repro_debug wasm cargo/build_debug | node1 repro_release wasm cargo/build_release | node2 diff_flags wasm config/compare | node3 isolate_opt_issue wasm cargo/build_release_lto_off | edge0to2 edge1to2 edge2to3": {
+      "case_id": "gs-build-011",
+      "nodes": [
+        {
+          "name": "repro_debug",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_debug",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "repro_release",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "diff_flags",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/compare",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "isolate_opt_issue",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/build_release_lto_off",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 measure_baseline wasm bench/startup | node1 profile_hotspots wasm prof/flamegraph | node2 lazy_init_heavy_deps wasm edit/refactor | node3 measure_after test bench/startup_compare | edge0to1 edge1to2 edge2to3": {
+      "case_id": "gs-perf-012",
+      "nodes": [
+        {
+          "name": "measure_baseline",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/startup",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "profile_hotspots",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "prof/flamegraph",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "lazy_init_heavy_deps",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/refactor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "measure_after",
+          "kind": {
+            "type": "Test",
+            "command": "bench/startup_compare",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 identify_error_paths wasm analysis/scan_cfg | node1 write_err_tests wasm edit/tests | node2 run_new_tests test cargo test config::tests | edge0to1 edge1to2": {
+      "case_id": "gs-test-013",
+      "nodes": [
+        {
+          "name": "identify_error_paths",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/scan_cfg",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_err_tests",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/tests",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_new_tests",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test config::tests",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 clean_target wasm cargo/clean | node1 full_build retry 3 wasm cargo/build | node2 integration_suite test cargo test --workspace | edge0to1 edge1to2": {
+      "case_id": "gs-test-014",
+      "nodes": [
+        {
+          "name": "clean_target",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/clean",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "full_build",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "integration_suite",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test --workspace",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 define_bench_baseline wasm bench/baseline_capture | node1 wire_cron_job wasm ci/add_workflow | node2 regression_detected branch fail pass | node3 notify_slack wasm webhook/post | node4 archive_trend wasm storage/save_report | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-test-015",
+      "nodes": [
+        {
+          "name": "define_bench_baseline",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bench/baseline_capture",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "wire_cron_job",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/add_workflow",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "regression_detected",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "fail": 2,
+              "pass": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "notify_slack",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/post",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "archive_trend",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "storage/save_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 craft_adversarial_input wasm fixture/gen_infinite_loop | node1 execute_with_limit wasm sandboxd/execute | node2 assert_fuel_trap wasm verify/fuel_consumed_equals_limit | edge0to1 edge1to2": {
+      "case_id": "gs-test-016",
+      "nodes": [
+        {
+          "name": "craft_adversarial_input",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/gen_infinite_loop",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "execute_with_limit",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sandboxd/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_fuel_trap",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/fuel_consumed_equals_limit",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 configure_proptest_cases wasm env/set_seed | node1 run_proptest test cargo test resolver_proptest | node2 report_minimal_failures wasm log/shrink_report | edge0to1 edge1to2": {
+      "case_id": "gs-test-017",
+      "nodes": [
+        {
+          "name": "configure_proptest_cases",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "env/set_seed",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_proptest",
+          "kind": {
+            "type": "Test",
+            "command": "cargo test resolver_proptest",
+            "workdir": null
+          }
+        },
+        {
+          "name": "report_minimal_failures",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/shrink_report",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 export_openapi wasm http/dump_openapi | node1 export_proto_desc wasm grpc/descriptor | node2 schema_diff wasm tools/json_diff | node3 contract_gate test check/no_breaking_changes | edge0to2 edge1to2 edge2to3": {
+      "case_id": "gs-test-018",
+      "nodes": [
+        {
+          "name": "export_openapi",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/dump_openapi",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "export_proto_desc",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grpc/descriptor",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "schema_diff",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tools/json_diff",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "contract_gate",
+          "kind": {
+            "type": "Test",
+            "command": "check/no_breaking_changes",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 start_execution wasm kernel/execute_goal | node1 kill_daemon_at_node2 wasm chaos/inject_fault | node2 daemon_alive branch no yes | node3 assert_success_via_bridge wasm verify/event_stream | node4 fallback_local_exec retry 3 wasm sandbox/local_execute | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-test-019",
+      "nodes": [
+        {
+          "name": "start_execution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "kill_daemon_at_node2",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "chaos/inject_fault",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "daemon_alive",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "assert_success_via_bridge",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/event_stream",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "fallback_local_exec",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sandbox/local_execute",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 record_as_project_a wasm mem/record_exp | node1 query_as_project_b wasm mem/query_exp | node2 assert_empty_cross_project wasm verify/no_leak | edge0to1 edge1to2": {
+      "case_id": "gs-test-020",
+      "nodes": [
+        {
+          "name": "record_as_project_a",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "query_as_project_b",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_exp",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_empty_cross_project",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/no_leak",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 metis_ping retry 3 wasm metis/analyse | node1 momus_ping retry 3 wasm momus/review_plan | node2 librarian_ping retry 3 wasm librarian/research | node3 scribe_ping retry 3 wasm scribe/update_docs | node4 security_ping retry 3 wasm security/threat_model": {
+      "case_id": "gs-test-021",
+      "nodes": [
+        {
+          "name": "metis_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "metis/analyse",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "momus_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "momus/review_plan",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "librarian_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "librarian/research",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "scribe_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "scribe/update_docs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "security_ping",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "security/threat_model",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": []
+    },
+    "node0 seed_critique_text wasm fixture/critique_with_keyword | node1 run_reflection wasm core/reflect | node2 assert_no_evolution_signal wasm verify/signals_empty | edge0to1 edge1to2": {
+      "case_id": "gs-test-022",
+      "nodes": [
+        {
+          "name": "seed_critique_text",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/critique_with_keyword",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_reflection",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/reflect",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "assert_no_evolution_signal",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "verify/signals_empty",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 summarize_decisions wasm llm/summarize | node1 record_experiences wasm mem/record_batch | edge0to1": {
+      "case_id": "gs-mem-023",
+      "nodes": [
+        {
+          "name": "summarize_decisions",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/summarize",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "record_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/record_batch",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "node0 query_similar_experiences wasm mem/query_migration_failures | node1 prior_art_exists branch novel reuse | node2 adapt_prior_solution wasm plan/from_experience | node3 synthesize_novel_plan wasm sop/synthesize | edge0to1 edge1to2 edge1to3": {
+      "case_id": "gs-mem-024",
+      "nodes": [
+        {
+          "name": "query_similar_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_migration_failures",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "prior_art_exists",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "reuse": 2,
+              "novel": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "adapt_prior_solution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "plan/from_experience",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "synthesize_novel_plan",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/synthesize",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    "node0 gather_requirements wasm analysis/goal_decompose | node1 generate_draft_sop wasm sop/draft | node2 validate_dag_acyclic test graph/topo_check | node3 enroll_golden_if_best wasm golden/enroll | edge0to1 edge1to2 edge2to3": {
+      "case_id": "gs-cog-025",
+      "nodes": [
+        {
+          "name": "gather_requirements",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/goal_decompose",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "generate_draft_sop",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "validate_dag_acyclic",
+          "kind": {
+            "type": "Test",
+            "command": "graph/topo_check",
+            "workdir": null
+          }
+        },
+        {
+          "name": "enroll_golden_if_best",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "golden/enroll",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 load_candidate_config wasm sop/get_config | node1 heuristic_evaluate wasm eval/heuristic_score | node2 score_above_threshold branch accept reject_and_refine | node3 proceed_to_execution wasm kernel/execute | node4 back_to_synthesis retry 3 wasm sop/refine | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-cog-026",
+      "nodes": [
+        {
+          "name": "load_candidate_config",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/get_config",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "heuristic_evaluate",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "eval/heuristic_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "score_above_threshold",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "accept": 3,
+              "reject_and_refine": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "proceed_to_execution",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "back_to_synthesis",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "sop/refine",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 execute_with_prediction wasm core/execute_measured_path | node1 compute_deviation wasm reflect/deviation_score | node2 deviation_over_threshold branch continue pivot | node3 trigger_pivot_reflection wasm reflect/deep | node4 log_continue wasm trace/append_ok | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-cog-027",
+      "nodes": [
+        {
+          "name": "execute_with_prediction",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "core/execute_measured_path",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "compute_deviation",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deviation_score",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "deviation_over_threshold",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "pivot": 3,
+              "continue": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "trigger_pivot_reflection",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "reflect/deep",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "log_continue",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/append_ok",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 export_recent_measurements wasm ctx/export_trace_fuel | node1 feed_detector_observe wasm anomaly/observe_batch | node2 persist_ewma_state wasm store/save_baseline | edge0to1 edge1to2": {
+      "case_id": "gs-cog-028",
+      "nodes": [
+        {
+          "name": "export_recent_measurements",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ctx/export_trace_fuel",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "feed_detector_observe",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "anomaly/observe_batch",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "persist_ewma_state",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "store/save_baseline",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 analyze_complexity wasm complexity/classify | node1 simple_task branch complex yes | node2 set_budget_two wasm depth/set_budget_2 | node3 default_budget_from_analyzer wasm depth/initial_budget | edge0to1 edge1to2 edge1to3": {
+      "case_id": "gs-cog-029",
+      "nodes": [
+        {
+          "name": "analyze_complexity",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "complexity/classify",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "simple_task",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "complex": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "set_budget_two",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/set_budget_2",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "default_budget_from_analyzer",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "depth/initial_budget",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    "node0 list_all_experiences wasm mem/list_recent | node1 cluster_by_jaccard_over_08 wasm mem/group_similar | node2 keep_best_of_cluster wasm mem/prune_low_confidence | edge0to1 edge1to2": {
+      "case_id": "gs-cog-030",
+      "nodes": [
+        {
+          "name": "list_all_experiences",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/list_recent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "cluster_by_jaccard_over_08",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/group_similar",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "keep_best_of_cluster",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/prune_low_confidence",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 drain_connections wasm bridge/drain_graceful | node1 reload_binary wasm systemd/restart | node2 health_poll_until_ready wasm http/wait_health | node3 sse_reconnect_verified test sse/client_reconnect_probe | edge0to1 edge1to2 edge2to3": {
+      "case_id": "gs-ops-031",
+      "nodes": [
+        {
+          "name": "drain_connections",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "bridge/drain_graceful",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "reload_binary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "systemd/restart",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "health_poll_until_ready",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "http/wait_health",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "sse_reconnect_verified",
+          "kind": {
+            "type": "Test",
+            "command": "sse/client_reconnect_probe",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 update_keyring wasm config/set_provider_keys | node1 probe_primary retry 3 wasm llm/chat_ping | node2 primary_ok branch check_fallback yes | node3 done_log wasm log/info_rotated | node4 probe_secondary wasm llm/chat_fallback_ping | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-ops-032",
+      "nodes": [
+        {
+          "name": "update_keyring",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_provider_keys",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "probe_primary",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "llm/chat_ping",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "primary_ok",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "check_fallback": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "done_log",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/info_rotated",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "probe_secondary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/chat_fallback_ping",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 enable_json_logging wasm tracing/config_json | node1 install_collector_sidecar wasm deploy/vector_agent | node2 search_across_sources test query/unified_search | edge0to1 edge1to2": {
+      "case_id": "gs-ops-033",
+      "nodes": [
+        {
+          "name": "enable_json_logging",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/config_json",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "install_collector_sidecar",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deploy/vector_agent",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "search_across_sources",
+          "kind": {
+            "type": "Test",
+            "command": "query/unified_search",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 parse_workflow_json wasm json/load_n8n | node1 map_nodes_to_kinds wasm sop/convert_nodes | node2 map_connections_to_edges wasm sop/convert_edges | node3 roundtrip_validate test sop/from_config_check | edge0to1 edge1to2 edge2to3": {
+      "case_id": "gs-int-034",
+      "nodes": [
+        {
+          "name": "parse_workflow_json",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "json/load_n8n",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "map_nodes_to_kinds",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_nodes",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "map_connections_to_edges",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sop/convert_edges",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "roundtrip_validate",
+          "kind": {
+            "type": "Test",
+            "command": "sop/from_config_check",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 bump_manifest_version wasm skill/bump_semver | node1 publish_with_backoff retry 3 wasm market/publish | node2 verify_listing wasm market/search_self | edge0to1 edge1to2": {
+      "case_id": "gs-int-035",
+      "nodes": [
+        {
+          "name": "bump_manifest_version",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "skill/bump_semver",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "publish_with_backoff",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "market/publish",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "verify_listing",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "market/search_self",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 enable_dual_write_flag wasm config/set_feature_flag | node1 wrap_state_set_hook wasm edit/state_layer | node2 consistency_probe test check/stores_match | edge0to1 edge1to2": {
+      "case_id": "gs-int-036",
+      "nodes": [
+        {
+          "name": "enable_dual_write_flag",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/set_feature_flag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "wrap_state_set_hook",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/state_layer",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "consistency_probe",
+          "kind": {
+            "type": "Test",
+            "command": "check/stores_match",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 cargo_deny_check wasm deny/audit | node1 vulnerabilities_found branch clean yes | node2 upgrade_critical_crates retry 3 wasm cargo/update_pkgs | node3 report_clean wasm report/no_action | edge0to1 edge1to2 edge1to3": {
+      "case_id": "gs-sec-037",
+      "nodes": [
+        {
+          "name": "cargo_deny_check",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "deny/audit",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "vulnerabilities_found",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 2,
+              "clean": 3
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "upgrade_critical_crates",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/update_pkgs",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "report_clean",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/no_action",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ]
+    },
+    "node0 inventory_unwraps wasm grep/count_unwrap_non_test | node1 propagate_with_thiserror wasm edit/to_typeserror | node2 unwrap_free_check test grep/verify_zero_unwrap | edge0to1 edge1to2": {
+      "case_id": "gs-sec-038",
+      "nodes": [
+        {
+          "name": "inventory_unwraps",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "grep/count_unwrap_non_test",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "propagate_with_thiserror",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "edit/to_typeserror",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "unwrap_free_check",
+          "kind": {
+            "type": "Test",
+            "command": "grep/verify_zero_unwrap",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 subscribe_execution_events wasm sse/connect_events | node1 render_fuel_chart_htmx wasm html/partial_update | node2 e2e_chart_populates test browser/probe_dom | edge0to1 edge1to2": {
+      "case_id": "gs-webui-039",
+      "nodes": [
+        {
+          "name": "subscribe_execution_events",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "sse/connect_events",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "render_fuel_chart_htmx",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "html/partial_update",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "e2e_chart_populates",
+          "kind": {
+            "type": "Test",
+            "command": "browser/probe_dom",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 aggregate_changelog wasm git/log_since_last_tag | node1 bump_workspace_versions wasm cargo/set_version | node2 build_release_binaries retry 3 wasm cargo/build_release_all | node3 tag_and_push wasm git/tag_push | node4 upload_artifacts wasm gh/release_upload | edge0to1 edge1to2 edge2to3 edge3to4": {
+      "case_id": "gs-release-040",
+      "nodes": [
+        {
+          "name": "aggregate_changelog",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/log_since_last_tag",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "bump_workspace_versions",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cargo/set_version",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "build_release_binaries",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/build_release_all",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "tag_and_push",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "git/tag_push",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "upload_artifacts",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "gh/release_upload",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ]
+      ]
+    },
+    "node0 dump_recent_queries wasm log/extract_query_stats | node1 inspect_embedding_provider wasm config/get_embedding | node2 using_dummy_embeddings branch no yes | node3 conclude_hash_vectors_no_semantics wasm analysis/report | node4 investigate_other_factors wasm analysis/deeper_profile | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-an-041",
+      "nodes": [
+        {
+          "name": "dump_recent_queries",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "log/extract_query_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "inspect_embedding_provider",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "config/get_embedding",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "using_dummy_embeddings",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "yes": 3,
+              "no": 4
+            },
+            "default_next": 3
+          }
+        },
+        {
+          "name": "conclude_hash_vectors_no_semantics",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/report",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "investigate_other_factors",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/deeper_profile",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 prepare_query_ground_truth_pairs wasm fixture/recall_dataset | node1 recall_jaccard_path wasm mem/query_forced_lexical | node2 recall_dummy_vector_path wasm mem/query_forced_vector | node3 emit_precision_recall_table wasm report/comparison_csv | edge0to1 edge0to2 edge1to3 edge2to3": {
+      "case_id": "gs-an-042",
+      "nodes": [
+        {
+          "name": "prepare_query_ground_truth_pairs",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "fixture/recall_dataset",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "recall_jaccard_path",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_lexical",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "recall_dummy_vector_path",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "mem/query_forced_vector",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "emit_precision_recall_table",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/comparison_csv",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ],
+        [
+          2,
+          3
+        ]
+      ]
+    },
+    "node0 export_all_traces wasm trace/export_range | node1 group_by_node_count_fuel_avg wasm analysis/aggregate | node2 render_top_ten_table wasm report/markdown_table | edge0to1 edge1to2": {
+      "case_id": "gs-an-043",
+      "nodes": [
+        {
+          "name": "export_all_traces",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_range",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "group_by_node_count_fuel_avg",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/aggregate",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "render_top_ten_table",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/markdown_table",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 enable_span_export wasm tracing/console_export | node1 run_single_goal wasm kernel/execute_goal | node2 annotate_stage_boundaries wasm analysis/span_tree | edge0to1 edge1to2": {
+      "case_id": "gs-an-044",
+      "nodes": [
+        {
+          "name": "enable_span_export",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "tracing/console_export",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "run_single_goal",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "kernel/execute_goal",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "annotate_stage_boundaries",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/span_tree",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 collect_evidence_overlap_stats wasm analysis/api_endpoint_counts | node1 write_adr_markdown wasm docs/new_adr | node2 adr_template_conformance test lint/markdown_headings | edge0to1 edge1to2": {
+      "case_id": "gs-syn-045",
+      "nodes": [
+        {
+          "name": "collect_evidence_overlap_stats",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/api_endpoint_counts",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "write_adr_markdown",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/new_adr",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "adr_template_conformance",
+          "kind": {
+            "type": "Test",
+            "command": "lint/markdown_headings",
+            "workdir": null
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 pull_week_traces wasm trace/export_week | node1 compute_health_metrics wasm analysis/loop_stats | node2 post_summary_to_channel wasm webhook/weekly_digest | edge0to1 edge1to2": {
+      "case_id": "gs-syn-046",
+      "nodes": [
+        {
+          "name": "pull_week_traces",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/export_week",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "compute_health_metrics",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/loop_stats",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "post_summary_to_channel",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "webhook/weekly_digest",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 inventory_coupling_points wasm analysis/find_shared_memory_paths | node1 design_ipc_boundary wasm arch/grpc_contract_draft | node2 breaking_change_needed branch compatible major_bump | node3 write_migration_guide wasm docs/migration_md | node4 note_compat_shim wasm docs/version_matrix | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-plan-047",
+      "nodes": [
+        {
+          "name": "inventory_coupling_points",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/find_shared_memory_paths",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "design_ipc_boundary",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "arch/grpc_contract_draft",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "breaking_change_needed",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "major_bump": 3,
+              "compatible": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "write_migration_guide",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/migration_md",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "note_compat_shim",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "docs/version_matrix",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    },
+    "node0 sample_repeat_node_frequency wasm trace/node_repeat_histogram | node1 model_cache_hit_rate wasm analysis/cache_simulation | node2 project_token_savings wasm calc/tokens_times_rate | edge0to1 edge1to2": {
+      "case_id": "gs-plan-048",
+      "nodes": [
+        {
+          "name": "sample_repeat_node_frequency",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "trace/node_repeat_histogram",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "model_cache_hit_rate",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "analysis/cache_simulation",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "project_token_savings",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "calc/tokens_times_rate",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "node0 fetch_open_issues wasm github/list_issues | node1 classify_component_by_keywords wasm llm/route_label | node2 embed_issue_bodies wasm embed/text | node3 nearest_neighbor_vs_closed wasm vector/search_similar_filtered | node4 duplicate_found branch comment_dup label_only | node5 post_duplicate_comment retry 3 wasm github/comment | node6 apply_labels wasm github/label_add | edge0to1 edge0to2 edge2to3 edge3to4 edge4to5 edge4to6": {
+      "case_id": "gs-auto-049",
+      "nodes": [
+        {
+          "name": "fetch_open_issues",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/list_issues",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "classify_component_by_keywords",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "llm/route_label",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "embed_issue_bodies",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "embed/text",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "nearest_neighbor_vs_closed",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "vector/search_similar_filtered",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "duplicate_found",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "comment_dup": 5,
+              "label_only": 6
+            },
+            "default_next": 6
+          }
+        },
+        {
+          "name": "post_duplicate_comment",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "github/comment",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "apply_labels",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "github/label_add",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          4,
+          5
+        ],
+        [
+          4,
+          6
+        ]
+      ]
+    },
+    "node0 parse_ci_failures wasm ci/failed_jobs | node1 rerun_failed_three_times retry 3 wasm cargo/test_specific | node2 still_failing branch quarantine transient_flake | node3 move_to_quarantine_list wasm cfg/mark_ignored | node4 log_transient_note wasm report/flake_note | edge0to1 edge1to2 edge2to3 edge2to4": {
+      "case_id": "gs-auto-050",
+      "nodes": [
+        {
+          "name": "parse_ci_failures",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "ci/failed_jobs",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "rerun_failed_three_times",
+          "kind": {
+            "type": "Retry",
+            "child": {
+              "type": "Wasm",
+              "tool_id": "cargo/test_specific",
+              "fuel_limit": 100000
+            },
+            "max_retries": 3
+          }
+        },
+        {
+          "name": "still_failing",
+          "kind": {
+            "type": "Branch",
+            "branches": {
+              "quarantine": 3,
+              "transient_flake": 4
+            },
+            "default_next": 4
+          }
+        },
+        {
+          "name": "move_to_quarantine_list",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "cfg/mark_ignored",
+            "fuel_limit": 100000
+          }
+        },
+        {
+          "name": "log_transient_note",
+          "kind": {
+            "type": "Wasm",
+            "tool_id": "report/flake_note",
+            "fuel_limit": 100000
+          }
+        }
+      ],
+      "edges": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          2,
+          4
+        ]
+      ]
+    }
+  }
 }

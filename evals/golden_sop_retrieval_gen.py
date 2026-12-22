@@ -9,6 +9,7 @@ from case id/category/notes, to avoid leaking the answer.
 Output conforms to `evals/sop_embed_eval.py --truth`:
   catalog: unique SOP candidate texts
   queries: {id, query: goal, target: candidate text, split: difficulty, category}
+  graphs: candidate text -> {case_id, nodes, edges} for pipeline/execution probes
 """
 
 from __future__ import annotations
@@ -65,10 +66,17 @@ def main() -> None:
 
     cases = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     catalog: list[str] = []
+    graphs: dict[str, dict] = {}
     queries: list[dict] = []
     for case in cases:
         candidate = sop_text(case["expected_sop"])
         catalog.append(candidate)
+        expected_sop = case["expected_sop"]
+        graphs[candidate] = {
+            "case_id": case["id"],
+            "nodes": expected_sop.get("nodes", []),
+            "edges": expected_sop.get("edges", []),
+        }
         queries.append(
             {
                 "id": case["id"],
@@ -94,6 +102,7 @@ def main() -> None:
         "catalog": unique_catalog,
         "dags": [],
         "queries": queries,
+        "graphs": graphs,
     }
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +111,7 @@ def main() -> None:
     )
     print(
         f"wrote {out_path} cases={len(cases)} catalog={len(unique_catalog)} "
-        f"queries={len(queries)}"
+        f"queries={len(queries)} graphs={len(graphs)}"
     )
 
 
