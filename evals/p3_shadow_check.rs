@@ -15,7 +15,11 @@
 //! Without `--input` it only verifies that the schema parses and compiles as
 //! JSON Schema Draft 2020-12. With `--input`, blank lines are ignored; every
 //! other line must be one JSON object matching the schema and must have a
-//! unique `sample_id` within the file.
+//! unique `sample_id` within the file. `--audit` additionally prints a
+//! read-only Phase 1 summary (flag violations, selected-null rate, control vs
+//! shadow top-1 agreement, execution/status/cost/latency aggregates, and
+//! whether free text or only token counts were retained). It never writes or
+//! collects records.
 
 use std::collections::HashSet;
 use std::fs;
@@ -33,6 +37,7 @@ struct InputReport {
     invalid: usize,
     duplicates: usize,
     errors: Vec<String>,
+    valid_records: Vec<Value>,
 }
 
 fn load_schema(path: &str) -> Result<Value> {
@@ -67,6 +72,7 @@ fn validate_jsonl(schema: &JSONSchema, text: &str) -> InputReport {
         invalid: 0,
         duplicates: 0,
         errors: Vec::new(),
+        valid_records: Vec::new(),
     };
     let mut seen_sample_ids: HashSet<String> = HashSet::new();
 
@@ -103,15 +109,159 @@ fn validate_jsonl(schema: &JSONSchema, text: &str) -> InputReport {
             }
         }
         report.valid += 1;
+        report.valid_records.push(value);
     }
 
     report
+}
+
+#[derive(Default)]
+struct AuditReport {
+    records: usize,
+    embedding_off: usize,
+    shadow_on: usize,
+    flag_violations: usize,
+    selected_null: usize,
+    top1_comparable: usize,
+    top1_agreement: usize,
+    status_success: usize,
+    status_failure: usize,
+    status_aborted: usize,
+    accepted: usize,
+    rollback: usize,
+    iterations_total: u64,
+    tokens_total: u64,
+    latency_total: u64,
+    latency_max: u64,
+    latency_values: Vec<u64>,
+    query_text: usize,
+    token_count_only: usize,
+}
+
+fn audit_records(records: &[Value]) -> AuditReport {
+    let mut audit = AuditReport {
+        records: records.len(),
+        ..AuditReport::default()
+    };
+    for record in records {
+        let embedding = record.pointer("/provenance/flags/embedding").and_then(Value::as_str);
+        let shadow = record.pointer("/provenance/flags/shadow").and_then(Value::as_str);
+        let embedding_ok = embedding == Some("off");
+        let shadow_ok = shadow == Some("on");
+        if embedding_ok {
+            audit.embedding_off += 1;
+        }
+        if shadow_ok {
+            audit.shadow_on += 1;
+        }
+        if !embedding_ok || !shadow_ok {
+            audit.flag_violations += 1;
+        }
+
+        if record.pointer("/retrieval/selected").is_some_and(Value::is_null) {
+            audit.selected_null += 1;
+        }
+        let control_top1 =
+            record.pointer("/retrieval/control/candidates/0").and_then(Value::as_str);
+        let shadow_top1 = record.pointer("/retrieval/shadow/candidates/0").and_then(Value::as_str);
+        if let (Some(control), Some(shadow)) = (control_top1, shadow_top1) {
+            audit.top1_comparable += 1;
+            if control == shadow {
+                audit.top1_agreement += 1;
+            }
+        }
+
+        match record.pointer("/execution/status").and_then(Value::as_str) {
+            Some("success") => audit.status_success += 1,
+            Some("failure") => audit.status_failure += 1,
+            Some("aborted") => audit.status_aborted += 1,
+            _ => {},
+        }
+        if record.pointer("/execution/accepted").and_then(Value::as_bool) == Some(true) {
+            audit.accepted += 1;
+        }
+        if record.pointer("/execution/rollback").and_then(Value::as_bool) == Some(true) {
+            audit.rollback += 1;
+        }
+        if let Some(iterations) = record.pointer("/execution/iterations").and_then(Value::as_u64) {
+            audit.iterations_total += iterations;
+        }
+        if let Some(tokens) = record.pointer("/execution/tokens_est").and_then(Value::as_u64) {
+            audit.tokens_total += tokens;
+        }
+        if let Some(latency) = record.pointer("/execution/latency_ms").and_then(Value::as_u64) {
+            audit.latency_total += latency;
+            audit.latency_max = audit.latency_max.max(latency);
+            audit.latency_values.push(latency);
+        }
+
+        if record.pointer("/query/text").is_some() {
+            audit.query_text += 1;
+        } else if record.pointer("/query/token_count").is_some() {
+            audit.token_count_only += 1;
+        }
+    }
+    audit
+}
+
+fn nearest_rank_p95(values: &mut [u64]) -> Option<u64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_unstable();
+    let len = values.len();
+    let rank = (95 * len).div_ceil(100);
+    values.get(rank.saturating_sub(1).min(len - 1)).copied()
+}
+
+fn print_audit(audit: &AuditReport) {
+    println!(
+        "audit: records={} embedding_off={} shadow_on={} flag_violations={}",
+        audit.records, audit.embedding_off, audit.shadow_on, audit.flag_violations
+    );
+    let agreement_ratio = if audit.top1_comparable == 0 {
+        0.0
+    } else {
+        audit.top1_agreement as f64 / audit.top1_comparable as f64
+    };
+    println!(
+        "audit: selected_null={} top1_agreement={}/{} ({:.4})",
+        audit.selected_null, audit.top1_agreement, audit.top1_comparable, agreement_ratio
+    );
+    println!(
+        "audit: execution success={} failure={} aborted={} accepted={} rollback={}",
+        audit.status_success,
+        audit.status_failure,
+        audit.status_aborted,
+        audit.accepted,
+        audit.rollback
+    );
+    if audit.records == 0 {
+        println!("audit: no valid records; averages/p95 unavailable");
+        return;
+    }
+    let count = audit.records as f64;
+    let mut latencies = audit.latency_values.clone();
+    let p95 = nearest_rank_p95(&mut latencies).unwrap_or(0);
+    println!(
+        "audit: avg_iterations={:.4} avg_tokens_est={:.4} avg_latency_ms={:.4} p95_latency_ms={} max_latency_ms={}",
+        audit.iterations_total as f64 / count,
+        audit.tokens_total as f64 / count,
+        audit.latency_total as f64 / count,
+        p95,
+        audit.latency_max
+    );
+    println!(
+        "audit: query_text={} token_count_only={}",
+        audit.query_text, audit.token_count_only
+    );
 }
 
 fn main() -> Result<()> {
     let mut schema_path = DEFAULT_SCHEMA_PATH.to_string();
     let mut input_path: Option<String> = None;
     let mut max_errors: usize = 20;
+    let mut audit = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -121,6 +271,7 @@ fn main() -> Result<()> {
             "--input" => {
                 input_path = Some(args.next().context("--input needs a path")?);
             },
+            "--audit" => audit = true,
             "--max-errors" => {
                 max_errors = args
                     .next()
@@ -130,12 +281,15 @@ fn main() -> Result<()> {
             },
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--max-errors 20]"
+                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--max-errors 20]"
                 );
                 return Ok(());
             },
             other => bail!("unknown argument: {other}"),
         }
+    }
+    if audit && input_path.is_none() {
+        bail!("--audit requires --input");
     }
 
     let schema_value = load_schema(&schema_path)?;
@@ -157,6 +311,9 @@ fn main() -> Result<()> {
     }
     if report.errors.len() > max_errors {
         println!("  ... {} more error(s)", report.errors.len() - max_errors);
+    }
+    if audit {
+        print_audit(&audit_records(&report.valid_records));
     }
     if report.invalid > 0 {
         bail!(
@@ -332,5 +489,65 @@ mod tests {
         assert!(report.errors.iter().any(|err| err.contains("line 6: schema")));
         assert!(report.errors.iter().any(|err| err.contains("line 4: duplicate sample_id")));
         assert!(report.errors.iter().any(|err| err.contains("line 5: invalid JSON")));
+        assert_eq!(report.valid_records.len(), report.valid);
+    }
+
+    #[test]
+    fn audit_summarizes_flags_agreement_and_costs() {
+        let control = protocol_example();
+
+        let mut shadow_differs = protocol_example();
+        shadow_differs["sample_id"] = Value::from("sample-2");
+        shadow_differs["retrieval"]["shadow"]["candidates"][0] = Value::from("<other-id>");
+        shadow_differs["retrieval"]["selected"] = Value::Null;
+        shadow_differs["execution"] = serde_json::json!({
+            "status": "failure",
+            "accepted": false,
+            "iterations": 5,
+            "tokens_est": 2000,
+            "latency_ms": 900,
+            "rollback": true
+        });
+        shadow_differs["provenance"]["flags"]["embedding"] = Value::from("on");
+        shadow_differs["query"] = serde_json::json!({ "token_count": 12, "lang": "en" });
+
+        let audit = audit_records(&[control, shadow_differs]);
+        assert_eq!(audit.records, 2);
+        assert_eq!(audit.embedding_off, 1);
+        assert_eq!(audit.shadow_on, 2);
+        assert_eq!(audit.flag_violations, 1);
+        assert_eq!(audit.selected_null, 1);
+        assert_eq!(audit.top1_comparable, 2);
+        assert_eq!(audit.top1_agreement, 1);
+        assert_eq!(audit.status_success, 1);
+        assert_eq!(audit.status_failure, 1);
+        assert_eq!(audit.status_aborted, 0);
+        assert_eq!(audit.accepted, 1);
+        assert_eq!(audit.rollback, 1);
+        assert_eq!(audit.iterations_total, 2 + 5);
+        assert_eq!(audit.tokens_total, 1234 + 2000);
+        assert_eq!(audit.latency_total, 456 + 900);
+        assert_eq!(audit.latency_max, 900);
+        assert_eq!(audit.query_text, 1);
+        assert_eq!(audit.token_count_only, 1);
+    }
+
+    #[test]
+    fn audit_handles_empty_records() {
+        let audit = audit_records(&[]);
+        assert_eq!(audit.records, 0);
+        assert_eq!(audit.top1_agreement, 0);
+        assert_eq!(audit.latency_values.len(), 0);
+    }
+
+    #[test]
+    fn nearest_rank_p95_uses_ceiling_rank() {
+        assert_eq!(nearest_rank_p95(&mut []), None);
+        assert_eq!(nearest_rank_p95(&mut [10]), Some(10));
+        assert_eq!(nearest_rank_p95(&mut [1, 2, 3, 4]), Some(4));
+        let mut hundred: Vec<u64> = (1..=100).collect();
+        assert_eq!(nearest_rank_p95(&mut hundred), Some(95));
+        let mut shuffled = vec![900u64, 100, 500, 200];
+        assert_eq!(nearest_rank_p95(&mut shuffled), Some(900));
     }
 }

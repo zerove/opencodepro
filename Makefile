@@ -880,7 +880,7 @@ sop-embed-eval-task-heldout:
 sop-embed-pipeline-smoke:
 	cargo test -p eval-runner --bin sop_embed_pipeline_bench
 
-# ADR-022 P3 影子采集 schema（Draft 2020-12）编译 / 协议示例 / 反例 smoke
+# ADR-022 P3 影子采集 schema（Draft 2020-12）编译 / 协议示例 / 反例 / 只读审计汇总 smoke
 # （只读校验器；不实现采集、不改变生产路径）
 p3-shadow-schema-smoke:
 	cargo test -p eval-runner --bin p3-shadow-check
