@@ -18,8 +18,10 @@
 //! unique `sample_id` within the file. `--audit` additionally prints a
 //! read-only Phase 1 summary (flag violations, selected-null rate, control vs
 //! shadow top-1 agreement, execution/status/cost/latency aggregates, and
-//! whether free text or only token counts were retained). It never writes or
-//! collects records.
+//! whether free text or only token counts were retained). Opt-in strict checks
+//! (`--require-clean-flags`, `--require-selected-null-when-empty`) fail closed
+//! on protocol-incoherent audit counters; default behavior is unchanged. It
+//! never writes or collects records.
 
 use std::collections::HashSet;
 use std::fs;
@@ -123,6 +125,7 @@ struct AuditReport {
     shadow_on: usize,
     flag_violations: usize,
     selected_null: usize,
+    selected_present_when_control_empty: usize,
     top1_comparable: usize,
     top1_agreement: usize,
     status_success: usize,
@@ -159,8 +162,16 @@ fn audit_records(records: &[Value]) -> AuditReport {
             audit.flag_violations += 1;
         }
 
-        if record.pointer("/retrieval/selected").is_some_and(Value::is_null) {
+        let control_candidates_empty = record
+            .pointer("/retrieval/control/candidates")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty);
+        let selected_is_null = record.pointer("/retrieval/selected").is_some_and(Value::is_null);
+        if selected_is_null {
             audit.selected_null += 1;
+        }
+        if control_candidates_empty && !selected_is_null {
+            audit.selected_present_when_control_empty += 1;
         }
         let control_top1 =
             record.pointer("/retrieval/control/candidates/0").and_then(Value::as_str);
@@ -226,8 +237,12 @@ fn print_audit(audit: &AuditReport) {
         audit.top1_agreement as f64 / audit.top1_comparable as f64
     };
     println!(
-        "audit: selected_null={} top1_agreement={}/{} ({:.4})",
-        audit.selected_null, audit.top1_agreement, audit.top1_comparable, agreement_ratio
+        "audit: selected_null={} selected_present_when_control_empty={} top1_agreement={}/{} ({:.4})",
+        audit.selected_null,
+        audit.selected_present_when_control_empty,
+        audit.top1_agreement,
+        audit.top1_comparable,
+        agreement_ratio
     );
     println!(
         "audit: execution success={} failure={} aborted={} accepted={} rollback={}",
@@ -263,6 +278,8 @@ fn main() -> Result<()> {
     let mut input_path: Option<String> = None;
     let mut max_errors: usize = 20;
     let mut audit = false;
+    let mut require_clean_flags = false;
+    let mut require_selected_null_when_empty = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -273,6 +290,8 @@ fn main() -> Result<()> {
                 input_path = Some(args.next().context("--input needs a path")?);
             },
             "--audit" => audit = true,
+            "--require-clean-flags" => require_clean_flags = true,
+            "--require-selected-null-when-empty" => require_selected_null_when_empty = true,
             "--max-errors" => {
                 max_errors = args
                     .next()
@@ -282,7 +301,7 @@ fn main() -> Result<()> {
             },
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--max-errors 20]"
+                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--require-clean-flags] [--require-selected-null-when-empty] [--max-errors 20]"
                 );
                 return Ok(());
             },
@@ -291,6 +310,9 @@ fn main() -> Result<()> {
     }
     if audit && input_path.is_none() {
         bail!("--audit requires --input");
+    }
+    if (require_clean_flags || require_selected_null_when_empty) && !audit {
+        bail!("--require-clean-flags/--require-selected-null-when-empty require --audit");
     }
 
     let schema_value = load_schema(&schema_path)?;
@@ -313,14 +335,33 @@ fn main() -> Result<()> {
     if report.errors.len() > max_errors {
         println!("  ... {} more error(s)", report.errors.len() - max_errors);
     }
-    if audit {
-        print_audit(&audit_records(&report.valid_records));
-    }
+    let audit_report = if audit {
+        let audit_report = audit_records(&report.valid_records);
+        print_audit(&audit_report);
+        Some(audit_report)
+    } else {
+        None
+    };
     if report.invalid > 0 {
         bail!(
             "shadow log validation failed: {} invalid record(s) in {input_path}",
             report.invalid
         );
+    }
+    if let Some(audit_report) = audit_report {
+        if require_clean_flags && audit_report.flag_violations > 0 {
+            bail!(
+                "shadow audit strict check failed: flag_violations={} (expected embedding=off shadow=on)",
+                audit_report.flag_violations
+            );
+        }
+        if require_selected_null_when_empty && audit_report.selected_present_when_control_empty > 0
+        {
+            bail!(
+                "shadow audit strict check failed: selected_present_when_control_empty={} (control-empty records must have selected=null)",
+                audit_report.selected_present_when_control_empty
+            );
+        }
     }
     Ok(())
 }
@@ -522,6 +563,7 @@ mod tests {
         assert_eq!(audit.shadow_on, 2);
         assert_eq!(audit.flag_violations, 1);
         assert_eq!(audit.selected_null, 1);
+        assert_eq!(audit.selected_present_when_control_empty, 0);
         assert_eq!(audit.top1_comparable, 2);
         assert_eq!(audit.top1_agreement, 1);
         assert_eq!(audit.status_success, 1);
@@ -535,6 +577,18 @@ mod tests {
         assert_eq!(audit.latency_max, 900);
         assert_eq!(audit.query_text, 1);
         assert_eq!(audit.token_count_only, 1);
+    }
+
+    #[test]
+    fn audit_flags_selected_present_when_control_has_no_candidates() {
+        let mut record = protocol_example();
+        record["retrieval"]["control"]["candidates"] = serde_json::json!([]);
+        record["retrieval"]["shadow"]["candidates"] = serde_json::json!(["<opaque-id>"]);
+        // selected remains non-null object; this is schema-valid but protocol-incoherent.
+        let audit = audit_records(&[record]);
+        assert_eq!(audit.selected_null, 0);
+        assert_eq!(audit.selected_present_when_control_empty, 1);
+        assert_eq!(audit.top1_comparable, 0);
     }
 
     #[test]

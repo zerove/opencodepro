@@ -890,7 +890,15 @@ p3-shadow-schema-smoke:
 p3-truth-schema-smoke:
 	cargo test -p eval-runner --bin p3-truth-check
 
-.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke cognitive-stage-snapshot
+# ADR-022 P3 预注册冻结模板 schema（Draft 2020-12）/ 协议示例 smoke
+# （只读校验器；不批准 D1-D4、不启动采集或 A/B）
+p3-freeze-schema-smoke:
+	cargo test -p eval-runner --bin p3-freeze-check
+
+# ADR-022 P3 全部 schema/协议契约 smoke（只读）
+p3-schema-smoke: p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke
+
+.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke p3-schema-smoke cognitive-stage-snapshot
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容

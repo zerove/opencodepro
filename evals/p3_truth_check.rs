@@ -17,7 +17,9 @@
 //! JSON Schema Draft 2020-12. With `--truth`, the file must match the schema
 //! and pass the same provenance/structure gate used by the Phase 0 harness
 //! `--require-real-heldout` flag (non-empty frozen metadata, unique ids,
-//! catalog/DAG membership, edge bounds and acyclicity).
+//! catalog/DAG membership, edge bounds and acyclicity). `--print-sha256` prints
+//! the file's SHA-256 for freeze records; `--expect-sha256 <hex>` fails closed
+//! on mismatch. Both are read-only and do not generate or modify truth data.
 
 mod p3_truth_gate;
 
@@ -27,6 +29,7 @@ use anyhow::{bail, Context, Result};
 use jsonschema::{Draft, JSONSchema};
 use p3_truth_gate::require_real_heldout_truth;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-heldout-truth-schema.json";
 const EXPECTED_SCHEMA_URI: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -57,6 +60,21 @@ fn validation_errors(schema: &JSONSchema, value: &Value) -> Vec<String> {
     }
 }
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+fn normalize_sha256(value: &str) -> Result<String> {
+    let normalized = value.trim().to_ascii_lowercase();
+    let valid = normalized.len() == 64 && normalized.bytes().all(|b| b.is_ascii_hexdigit());
+    if !valid {
+        bail!("--expect-sha256 must be a 64-char lowercase/uppercase hex SHA-256");
+    }
+    Ok(normalized)
+}
+
 struct TruthCounts {
     catalog: usize,
     dags: usize,
@@ -76,6 +94,8 @@ fn main() -> Result<()> {
     let mut schema_path = DEFAULT_SCHEMA_PATH.to_string();
     let mut truth_path: Option<String> = None;
     let mut max_errors: usize = 20;
+    let mut print_sha256 = false;
+    let mut expect_sha256: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -92,14 +112,23 @@ fn main() -> Result<()> {
                     .parse()
                     .context("--max-errors must be an integer")?;
             },
+            "--print-sha256" => print_sha256 = true,
+            "--expect-sha256" => {
+                expect_sha256 = Some(normalize_sha256(
+                    &args.next().context("--expect-sha256 needs a hex value")?,
+                )?);
+            },
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-truth-check [--schema <schema.json>] [--truth <truth.json>] [--max-errors 20]"
+                    "usage: p3-truth-check [--schema <schema.json>] [--truth <truth.json>] [--print-sha256] [--expect-sha256 <hex>] [--max-errors 20]"
                 );
                 return Ok(());
             },
             other => bail!("unknown argument: {other}"),
         }
+    }
+    if (print_sha256 || expect_sha256.is_some()) && truth_path.is_none() {
+        bail!("--print-sha256/--expect-sha256 require --truth");
     }
 
     let schema_value = load_schema(&schema_path)?;
@@ -109,10 +138,22 @@ fn main() -> Result<()> {
         return Ok(());
     };
 
-    let text =
-        fs::read_to_string(&truth_path).with_context(|| format!("read truth {truth_path}"))?;
+    let bytes = fs::read(&truth_path).with_context(|| format!("read truth {truth_path}"))?;
+    let actual_sha256 = sha256_hex(&bytes);
+    if print_sha256 {
+        println!("p3-truth-check: sha256={actual_sha256}");
+    }
+    if let Some(expected) = expect_sha256.as_deref() {
+        if actual_sha256 != expected {
+            bail!(
+                "truth sha256 mismatch for {truth_path}: expected {expected}, got {actual_sha256}"
+            );
+        }
+        println!("p3-truth-check: sha256_match=ok");
+    }
+
     let truth: Value =
-        serde_json::from_str(&text).with_context(|| format!("parse truth {truth_path}"))?;
+        serde_json::from_slice(&bytes).with_context(|| format!("parse truth {truth_path}"))?;
     let errors = validation_errors(&compiled, &truth);
     if !errors.is_empty() {
         println!(
@@ -306,5 +347,19 @@ mod tests {
                 "protocol example missing {field}"
             );
         }
+    }
+
+    #[test]
+    fn sha256_helpers_are_stable_and_validate_format() {
+        let digest = sha256_hex(b"p3-truth");
+        assert_eq!(digest.len(), 64);
+        assert_eq!(digest, sha256_hex(b"p3-truth"));
+        assert_ne!(digest, sha256_hex(b"p3-truth-2"));
+        assert_eq!(
+            normalize_sha256(&digest.to_uppercase()).expect("upper"),
+            digest
+        );
+        assert!(normalize_sha256("not-hex").is_err());
+        assert!(normalize_sha256("abc").is_err());
     }
 }

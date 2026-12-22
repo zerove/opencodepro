@@ -12,6 +12,7 @@ license = "MIT OR Apache-2.0"
 walkdir = "2"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.10"
 tokio = { version = "1.0", features = ["full"] }
 async-trait = "0.1"
 regex = "1.10"
@@ -70,6 +71,10 @@ path = "p3_shadow_check.rs"
 [[bin]]
 name = "p3-truth-check"
 path = "p3_truth_check.rs"
+
+[[bin]]
+name = "p3-freeze-check"
+path = "p3_freeze_check.rs"
 
 [[bin]]
 name = "self-prog-demo"

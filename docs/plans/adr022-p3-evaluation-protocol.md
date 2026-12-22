@@ -113,7 +113,10 @@
 （`make p3-shadow-schema-smoke`），并可对未来 JSONL 日志检查格式与重复
 `sample_id`；加 `--audit` 时只读汇总 Phase 1 所需的 flag 违规、`selected=null`
 比例、control/shadow top-1 一致率、执行状态/成本/延迟与文本保留情况。
-它不实现采集或任何写入路径，审计输出也不能替代真实任务级 A/B。
+可选严格检查 `--require-clean-flags`（要求 `embedding=off`/`shadow=on` 无违规）
+与 `--require-selected-null-when-empty`（控制候选为空时 `selected` 必须为 null）
+只在显式指定时 fail closed；默认行为不变。它不实现采集或任何写入路径，审计
+输出也不能替代真实任务级 A/B。
 
 约束：
 
@@ -237,32 +240,50 @@ dag_id}` 结构，额外强制：
 
 ## 5. 冻结模板（启动前填写）
 
-```text
-freeze_id:
-frozen_at_utc:
-freeze_commit:
-primary_metric_formula:
-baseline_success_rate:
-MDE_delta:
-alpha / power:
-required_n_per_arm:
-assignment_unit:
-sampling_rate:
-exclusion_rules:
-frozen_slices:
-offline_gate_threshold:
-shadow_duration_and_sample:
-guardrails:
-  p95_latency_max:
-  token_cost_max:
-  error_rate_max:
-  rollback_rate_max:
-kill_switch_path:
-rollback_owner / oncall:
-provider / model_id / embedding_dim:
+机器可读模板见 [`adr022-p3-freeze-schema.json`](./adr022-p3-freeze-schema.json)
+（Draft 2020-12，未批准）；只读校验器 `evals/p3_freeze_check.rs`
+（`p3-freeze-check --freeze <file>`，`make p3-freeze-schema-smoke`）校验字段
+完整性、类型/范围、非空值与 date-time 格式。`--require-approved` 仅检查
+`status=approved`，不证明 D1-D4 已批准，也不启动任何实验。
+
+```json
+{
+  "schema_version": 1,
+  "status": "draft",
+  "freeze_id": "<opaque-freeze-id>",
+  "frozen_at_utc": "2026-12-22T00:00:00Z",
+  "freeze_commit": "<git-sha>",
+  "primary_metric_formula": "<task-success formula>",
+  "baseline_success_rate": 0.0,
+  "mde_delta": 0.05,
+  "alpha": 0.05,
+  "power": 0.8,
+  "required_n_per_arm": 1,
+  "assignment_unit": "<request-or-project>",
+  "sampling_rate": 0.1,
+  "exclusion_rules": ["<pre-registered exclusion rule>"],
+  "frozen_slices": ["<project-or-domain-slice>"],
+  "offline_gate_threshold": "<hit@5 delta and slice guard>",
+  "shadow_duration_and_sample": "<fixed window / fixed N>",
+  "guardrails": {
+    "p95_latency_max": "<ms or relative bound>",
+    "token_cost_max": "<budget bound>",
+    "error_rate_max": "<rate bound>",
+    "rollback_rate_max": "<rate bound>"
+  },
+  "kill_switch_path": "<config/flag path; default off>",
+  "rollback_owner": "<owner/oncall>",
+  "provider": {
+    "name": "<provider>",
+    "model_id": "<embedding-model-id>",
+    "embedding_dim": 1
+  },
+  "notes": "Draft example only; fill with real approved values before Phase 1/2."
+}
 ```
 
-未填写完整并评审前，不启动 Phase 1/2。
+示例中的占位值只说明字段，不是批准后的冻结记录；未填写完整并评审前，不启动
+Phase 1/2。
 
 ## 6. 当前完成度与下一步依赖
 
@@ -271,8 +292,9 @@ provider / model_id / embedding_dim:
 | golden / 合成 / 真实 embedding 离线探针 | 已完成，仅开发证据 |
 | 生产 `VectorExperienceBank` 路径 A/B | 已完成，仅为选择代理 |
 | 确定性 retrieval→selection→execution 代理 harness | 已完成，含 oracle/敏感性/tie-break 检查；见 benchmark §9 |
-| 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；schema 经 Draft 2020-12 编译/示例/反例 smoke 校验（`make p3-shadow-schema-smoke`）；校验器可对 JSONL 做 `--audit` 只读汇总（flag 违规、top-1 一致率、执行/成本/延迟、文本保留），采集实现未开始 |
-| Phase 0 held-out truth schema 与只读校验器（opt-in 门禁） | 已加入 `adr022-p3-heldout-truth-schema.json` 与 `p3-truth-check`（`make p3-truth-schema-smoke`）；两个 harness 的 `--require-real-heldout` 执行 provenance+结构门禁；不改变 golden/合成默认运行 |
+| 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；shadow schema 经 Draft 2020-12 编译/示例/反例 smoke 校验（`make p3-shadow-schema-smoke`）；校验器支持 `--audit` 只读汇总与 opt-in 严格检查（`--require-clean-flags`、`--require-selected-null-when-empty`）；采集实现未开始 |
+| Phase 0 held-out truth schema 与只读校验器（opt-in 门禁） | 已加入 `adr022-p3-heldout-truth-schema.json` 与 `p3-truth-check`（`make p3-truth-schema-smoke`）；支持只读 `--print-sha256`/`--expect-sha256` 冻结哈希证据；两个 harness 的 `--require-real-heldout` 执行 provenance+结构门禁；不改变 golden/合成默认运行 |
+| 冻结模板 schema 与只读校验器 | 已加入 `adr022-p3-freeze-schema.json` 与 `p3-freeze-check`（`make p3-freeze-schema-smoke`，`make p3-schema-smoke` 聚合）；仅校验模板完整性/字段约束，不代表 D1-D4 批准或启动实验 |
 | 结构相似度探针（含难负样本/tool 匿名化） | 负结果，停止推进接入 |
 | D1 真实脱敏数据、D2 真实 held-out DAG | 缺失，阻塞 |
 | D3 真实 provider/预算、D4 隐私审批 | 缺失，阻塞 |
