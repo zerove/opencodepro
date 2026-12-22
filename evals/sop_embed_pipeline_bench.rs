@@ -62,7 +62,7 @@ enum Workload {
 }
 
 struct MapEmbeddingClient {
-    vectors: HashMap<String, Vec<f32>>,
+    vectors: Arc<HashMap<String, Vec<f32>>>,
     fail: AtomicBool,
 }
 
@@ -462,6 +462,54 @@ fn load_fixture(truth_path: &str, vectors_path: &str, workload: Workload) -> Res
         golden_graphs,
         dags,
     })
+}
+
+/// Build an in-memory production `VectorExperienceBank` with the catalog
+/// recorded in sorted-name order. `reverse_timestamps` assigns descending
+/// timestamps, which reverses the `timestamp DESC` tie order used by
+/// `list_recent_experiences` when lexical scores tie. This is only for the
+/// deterministic tie-break sensitivity check, not a retrieval variant.
+async fn build_bank(
+    catalog: &[String],
+    vectors: Arc<HashMap<String, Vec<f32>>>,
+    reverse_timestamps: bool,
+) -> Result<(VectorExperienceBank, Arc<MapEmbeddingClient>)> {
+    let cache = CacheConfig::default();
+    let store = MfsStore::new("sqlite::memory:", &cache).await.context("init MfsStore")?;
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.context("connect sqlite")?;
+    let vector_store = VectorMemoryStore::new(pool).await.context("init VectorMemoryStore")?;
+    let client = Arc::new(MapEmbeddingClient {
+        vectors,
+        fail: AtomicBool::new(false),
+    });
+    let bank = VectorExperienceBank::new(Arc::new(store), Arc::new(vector_store), client.clone())
+        .await
+        .context("init VectorExperienceBank")?;
+    let catalog_len = catalog.len();
+    for (i, text) in catalog.iter().enumerate() {
+        let time_index = if reverse_timestamps {
+            catalog_len - 1 - i
+        } else {
+            i
+        };
+        let exp = ExperienceTuple {
+            context_text: text.clone(),
+            context_hash: format!("catalog-{i}"),
+            action_id: format!("doc-{i}"),
+            project_id: None,
+            outcome_success: true,
+            deviation_score: 0.0,
+            cost: 0,
+            timestamp: 1_700_000_000 + time_index as u64,
+            embedding: None,
+            visual_embedding: None,
+            insight: None,
+            version: 0,
+            vector_clock: Default::default(),
+        };
+        bank.record(exp).await.with_context(|| format!("record catalog entry {i}"))?;
+    }
+    Ok((bank, client))
 }
 
 async fn collect_rankings(
@@ -883,6 +931,47 @@ fn evaluate_heldout(
     })
 }
 
+struct EvalInputs<'a> {
+    workload: Workload,
+    queries: &'a [QuerySpec],
+    catalog: &'a [String],
+    graphs: &'a HashMap<String, Graph>,
+    dags: &'a [Graph],
+}
+
+impl EvalInputs<'_> {
+    fn evaluate(&self, rankings: &[Vec<usize>], k: usize, threshold: f64) -> Result<EvalOutput> {
+        match self.workload {
+            Workload::GoldenSop => evaluate_golden(
+                self.queries,
+                rankings,
+                self.catalog,
+                self.graphs,
+                k,
+                threshold,
+            ),
+            Workload::HeldoutDag => {
+                evaluate_heldout(self.queries, rankings, self.catalog, self.dags, k)
+            },
+        }
+    }
+
+    /// Theoretical selection ceiling for this deterministic proxy: every
+    /// query's top-1 is its exact target. Not a retrievable system result.
+    fn oracle_rankings(&self) -> Result<Vec<Vec<usize>>> {
+        let index: HashMap<&str, usize> =
+            self.catalog.iter().enumerate().map(|(i, name)| (name.as_str(), i)).collect();
+        let mut rankings = Vec::with_capacity(self.queries.len());
+        for q in self.queries {
+            let Some(&target_idx) = index.get(q.target.as_str()) else {
+                bail!("query {}: oracle target not in catalog", q.id);
+            };
+            rankings.push(vec![target_idx]);
+        }
+        Ok(rankings)
+    }
+}
+
 fn print_method(label: &str, workload: Workload, eval: &EvalOutput, k: usize) {
     let common = &eval.common;
     println!("{label}:");
@@ -1034,6 +1123,257 @@ fn print_degradation(
     }
 }
 
+fn print_ceiling_gap(workload: Workload, oracle: &EvalOutput, eval: &EvalOutput, label: &str) {
+    let o = &oracle.common;
+    let c = &eval.common;
+    println!(
+        "ceiling_gap(oracle - {label}): hit@1={:+.4} convergence={:+.4} avg_attempts={:+.4} token_top1={:+.1} token_loop={:+.1}",
+        o.hit_at_1 - c.hit_at_1,
+        o.convergence - c.convergence,
+        o.avg_iterations - c.avg_iterations,
+        o.avg_tokens_top1 - c.avg_tokens_top1,
+        o.avg_tokens_loop - c.avg_tokens_loop
+    );
+    match workload {
+        Workload::GoldenSop => {
+            if let (Some(o), Some(c)) = (&oracle.golden, &eval.golden) {
+                println!(
+                    "  execution_proxy_gap: pass@1={:+.4} pass_within_k={:+.4} top1_node_jaccard={:+.4} top1_edge_jaccard={:+.4}",
+                    o.pass_at_1 - c.pass_at_1,
+                    o.pass_within_k - c.pass_within_k,
+                    o.top1_node_jaccard - c.top1_node_jaccard,
+                    o.top1_edge_jaccard - c.top1_edge_jaccard
+                );
+            }
+        },
+        Workload::HeldoutDag => {
+            if let (Some(o), Some(c)) = (&oracle.heldout, &eval.heldout) {
+                println!(
+                    "  execution_proxy_gap: top1_dag_complete={:+.4} top1_executed_nodes={:+.4} retry_dag_complete={:+.4} retry_executed_nodes={:+.4} retry_dag_avg_attempts={:+.4}",
+                    o.top1_dag_complete - c.top1_dag_complete,
+                    o.top1_executed_nodes - c.top1_executed_nodes,
+                    o.retry_dag_complete - c.retry_dag_complete,
+                    o.retry_executed_nodes - c.retry_executed_nodes,
+                    o.retry_dag_avg_iterations - c.retry_dag_avg_iterations
+                );
+            }
+        },
+    }
+}
+
+fn print_sensitivity(
+    inputs: &EvalInputs<'_>,
+    rankings_by_method: &[(&str, &[Vec<usize>])],
+    ks: &[usize],
+    threshold: f64,
+) -> Result<()> {
+    println!("sensitivity (k, threshold={threshold:.2}):");
+    for (label, rankings) in rankings_by_method {
+        for &k in ks {
+            let eval = inputs.evaluate(rankings, k, threshold)?;
+            let common = &eval.common;
+            match inputs.workload {
+                Workload::GoldenSop => {
+                    let stats = eval.golden.as_ref().context("golden sensitivity stats missing")?;
+                    println!(
+                        "  {label} k={k}: hit@1={:.4} convergence@{k}={:.4} avg_attempts={:.4} pass@1={:.4} pass_within_k={:.4} top1_node_jaccard={:.4}",
+                        common.hit_at_1,
+                        common.convergence,
+                        common.avg_iterations,
+                        stats.pass_at_1,
+                        stats.pass_within_k,
+                        stats.top1_node_jaccard
+                    );
+                },
+                Workload::HeldoutDag => {
+                    let stats =
+                        eval.heldout.as_ref().context("heldout sensitivity stats missing")?;
+                    println!(
+                        "  {label} k={k}: hit@1={:.4} convergence@{k}={:.4} avg_attempts={:.4} top1_dag_complete={:.4} top1_executed_nodes={:.4} retry_dag_complete={:.4} retry_executed_nodes={:.4} retry_dag_avg_attempts={:.4}",
+                        common.hit_at_1,
+                        common.convergence,
+                        common.avg_iterations,
+                        stats.top1_dag_complete,
+                        stats.top1_executed_nodes,
+                        stats.retry_dag_complete,
+                        stats.retry_executed_nodes,
+                        stats.retry_dag_avg_iterations
+                    );
+                },
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_threshold_sensitivity(
+    inputs: &EvalInputs<'_>,
+    rankings_by_method: &[(&str, &[Vec<usize>])],
+    k: usize,
+    thresholds: &[f64],
+) -> Result<()> {
+    println!("threshold_sensitivity (golden-sop, k={k}):");
+    let oracle_rankings = inputs.oracle_rankings()?;
+    let oracle_eval = inputs.evaluate(&oracle_rankings, k, 1.0)?;
+    if let Some(stats) = &oracle_eval.golden {
+        println!(
+            "  oracle_ceiling: pass@1={:.4} pass_within_k={:.4} (theoretical, not a system result)",
+            stats.pass_at_1, stats.pass_within_k
+        );
+    }
+    for (label, rankings) in rankings_by_method {
+        for &threshold in thresholds {
+            let eval = inputs.evaluate(rankings, k, threshold)?;
+            let stats = eval.golden.as_ref().context("golden threshold stats missing")?;
+            println!(
+                "  {label} threshold={threshold:.2}: pass@1={:.4} pass_within_k={:.4} top1_node_jaccard={:.4} top1_edge_jaccard={:.4}",
+                stats.pass_at_1,
+                stats.pass_within_k,
+                stats.top1_node_jaccard,
+                stats.top1_edge_jaccard
+            );
+        }
+    }
+    Ok(())
+}
+
+fn print_tie_break_check(
+    workload: Workload,
+    ascending: &EvalOutput,
+    descending: &EvalOutput,
+    k: usize,
+    limit: usize,
+) {
+    let a = &ascending.common;
+    let d = &descending.common;
+    println!("tie_break_check (lexical_fallback, catalog timestamp order):");
+    println!(
+        "  ascending: hit@1={:.4} convergence@{k}={:.4} avg_attempts={:.4}",
+        a.hit_at_1, a.convergence, a.avg_iterations
+    );
+    println!(
+        "  descending: hit@1={:.4} convergence@{k}={:.4} avg_attempts={:.4}",
+        d.hit_at_1, d.convergence, d.avg_iterations
+    );
+    println!(
+        "  delta(desc-asc): hit@1={:+.4} convergence={:+.4} avg_attempts={:+.4}",
+        d.hit_at_1 - a.hit_at_1,
+        d.convergence - a.convergence,
+        d.avg_iterations - a.avg_iterations
+    );
+    match workload {
+        Workload::GoldenSop => {
+            if let (Some(a), Some(d)) = (&ascending.golden, &descending.golden) {
+                println!(
+                    "  ascending: pass@1={:.4} pass_within_k={:.4}; descending: pass@1={:.4} pass_within_k={:.4}",
+                    a.pass_at_1, a.pass_within_k, d.pass_at_1, d.pass_within_k
+                );
+            }
+        },
+        Workload::HeldoutDag => {
+            if let (Some(a), Some(d)) = (&ascending.heldout, &descending.heldout) {
+                println!(
+                    "  ascending: retry_dag_complete={:.4} retry_executed_nodes={:.4}; descending: retry_dag_complete={:.4} retry_executed_nodes={:.4}",
+                    a.retry_dag_complete,
+                    a.retry_executed_nodes,
+                    d.retry_dag_complete,
+                    d.retry_executed_nodes
+                );
+            }
+        },
+    }
+    let mut top1_changed = 0usize;
+    let mut asc_hit_only = 0usize;
+    let mut desc_hit_only = 0usize;
+    let mut asc_only_ids = Vec::new();
+    let mut desc_only_ids = Vec::new();
+    let mut examples = Vec::new();
+    for (x, y) in ascending.query_outcomes.iter().zip(descending.query_outcomes.iter()) {
+        if x.top1_label != y.top1_label {
+            top1_changed += 1;
+            if examples.len() < limit {
+                examples.push((x, y));
+            }
+        }
+        if x.hit_at_1 && !y.hit_at_1 {
+            asc_hit_only += 1;
+            asc_only_ids.push(x.id.as_str());
+        }
+        if !x.hit_at_1 && y.hit_at_1 {
+            desc_hit_only += 1;
+            desc_only_ids.push(y.id.as_str());
+        }
+    }
+    println!(
+        "  top1_changed={top1_changed} asc_hit_only={asc_hit_only} desc_hit_only={desc_hit_only}"
+    );
+    println!(
+        "  asc_hit_only_ids={} desc_hit_only_ids={}",
+        if asc_only_ids.is_empty() {
+            "none".to_string()
+        } else {
+            asc_only_ids.join(",")
+        },
+        if desc_only_ids.is_empty() {
+            "none".to_string()
+        } else {
+            desc_only_ids.join(",")
+        }
+    );
+    for (x, y) in examples {
+        println!(
+            "  - id={} target={} asc_top1={} (hit@1={}) desc_top1={} (hit@1={})",
+            x.id, x.target_label, x.top1_label, x.hit_at_1, y.top1_label, y.hit_at_1
+        );
+    }
+}
+
+fn parse_usize_list(value: &str, flag: &str) -> Result<Vec<usize>> {
+    let mut out = Vec::new();
+    for item in value.split(',') {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            bail!("{flag}: empty list item");
+        }
+        let parsed = trimmed
+            .parse::<usize>()
+            .with_context(|| format!("{flag}: invalid integer '{trimmed}'"))?;
+        if parsed == 0 {
+            bail!("{flag}: values must be >= 1");
+        }
+        out.push(parsed);
+    }
+    if out.is_empty() {
+        bail!("{flag}: empty list");
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+fn parse_f64_list(value: &str, flag: &str) -> Result<Vec<f64>> {
+    let mut out = Vec::new();
+    for item in value.split(',') {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            bail!("{flag}: empty list item");
+        }
+        let parsed = trimmed
+            .parse::<f64>()
+            .with_context(|| format!("{flag}: invalid number '{trimmed}'"))?;
+        if !(parsed > 0.0 && parsed <= 1.0) {
+            bail!("{flag}: values must be in (0, 1]");
+        }
+        out.push(parsed);
+    }
+    if out.is_empty() {
+        bail!("{flag}: empty list");
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| a.total_cmp(b).is_eq());
+    Ok(out)
+}
+
 fn parse_workload(value: &str) -> Result<Workload> {
     match value {
         "golden" | "golden-sop" => Ok(Workload::GoldenSop),
@@ -1050,6 +1390,10 @@ async fn main() -> Result<()> {
     let mut k: usize = 5;
     let mut threshold: f64 = 0.5;
     let mut examples: usize = 5;
+    let mut oracle = false;
+    let mut sensitivity_ks: Vec<usize> = Vec::new();
+    let mut sensitivity_thresholds: Vec<f64> = Vec::new();
+    let mut tie_break_check = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -1079,9 +1423,19 @@ async fn main() -> Result<()> {
                     .parse()
                     .context("--examples must be an integer")?;
             },
+            "--oracle" => oracle = true,
+            "--sensitivity-ks" => {
+                let value = args.next().context("--sensitivity-ks needs a value")?;
+                sensitivity_ks = parse_usize_list(&value, "--sensitivity-ks")?;
+            },
+            "--sensitivity-thresholds" => {
+                let value = args.next().context("--sensitivity-thresholds needs a value")?;
+                sensitivity_thresholds = parse_f64_list(&value, "--sensitivity-thresholds")?;
+            },
+            "--tie-break-check" => tie_break_check = true,
             "--help" | "-h" => {
                 println!(
-                    "usage: sop_embed_pipeline_bench --workload <golden-sop|heldout-dag> --truth <truth.json> --vectors <vectors.json> [--k 5] [--threshold 0.5] [--examples 5]"
+                    "usage: sop_embed_pipeline_bench --workload <golden-sop|heldout-dag> --truth <truth.json> --vectors <vectors.json> [--k 5] [--threshold 0.5] [--examples 5] [--oracle] [--sensitivity-ks 1,3,5,10] [--sensitivity-thresholds 0.3,0.5,0.7] [--tie-break-check]"
                 );
                 return Ok(());
             },
@@ -1098,6 +1452,10 @@ async fn main() -> Result<()> {
         bail!("--threshold must be in (0, 1]");
     }
     let workload = parse_workload(&workload_arg)?;
+    if !sensitivity_thresholds.is_empty() && workload != Workload::GoldenSop {
+        bail!("--sensitivity-thresholds only applies to golden-sop");
+    }
+    let collect_k = sensitivity_ks.iter().copied().max().unwrap_or(k).max(k);
     let Fixture {
         catalog,
         queries,
@@ -1108,68 +1466,28 @@ async fn main() -> Result<()> {
     let catalog_len = catalog.len();
     let query_count = queries.len();
     let dag_count = dags.len();
+    let inputs = EvalInputs {
+        workload,
+        queries: &queries,
+        catalog: &catalog,
+        graphs: &golden_graphs,
+        dags: &dags,
+    };
 
-    let cache = CacheConfig::default();
-    let store = MfsStore::new("sqlite::memory:", &cache).await.context("init MfsStore")?;
-    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.context("connect sqlite")?;
-    let vector_store = VectorMemoryStore::new(pool).await.context("init VectorMemoryStore")?;
-    let client = Arc::new(MapEmbeddingClient {
-        vectors: vector_map,
-        fail: AtomicBool::new(false),
-    });
-    let bank = VectorExperienceBank::new(Arc::new(store), Arc::new(vector_store), client.clone())
+    let vectors = Arc::new(vector_map);
+    let (bank, client) =
+        build_bank(&catalog, vectors.clone(), false).await.context("init VectorExperienceBank")?;
+
+    let vector_rankings = collect_rankings(&bank, &queries, catalog_len, collect_k)
         .await
-        .context("init VectorExperienceBank")?;
-    for (i, text) in catalog.iter().enumerate() {
-        let exp = ExperienceTuple {
-            context_text: text.clone(),
-            context_hash: format!("catalog-{i}"),
-            action_id: format!("doc-{i}"),
-            project_id: None,
-            outcome_success: true,
-            deviation_score: 0.0,
-            cost: 0,
-            timestamp: 1_700_000_000 + i as u64,
-            embedding: None,
-            visual_embedding: None,
-            insight: None,
-            version: 0,
-            vector_clock: Default::default(),
-        };
-        bank.record(exp).await.with_context(|| format!("record catalog entry {i}"))?;
-    }
-
-    let vector_rankings =
-        collect_rankings(&bank, &queries, catalog_len, k).await.context("vector retrieval")?;
+        .context("vector retrieval")?;
     client.fail.store(true, Ordering::SeqCst);
-    let lexical_rankings = collect_rankings(&bank, &queries, catalog_len, k)
+    let lexical_rankings = collect_rankings(&bank, &queries, catalog_len, collect_k)
         .await
         .context("lexical_fallback retrieval")?;
 
-    let (vector_eval, lexical_eval) = match workload {
-        Workload::GoldenSop => (
-            evaluate_golden(
-                &queries,
-                &vector_rankings,
-                &catalog,
-                &golden_graphs,
-                k,
-                threshold,
-            )?,
-            evaluate_golden(
-                &queries,
-                &lexical_rankings,
-                &catalog,
-                &golden_graphs,
-                k,
-                threshold,
-            )?,
-        ),
-        Workload::HeldoutDag => (
-            evaluate_heldout(&queries, &vector_rankings, &catalog, &dags, k)?,
-            evaluate_heldout(&queries, &lexical_rankings, &catalog, &dags, k)?,
-        ),
-    };
+    let vector_eval = inputs.evaluate(&vector_rankings, k, threshold)?;
+    let lexical_eval = inputs.evaluate(&lexical_rankings, k, threshold)?;
 
     let workload_label = match workload {
         Workload::GoldenSop => "golden-sop",
@@ -1186,6 +1504,39 @@ async fn main() -> Result<()> {
     }
     print_method("vector", workload, &vector_eval, k);
     print_method("lexical_fallback", workload, &lexical_eval, k);
+
+    let method_rankings: [(&str, &[Vec<usize>]); 2] = [
+        ("vector", vector_rankings.as_slice()),
+        ("lexical_fallback", lexical_rankings.as_slice()),
+    ];
+    if oracle {
+        let oracle_rankings = inputs.oracle_rankings()?;
+        let oracle_eval = inputs.evaluate(&oracle_rankings, k, threshold)?;
+        print_method(
+            "oracle_ceiling (theoretical, not a system result)",
+            workload,
+            &oracle_eval,
+            k,
+        );
+        print_ceiling_gap(workload, &oracle_eval, &vector_eval, "vector");
+        print_ceiling_gap(workload, &oracle_eval, &lexical_eval, "lexical_fallback");
+    }
+    if !sensitivity_ks.is_empty() {
+        print_sensitivity(&inputs, &method_rankings, &sensitivity_ks, threshold)?;
+    }
+    if !sensitivity_thresholds.is_empty() {
+        print_threshold_sensitivity(&inputs, &method_rankings, k, &sensitivity_thresholds)?;
+    }
+    if tie_break_check {
+        let (reverse_bank, reverse_client) =
+            build_bank(&catalog, vectors.clone(), true).await.context("init tie-break bank")?;
+        reverse_client.fail.store(true, Ordering::SeqCst);
+        let reverse_lexical = collect_rankings(&reverse_bank, &queries, catalog_len, collect_k)
+            .await
+            .context("tie-break lexical retrieval")?;
+        let reverse_eval = inputs.evaluate(&reverse_lexical, k, threshold)?;
+        print_tie_break_check(workload, &lexical_eval, &reverse_eval, k, examples);
+    }
     print_failure_examples("vector", &vector_eval.query_outcomes, examples);
     print_failure_examples("lexical_fallback", &lexical_eval.query_outcomes, examples);
     print_degradation(
@@ -1198,4 +1549,127 @@ async fn main() -> Result<()> {
         examples,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn graph(label: &str, nodes: &[&str], edges: &[(usize, usize)]) -> Graph {
+        Graph {
+            label: label.into(),
+            node_names: nodes.iter().map(|s| (*s).to_string()).collect(),
+            edges: edges.to_vec(),
+        }
+    }
+
+    #[test]
+    fn topological_order_is_deterministic_and_rejects_cycles() {
+        let dag = graph("d", &["a", "b", "c"], &[(0, 1), (0, 2), (1, 2)]);
+        assert_eq!(dag.topological_order(), Some(vec![0, 1, 2]));
+        let cycle = graph("c", &["a", "b"], &[(0, 1), (1, 0)]);
+        assert_eq!(cycle.topological_order(), None);
+        let bad = graph("b", &["a"], &[(0, 1)]);
+        assert_eq!(bad.topological_order(), None);
+    }
+
+    #[test]
+    fn jaccard_handles_empty_and_partial_overlap() {
+        let a: HashSet<&str> = ["a", "b"].into_iter().collect();
+        let b: HashSet<&str> = ["b", "c"].into_iter().collect();
+        let empty: HashSet<&str> = HashSet::new();
+        assert!((jaccard(&a, &b) - 1.0 / 3.0).abs() < 1e-12);
+        assert_eq!(jaccard(&empty, &empty), 1.0);
+    }
+
+    #[test]
+    fn golden_match_requires_threshold_and_acyclic_candidate() {
+        let expected = graph("e", &["a", "b"], &[(0, 1)]);
+        let same = graph("s", &["a", "b"], &[(0, 1)]);
+        let renamed = graph("r", &["x", "y"], &[(0, 1)]);
+        let cyclic = graph("c", &["a", "b"], &[(0, 1), (1, 0)]);
+        assert_eq!(golden_match(&same, &expected, 0.5), (1.0, 1.0, true));
+        assert_eq!(golden_match(&renamed, &expected, 0.5), (0.0, 0.0, false));
+        assert_eq!(golden_match(&cyclic, &expected, 0.5), (0.0, 0.0, false));
+    }
+
+    #[test]
+    fn heldout_retry_recovers_second_rank_but_top1_halts() {
+        let dag = graph("d", &["a", "b"], &[(0, 1)]);
+        let catalog = vec!["a".to_string(), "b".to_string(), "x".to_string()];
+        let queries = vec![
+            QuerySpec {
+                id: "q0".into(),
+                query: "qa".into(),
+                target: "a".into(),
+                dag_id: Some("d".into()),
+            },
+            QuerySpec {
+                id: "q1".into(),
+                query: "qb".into(),
+                target: "b".into(),
+                dag_id: Some("d".into()),
+            },
+        ];
+        // q0 top1 hits; q1 top1 misses and second rank hits.
+        let rankings = vec![vec![0], vec![2, 1]];
+        let eval =
+            evaluate_heldout(&queries, &rankings, &catalog, &[dag], 2).expect("heldout evaluation");
+        let common = &eval.common;
+        assert!((common.hit_at_1 - 0.5).abs() < 1e-12);
+        assert!((common.convergence - 1.0).abs() < 1e-12);
+        assert!((common.avg_iterations - 1.5).abs() < 1e-12);
+        let heldout = eval.heldout.expect("heldout stats");
+        assert_eq!(heldout.top1_dag_complete, 0.0);
+        assert!((heldout.top1_executed_nodes - 0.5).abs() < 1e-12);
+        assert_eq!(heldout.retry_dag_complete, 1.0);
+        assert!((heldout.retry_executed_nodes - 1.0).abs() < 1e-12);
+        assert!((heldout.retry_dag_avg_iterations - 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn list_parsers_validate_and_deduplicate() {
+        assert_eq!(
+            parse_usize_list("5, 1, 3, 1", "--ks").expect("parse ks"),
+            vec![1, 3, 5]
+        );
+        assert!(parse_usize_list("0,3", "--ks").is_err());
+        assert_eq!(
+            parse_f64_list("0.5, 0.3, 0.5", "--ts").expect("parse ts"),
+            vec![0.3, 0.5]
+        );
+        assert!(parse_f64_list("0,0.5", "--ts").is_err());
+        assert!(parse_f64_list("1.2", "--ts").is_err());
+    }
+
+    #[test]
+    fn oracle_rankings_select_exact_target_and_reject_missing() {
+        let catalog = vec!["a".to_string(), "b".to_string()];
+        let graphs = HashMap::new();
+        let queries = vec![QuerySpec {
+            id: "q0".into(),
+            query: "x".into(),
+            target: "b".into(),
+            dag_id: None,
+        }];
+        let inputs = EvalInputs {
+            workload: Workload::GoldenSop,
+            queries: &queries,
+            catalog: &catalog,
+            graphs: &graphs,
+            dags: &[],
+        };
+        assert_eq!(inputs.oracle_rankings().expect("oracle"), vec![vec![1]]);
+        let missing = vec![QuerySpec {
+            id: "q1".into(),
+            query: "x".into(),
+            target: "z".into(),
+            dag_id: None,
+        }];
+        let bad_inputs = EvalInputs {
+            queries: &missing,
+            ..inputs
+        };
+        assert!(bad_inputs.oracle_rankings().is_err());
+    }
 }

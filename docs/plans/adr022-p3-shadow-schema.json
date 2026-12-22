@@ -1,0 +1,207 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sisyphus:adr022-p3-shadow:v1",
+  "title": "ADR-022 P3 shadow collection record (design draft)",
+  "description": "Design draft for one assignment/request in the ADR-022 P3 shadow phase. Collection is not implemented and requires approved D1-D4 data/privacy gates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "sample_id",
+    "captured_at",
+    "project_bucket",
+    "assignment_bucket",
+    "query",
+    "retrieval",
+    "execution",
+    "provenance"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "sample_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque identifier; never a user or task identifier."
+    },
+    "captured_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "project_bucket": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Salted hash; must not reveal the project name."
+    },
+    "assignment_bucket": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "0 = control, 1 = treatment (shadow always logs both candidate lists)."
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": ["text"]
+        },
+        {
+          "required": ["token_count"]
+        }
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Redacted or consented task query/goal text only; omit free text when it cannot be safely redacted and record token_count instead."
+        },
+        "token_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Query/goal token count used only when redacted free text is not retained."
+        },
+        "lang": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["control", "shadow", "selected"],
+      "properties": {
+        "control": {
+          "$ref": "#/$defs/candidateList",
+          "properties": {
+            "path": {
+              "const": "lexical_fallback"
+            }
+          }
+        },
+        "shadow": {
+          "$ref": "#/$defs/candidateList",
+          "properties": {
+            "path": {
+              "const": "vector"
+            }
+          },
+          "required": ["model"]
+        },
+        "selected": {
+          "description": "Visible selection under the control path; null when no candidate was selected.",
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["action_id", "rank"],
+              "properties": {
+                "action_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Opaque SOP/node action id."
+                },
+                "rank": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "deviation_score": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "accepted", "iterations", "tokens_est", "latency_ms", "rollback"],
+      "properties": {
+        "status": {
+          "enum": ["success", "failure", "aborted"]
+        },
+        "accepted": {
+          "type": "boolean"
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tokens_est": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "latency_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rollback": {
+          "type": "boolean"
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "flags", "source", "redaction_policy", "retention_class"],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flags": {
+          "type": "object",
+          "additionalProperties": {
+            "enum": ["on", "off"]
+          }
+        },
+        "source": {
+          "const": "production_shadow"
+        },
+        "redaction_policy": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Approved D4 policy id that produced this record."
+        },
+        "retention_class": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Approved D4 retention class; the concrete retention window lives in the policy, not in each record."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "candidateList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "candidates"],
+      "properties": {
+        "path": {
+          "enum": ["lexical_fallback", "vector"]
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Opaque candidate ids in ranked order."
+        }
+      }
+    }
+  }
+}

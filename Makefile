@@ -875,7 +875,12 @@ sop-embed-eval-heldout:
 sop-embed-eval-task-heldout:
 	python3 evals/sop_embed_eval.py --truth evals/task_skill_retrieval_manual.json --codec $(SOP_CODEC) --k 5 --split heldout
 
-.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout cognitive-stage-snapshot
+# ADR-022 P3 retrieval→selection→execution 代理 harness 的纯函数 smoke
+# （不依赖外部向量或 /tmp 向量文件；代理指标不是任务成功率）
+sop-embed-pipeline-smoke:
+	cargo test -p eval-runner --bin sop_embed_pipeline_bench
+
+.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke cognitive-stage-snapshot
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容

@@ -1,7 +1,7 @@
 # Real Embedding Scorer Probes (ADR-022 P3, local fastembed)
 
-- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）；2026-12-22T00:15:21Z（held-out 合成 DAG 与结构相似度探针）；2026-12-22T00:43:07Z（结构探针难负样本 / tool 匿名化 / 重复节点类型合成 DAG 补充）；2026-12-22T00:51:53Z（retrieval→selection→execution 代理 harness）
-- base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）、faaa9145（生产路径 A/B）、febb24d4（结构探针强化）
+- captured_at_utc: 2026-12-21T21:51:47Z（初始探针）；2026-12-21T23:05:11Z（golden SOP 与生产路径补测）；2026-12-22T00:15:21Z（held-out 合成 DAG 与结构相似度探针）；2026-12-22T00:43:07Z（结构探针难负样本 / tool 匿名化 / 重复节点类型合成 DAG 补充）；2026-12-22T00:51:53Z（retrieval→selection→execution 代理 harness）；2026-12-22T07:55:46Z（§9 oracle 上界 / k 与阈值敏感性 / tie-break 顺序敏感性）
+- base commit: 2889e44c（初始向量脚本/探针）、c5fc9aae（golden SOP 探针）、faaa9145（生产路径 A/B）、febb24d4（结构探针强化）、fd7f782e（代理 harness）
 - branch: master
 - 运行环境：Python 3.11.18, `fastembed==0.10.0`, `onnxruntime==1.32.0`, `numpy==2.4.6`
 - 模型（本地 ONNX，无外部 API key）：
@@ -261,6 +261,99 @@ Held-out synthetic DAG workload（n=64, dags=8, catalog=64, k=5）:
     即使整体 hit@1 为 0.3906/0.5938。retry 模式把 top-k 候选逐个尝试后可恢复
     部分 DAG（bge 2/8、MiniLM 6/8；lexical 0/8）。
 
+### 9. Oracle 上界、k/阈值敏感性与 tie-break 顺序检查
+
+- `evals/sop_embed_pipeline_bench.rs` 在同一生产 `VectorExperienceBank::query_similar`
+  路径上新增检查开关（不改变默认输出与检索实现）：
+  - `--oracle`：构造“每条查询的 top-1 都是其精确 target”的理论选择上界，并
+    输出与 `vector` / `lexical_fallback` 的差距。**这是不可检索的理论天花板，
+    不是系统结果或预期收益。**
+  - `--sensitivity-ks 1,3,5,10`：同一候选排序在不同 k 下的收敛/重试代理；
+    `--sensitivity-thresholds 0.3,0.5,0.7`（仅 golden SOP，固定 k=5）：改变
+    `golden_match` 的 Jaccard 阈值，观察 pass/Jaccard 变化。
+  - `--tie-break-check`：以排序后 catalog 递增时间戳写入作为 `ascending`，
+    再反转为递减时间戳写入（反转 `list_recent_experiences` 的 `timestamp DESC`
+    并列顺序）比较 `lexical_fallback`。这不是新的检索方法。
+- 边界不变：oracle 直接假设 target 可由 oracle 给出；敏感性与 tie-break 只
+  测试确定性代理与词法基线实现，不是真实任务成功率 A/B。golden 的
+  `top1_node_jaccard` 仍与 `hit@1` 数值相同。
+
+#### 9.1 Oracle 选择上界（theoretical，n=50 / 64）
+
+Golden SOP（k=5）：
+
+| path | hit@1 | convergence@5 | avg_retry | pass@1 / pass@5 | oracle gap (hit@1 / convergence / pass@5) |
+|---|---:|---:|---:|---:|---:|
+| oracle (theoretical) | 1.0000 | 1.0000 | 1.0000 | 1.0000 / 1.0000 | — |
+| vector / bge-small-en-v1.5 | 0.8200 | 0.9400 | 1.4400 | 0.8200 / 0.9400 | +0.1800 / +0.0600 / +0.0600 |
+| vector / all-MiniLM-L6-v2 | 0.8200 | 0.9600 | 1.3600 | 0.8200 / 0.9600 | +0.1800 / +0.0400 / +0.0400 |
+| lexical_fallback | 0.7400 | 0.8000 | 1.9000 | 0.7400 / 0.8000 | +0.2600 / +0.2000 / +0.2000 |
+
+Held-out synthetic DAG（k=5, 8 DAG）：
+
+| path | retry dag_complete | retry executed_nodes | top1 executed_nodes | oracle gap (retry complete / retry executed / top1 executed) |
+|---|---:|---:|---:|---:|
+| oracle (theoretical) | 1.0000 | 1.0000 | 1.0000 | — |
+| vector / bge-small-en-v1.5 | 0.2500 | 0.2812 | 0.0000 | +0.7500 / +0.7188 / +1.0000 |
+| vector / all-MiniLM-L6-v2 | 0.7500 | 0.7656 | 0.0781 | +0.2500 / +0.2344 / +0.9219 |
+| lexical_fallback | 0.0000 | 0.0000 | 0.0000 | +1.0000 / +1.0000 / +1.0000 |
+
+- oracle 的 `top1_dag_complete=1.0`、`retry_incomplete_dags=0`、held-out
+  `retry_dag_avg_attempts=8.0`（8 条 DAG 各一次尝试；bge=8.1250、MiniLM=10.1250、
+  lexical=0.0000）。`token_estimate` 仍是 `ceil(chars/4)`：golden `top1/loop`
+  oracle=73.2/73.2，bge/MiniLM/lexical 的 loop 差为 -32.5/-26.0/-60.3；
+  held-out oracle=12.7/12.7，loop 差为 -18.6/-10.6/-6.1。
+- oracle 上界只说明当前检索距离理想选择还有多少代理缺口；它不表示真实系统
+  能获得该收益，也不能当作任务级成功率的替代。
+
+#### 9.2 k 与阈值敏感性（代理/基线，不是任务成功率）
+
+Golden SOP（threshold=0.5；表为 `convergence@k / avg_retry_attempts`）：
+
+| path | k=1 | k=3 | k=5 | k=10 |
+|---|---:|---:|---:|---:|
+| vector / bge-small-en-v1.5 | 0.8200 / 1.0000 | 0.9200 / 1.2800 | 0.9400 / 1.4400 | 0.9600 / 1.6600 |
+| vector / all-MiniLM-L6-v2 | 0.8200 / 1.0000 | 0.9400 / 1.2600 | 0.9600 / 1.3600 | 1.0000 / 1.4200 |
+| lexical_fallback | 0.7400 / 1.0000 | 0.7800 / 1.5000 | 0.8000 / 1.9000 | 0.8800 / 2.5000 |
+
+- 三者的 `hit@1` 随 k 固定（bge/MiniLM=0.8200，lexical=0.7400）；golden 的
+  `pass_within_k` 等于 `convergence@k`，`top1_node_jaccard` 固定为
+  bge/MiniLM=0.8200、lexical=0.7400。
+- 阈值敏感性（golden SOP，k=5）：threshold=0.3/0.5/0.7 的全部统计一致——
+  bge/MiniLM 均为 `pass@1=0.8200`，`pass_within_k` 分别为 0.9400 / 0.9600，
+  `top1_node_jaccard=0.8200`；lexical 为 `pass@1=0.7400`、
+  `pass_within_k=0.8000`、`top1_node_jaccard=0.7400`。该夹具上未观察到阈值
+  敏感性，不能外推到真实数据。
+
+Held-out synthetic DAG（threshold=0.5；表为
+`convergence@k / retry_dag_complete / retry_executed_nodes`）：
+
+| path | hit@1 | k=1 | k=3 | k=5 | k=10 |
+|---|---:|---:|---:|---:|---:|
+| vector / bge-small-en-v1.5 | 0.3906 | 0.3906 / 0 / 0 | 0.7031 / 0 / 0.1562 | 0.7969 / 0.2500 / 0.2812 | 0.8594 / 0.3750 / 0.4219 |
+| vector / all-MiniLM-L6-v2 | 0.5938 | 0.5938 / 0 / 0.0781 | 0.8594 / 0.6250 / 0.6406 | 0.9062 / 0.7500 / 0.7656 | 0.9688 / 0.8750 / 0.8750 |
+| lexical_fallback | 0.0469 | 0.0469 / 0 / 0 | 0.1406 / 0 / 0 | 0.2344 / 0 / 0 | 0.3750 / 0 / 0 |
+
+- k 增加只改善 top-k 重试代理；top-1 执行仍被首步失配截断
+  （`top1_dag_complete=0`，bge/lexical `top1_executed_nodes=0`，MiniLM 恒为
+  0.0781）。`retry_dag_avg_attempts` 随 k 上升：bge 1.0→14.5、MiniLM
+  1.6250→11.7500、lexical 恒为 0。
+
+#### 9.3 tie-break 顺序敏感性（`lexical_fallback` 基线卫生）
+
+- Golden SOP：递增 vs 递减时间戳写入的 `hit@1` 均为 0.7400、`convergence@5`
+  均为 0.8000、`pass@1/pass@5` 均为 0.7400/0.8000，`top1_changed=0`；
+  仅 `avg_retry_attempts` 为 1.9000 vs 1.8800（delta -0.0200，影响 rank>1
+  的并列顺序）。
+- Held-out synthetic DAG：两种时间戳顺序的 `hit@1` 均为 0.0469、
+  `convergence@5` 均为 0.2344、`avg_retry_attempts` 均为 1.4062、执行指标
+  均为 0；但 `top1_changed=24`、`asc_hit_only=3`、`desc_hit_only=3`。默认
+  （递增时间戳）命中的 3 条是 `hd-05-04`、`hd-05-05`、`hd-05-07`（ticket 域），
+  反转后换成 `hd-06-04`、`hd-06-05`、`hd-06-07`（backup 域），且两种顺序均
+  `dag_complete=0`。这确认 §8 中 lexical 的 3 条 held-out top-1 “命中”是并列分
+  按 `timestamp DESC` 的 tie-break 产物，不是语义检索能力；任何后续 A/B 必须
+  冻结基线及 tie-break 规则。
+
 ## Interpretation
 
 - 两个真实预训练 embedding 模型在 task-description → skill held-out 上均超过
@@ -289,11 +382,19 @@ Held-out synthetic DAG workload（n=64, dags=8, catalog=64, k=5）:
   （top-1 整图完成率均为 0）。同时 golden 的 Jaccard 与 `hit@1` 重合、held-out
   仍是合成 DAG，且 3 条 lexical top-1 命中是并列分 tie-break 产物；这些是
   选择/执行代理指标，不是真实任务成功率 A/B。
+- 第 9 节补充 oracle 上界、k/阈值敏感性与 tie-break 顺序检查：oracle 是不可达
+  的理论天花板（golden oracle pass@5=1.0，held-out oracle retry complete=1.0）；
+  k 增大能改善代理收敛，阈值 0.3/0.5/0.7 在 golden 夹具上无差异；反转时间戳
+  顺序使 held-out lexical `top1_changed=24`，3 条命中从 ticket 域切到 backup 域，
+  总命中数与整图执行仍为 3 与 0，确认其为 tie-break 产物。它们只是代理与基线
+  卫生指标，不改变 P3 生产接入 no-go 的结论。
 - 结论边界：真实 embedding scorer 的缺口在**上述人工/仓库 golden 与合成探针**
   上已补齐，也已在真实经验库检索路径上验证选择质量并补上确定性 selection→execution
   代理；但 P3 仍不满足生产接入决策条件——缺少真实用户/任务流量、真实生产
   held-out DAG、生产级结构相似度实现，以及接入后的任务级成功 A/B（检索是否改善
   plan/selection outcome / 任务成功率）。因此生产默认路径仍不接入节点 embedding。
+- 真实任务级 A/B 门禁、影子采集 schema 草案与冻结模板见
+  `docs/plans/adr022-p3-evaluation-protocol.md`（Draft；D1–D4 缺失，未批准、未采集）。
 
 ## Reproduction
 
@@ -403,6 +504,35 @@ cargo run -q -p eval-runner --bin sop_embed_pipeline_bench -- \
   --truth evals/heldout_dag_retrieval_truth.json \
   --vectors /tmp/opencode/heldout_dag_vectors_minilm.json \
   --k 5
+
+# §9 oracle / k 与阈值敏感性 / tie-break 顺序检查（代理与基线卫生，不是任务成功率）
+cargo run -q -p eval-runner --bin sop_embed_pipeline_bench -- \
+  --workload golden-sop \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --vectors /tmp/opencode/golden_sop_vectors_bge.json \
+  --k 5 --threshold 0.5 --oracle \
+  --sensitivity-ks 1,3,5,10 --sensitivity-thresholds 0.3,0.5,0.7 \
+  --tie-break-check
+cargo run -q -p eval-runner --bin sop_embed_pipeline_bench -- \
+  --workload golden-sop \
+  --truth evals/golden_sop_goal_retrieval_truth.json \
+  --vectors /tmp/opencode/golden_sop_vectors_minilm.json \
+  --k 5 --threshold 0.5 --oracle \
+  --sensitivity-ks 1,3,5,10 --sensitivity-thresholds 0.3,0.5,0.7 \
+  --tie-break-check
+cargo run -q -p eval-runner --bin sop_embed_pipeline_bench -- \
+  --workload heldout-dag \
+  --truth evals/heldout_dag_retrieval_truth.json \
+  --vectors /tmp/opencode/heldout_dag_vectors_bge_small.json \
+  --k 5 --oracle --sensitivity-ks 1,3,5,10 --tie-break-check
+cargo run -q -p eval-runner --bin sop_embed_pipeline_bench -- \
+  --workload heldout-dag \
+  --truth evals/heldout_dag_retrieval_truth.json \
+  --vectors /tmp/opencode/heldout_dag_vectors_minilm.json \
+  --k 5 --oracle --sensitivity-ks 1,3,5,10 --tie-break-check
+
+# 纯函数 smoke（不依赖 /tmp 向量）
+make sop-embed-pipeline-smoke
 ```
 
 （第 5 节其余数据集把 `--truth` / `--vectors` 替换为对应文件即可：

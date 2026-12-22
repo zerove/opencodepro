@@ -76,3 +76,4 @@ pub trait SopEmbedder {
 3. ✅ `docs/plans/adr022-sop-embedding-experiment-benchmark.md`：编码器/检索基准 + 实测数据（2026-11-22；eval 与 Rust bench 一致）。
 4. ✅ ADR-022 更新（2026-12-10 分阶段决策）：合成数据只证明「编码 → 检索 → 指标」管线可运行；因查询名与语料节点名完全相同，不能证明语义泛化，故不批准节点 embedding 编码器或接入 `predict_phase`，详见 `docs/adr/022-cognitive-loop-v3-problem-statement.md` 分阶段决策节。
 5. ✅ TODO 进阶跟踪：`TODO.md` 9.2.1 已按 2026-12-10 分阶段决策收口；P1/P3/P5 的后续验证与实施单列未勾选条目。
+6. 📝 `docs/plans/adr022-p3-evaluation-protocol.md`：P3 真实任务级 A/B 预注册协议（Draft，未批准、未采集）及 `docs/plans/adr022-p3-shadow-schema.json` 影子采集字段 schema 草案；D1–D4 数据/隐私门禁仍缺失。
