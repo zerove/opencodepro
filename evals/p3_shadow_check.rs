@@ -28,7 +28,7 @@ use std::fs;
 
 use anyhow::{bail, Context, Result};
 use jsonschema::{Draft, JSONSchema};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-shadow-schema.json";
 const EXPECTED_SCHEMA_URI: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -226,6 +226,39 @@ fn nearest_rank_p95(values: &mut [u64]) -> Option<u64> {
     values.get(rank.saturating_sub(1).min(len - 1)).copied()
 }
 
+fn audit_json(audit: &AuditReport) -> Value {
+    let agreement_ratio = if audit.top1_comparable == 0 {
+        0.0
+    } else {
+        audit.top1_agreement as f64 / audit.top1_comparable as f64
+    };
+    let mut latencies = audit.latency_values.clone();
+    let p95 = nearest_rank_p95(&mut latencies);
+    json!({
+        "records": audit.records,
+        "embedding_off": audit.embedding_off,
+        "shadow_on": audit.shadow_on,
+        "flag_violations": audit.flag_violations,
+        "selected_null": audit.selected_null,
+        "selected_present_when_control_empty": audit.selected_present_when_control_empty,
+        "top1_agreement": audit.top1_agreement,
+        "top1_comparable": audit.top1_comparable,
+        "top1_agreement_ratio": agreement_ratio,
+        "status_success": audit.status_success,
+        "status_failure": audit.status_failure,
+        "status_aborted": audit.status_aborted,
+        "accepted": audit.accepted,
+        "rollback": audit.rollback,
+        "avg_iterations": if audit.records == 0 { None } else { Some(audit.iterations_total as f64 / audit.records as f64) },
+        "avg_tokens_est": if audit.records == 0 { None } else { Some(audit.tokens_total as f64 / audit.records as f64) },
+        "avg_latency_ms": if audit.records == 0 { None } else { Some(audit.latency_total as f64 / audit.records as f64) },
+        "p95_latency_ms": p95,
+        "max_latency_ms": audit.latency_max,
+        "query_text": audit.query_text,
+        "token_count_only": audit.token_count_only,
+    })
+}
+
 fn print_audit(audit: &AuditReport) {
     println!(
         "audit: records={} embedding_off={} shadow_on={} flag_violations={}",
@@ -280,6 +313,8 @@ fn main() -> Result<()> {
     let mut audit = false;
     let mut require_clean_flags = false;
     let mut require_selected_null_when_empty = false;
+    let mut require_token_count_only = false;
+    let mut json_mode = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -292,6 +327,8 @@ fn main() -> Result<()> {
             "--audit" => audit = true,
             "--require-clean-flags" => require_clean_flags = true,
             "--require-selected-null-when-empty" => require_selected_null_when_empty = true,
+            "--require-token-count-only" => require_token_count_only = true,
+            "--json" => json_mode = true,
             "--max-errors" => {
                 max_errors = args
                     .next()
@@ -301,7 +338,7 @@ fn main() -> Result<()> {
             },
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--require-clean-flags] [--require-selected-null-when-empty] [--max-errors 20]"
+                    "usage: p3-shadow-check [--schema <schema.json>] [--input <shadow.jsonl>] [--audit] [--require-clean-flags] [--require-selected-null-when-empty] [--require-token-count-only] [--json] [--max-errors 20]"
                 );
                 return Ok(());
             },
@@ -311,57 +348,100 @@ fn main() -> Result<()> {
     if audit && input_path.is_none() {
         bail!("--audit requires --input");
     }
-    if (require_clean_flags || require_selected_null_when_empty) && !audit {
-        bail!("--require-clean-flags/--require-selected-null-when-empty require --audit");
+    if (require_clean_flags || require_selected_null_when_empty || require_token_count_only)
+        && !audit
+    {
+        bail!("--require-* strict checks require --audit");
     }
 
     let schema_value = load_schema(&schema_path)?;
     let compiled = compile_schema(&schema_value)?;
     let Some(input_path) = input_path else {
-        println!("p3-shadow-check: schema_draft=2020-12 schema=ok (no --input; validator only)");
+        if json_mode {
+            println!(
+                "{}",
+                json!({"ok": true, "mode": "schema", "schema_draft": "2020-12", "schema": "ok"})
+            );
+        } else {
+            println!(
+                "p3-shadow-check: schema_draft=2020-12 schema=ok (no --input; validator only)"
+            );
+        }
         return Ok(());
     };
 
     let text =
         fs::read_to_string(&input_path).with_context(|| format!("read input {input_path}"))?;
     let report = validate_jsonl(&compiled, &text);
-    println!(
-        "p3-shadow-check: schema=ok records={} valid={} invalid={} duplicates={}",
-        report.records, report.valid, report.invalid, report.duplicates
-    );
-    for err in report.errors.iter().take(max_errors) {
-        println!("  {err}");
-    }
-    if report.errors.len() > max_errors {
-        println!("  ... {} more error(s)", report.errors.len() - max_errors);
-    }
     let audit_report = if audit {
-        let audit_report = audit_records(&report.valid_records);
-        print_audit(&audit_report);
-        Some(audit_report)
+        Some(audit_records(&report.valid_records))
     } else {
         None
     };
+    let mut strict_errors: Vec<String> = Vec::new();
+    if let Some(audit_report) = audit_report.as_ref() {
+        if require_clean_flags && audit_report.flag_violations > 0 {
+            strict_errors.push(format!(
+                "flag_violations={} (expected embedding=off shadow=on)",
+                audit_report.flag_violations
+            ));
+        }
+        if require_selected_null_when_empty && audit_report.selected_present_when_control_empty > 0
+        {
+            strict_errors.push(format!(
+                "selected_present_when_control_empty={} (control-empty records must have selected=null)",
+                audit_report.selected_present_when_control_empty
+            ));
+        }
+        if require_token_count_only && audit_report.query_text > 0 {
+            strict_errors.push(format!(
+                "query_text={} (D4 token-count-only audit requires no query.text)",
+                audit_report.query_text
+            ));
+        }
+    }
+
+    if json_mode {
+        let out = json!({
+            "ok": report.invalid == 0 && strict_errors.is_empty(),
+            "schema": "ok",
+            "input": input_path,
+            "records": report.records,
+            "valid": report.valid,
+            "invalid": report.invalid,
+            "duplicates": report.duplicates,
+            "errors": report.errors.iter().take(max_errors).collect::<Vec<_>>(),
+            "audit": audit_report.as_ref().map(audit_json),
+            "strict_errors": strict_errors,
+        });
+        println!("{}", serde_json::to_string(&out)?);
+    } else {
+        println!(
+            "p3-shadow-check: schema=ok records={} valid={} invalid={} duplicates={}",
+            report.records, report.valid, report.invalid, report.duplicates
+        );
+        for err in report.errors.iter().take(max_errors) {
+            println!("  {err}");
+        }
+        if report.errors.len() > max_errors {
+            println!("  ... {} more error(s)", report.errors.len() - max_errors);
+        }
+        if let Some(audit_report) = audit_report.as_ref() {
+            print_audit(audit_report);
+        }
+    }
+
     if report.invalid > 0 {
         bail!(
             "shadow log validation failed: {} invalid record(s) in {input_path}",
             report.invalid
         );
     }
-    if let Some(audit_report) = audit_report {
-        if require_clean_flags && audit_report.flag_violations > 0 {
-            bail!(
-                "shadow audit strict check failed: flag_violations={} (expected embedding=off shadow=on)",
-                audit_report.flag_violations
-            );
-        }
-        if require_selected_null_when_empty && audit_report.selected_present_when_control_empty > 0
-        {
-            bail!(
-                "shadow audit strict check failed: selected_present_when_control_empty={} (control-empty records must have selected=null)",
-                audit_report.selected_present_when_control_empty
-            );
-        }
+    if !strict_errors.is_empty() {
+        bail!(
+            "shadow audit strict check failed: {}",
+            strict_errors.join("; ")
+        );
     }
     Ok(())
 }

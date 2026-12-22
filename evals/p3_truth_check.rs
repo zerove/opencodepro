@@ -28,7 +28,7 @@ use std::fs;
 use anyhow::{bail, Context, Result};
 use jsonschema::{Draft, JSONSchema};
 use p3_truth_gate::require_real_heldout_truth;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-heldout-truth-schema.json";
@@ -96,6 +96,7 @@ fn main() -> Result<()> {
     let mut max_errors: usize = 20;
     let mut print_sha256 = false;
     let mut expect_sha256: Option<String> = None;
+    let mut json_mode = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -118,9 +119,10 @@ fn main() -> Result<()> {
                     &args.next().context("--expect-sha256 needs a hex value")?,
                 )?);
             },
+            "--json" => json_mode = true,
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-truth-check [--schema <schema.json>] [--truth <truth.json>] [--print-sha256] [--expect-sha256 <hex>] [--max-errors 20]"
+                    "usage: p3-truth-check [--schema <schema.json>] [--truth <truth.json>] [--print-sha256] [--expect-sha256 <hex>] [--json] [--max-errors 20]"
                 );
                 return Ok(());
             },
@@ -134,37 +136,59 @@ fn main() -> Result<()> {
     let schema_value = load_schema(&schema_path)?;
     let compiled = compile_schema(&schema_value)?;
     let Some(truth_path) = truth_path else {
-        println!("p3-truth-check: schema_draft=2020-12 schema=ok (no --truth; validator only)");
+        if json_mode {
+            println!(
+                "{}",
+                json!({"ok": true, "mode": "schema", "schema_draft": "2020-12", "schema": "ok"})
+            );
+        } else {
+            println!("p3-truth-check: schema_draft=2020-12 schema=ok (no --truth; validator only)");
+        }
         return Ok(());
     };
 
     let bytes = fs::read(&truth_path).with_context(|| format!("read truth {truth_path}"))?;
     let actual_sha256 = sha256_hex(&bytes);
-    if print_sha256 {
+    if print_sha256 && !json_mode {
         println!("p3-truth-check: sha256={actual_sha256}");
     }
     if let Some(expected) = expect_sha256.as_deref() {
         if actual_sha256 != expected {
+            if json_mode {
+                println!(
+                    "{}",
+                    json!({"ok": false, "schema": "ok", "input": truth_path, "sha256": actual_sha256, "expected_sha256": expected, "error": "sha256_mismatch"})
+                );
+            }
             bail!(
                 "truth sha256 mismatch for {truth_path}: expected {expected}, got {actual_sha256}"
             );
         }
-        println!("p3-truth-check: sha256_match=ok");
+        if !json_mode {
+            println!("p3-truth-check: sha256_match=ok");
+        }
     }
 
     let truth: Value =
         serde_json::from_slice(&bytes).with_context(|| format!("parse truth {truth_path}"))?;
     let errors = validation_errors(&compiled, &truth);
     if !errors.is_empty() {
-        println!(
-            "p3-truth-check: truth_schema=fail errors={} ({truth_path})",
-            errors.len()
-        );
-        for err in errors.iter().take(max_errors) {
-            println!("  {err}");
-        }
-        if errors.len() > max_errors {
-            println!("  ... {} more error(s)", errors.len() - max_errors);
+        if json_mode {
+            println!(
+                "{}",
+                json!({"ok": false, "schema": "fail", "input": truth_path, "sha256": actual_sha256, "errors": errors.iter().take(max_errors).collect::<Vec<_>>(), "error_count": errors.len()})
+            );
+        } else {
+            println!(
+                "p3-truth-check: truth_schema=fail errors={} ({truth_path})",
+                errors.len()
+            );
+            for err in errors.iter().take(max_errors) {
+                println!("  {err}");
+            }
+            if errors.len() > max_errors {
+                println!("  ... {} more error(s)", errors.len() - max_errors);
+            }
         }
         bail!(
             "truth schema validation failed: {} error(s) in {truth_path}",
@@ -174,10 +198,17 @@ fn main() -> Result<()> {
     require_real_heldout_truth(&truth)
         .with_context(|| format!("{truth_path}: real held-out truth gate failed"))?;
     let counts = truth_counts(&truth);
-    println!(
-        "p3-truth-check: schema=ok structure=ok provenance=real_production_heldout catalog={} dags={} queries={}",
-        counts.catalog, counts.dags, counts.queries
-    );
+    if json_mode {
+        println!(
+            "{}",
+            json!({"ok": true, "schema": "ok", "structure": "ok", "provenance": "real_production_heldout", "input": truth_path, "sha256": actual_sha256, "sha256_match": expect_sha256.as_ref().map(|_| true), "catalog": counts.catalog, "dags": counts.dags, "queries": counts.queries})
+        );
+    } else {
+        println!(
+            "p3-truth-check: schema=ok structure=ok provenance=real_production_heldout catalog={} dags={} queries={}",
+            counts.catalog, counts.dags, counts.queries
+        );
+    }
     Ok(())
 }
 

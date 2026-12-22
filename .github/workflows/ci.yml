@@ -280,6 +280,8 @@ jobs:
       # eval-runner 传递依赖 sisyphus-bridge-api，其 build script 需要 protoc
       - uses: ./.github/actions/setup-protoc
       - uses: Swatinem/rust-cache@v2
+      - name: P3 schema/contract smoke (read-only)
+        run: make p3-schema-smoke
       - name: Run evals subset
         run: ./scripts/evals-ci-run.sh
       - uses: actions/upload-artifact@v4

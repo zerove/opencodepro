@@ -20,7 +20,7 @@ use std::fs;
 
 use anyhow::{bail, Context, Result};
 use jsonschema::{Draft, JSONSchema};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-freeze-schema.json";
 const EXPECTED_SCHEMA_URI: &str = "https://json-schema.org/draft/2020-12/schema";
@@ -56,6 +56,7 @@ fn main() -> Result<()> {
     let mut freeze_path: Option<String> = None;
     let mut max_errors: usize = 20;
     let mut require_approved = false;
+    let mut json_mode = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -73,9 +74,10 @@ fn main() -> Result<()> {
                     .context("--max-errors must be an integer")?;
             },
             "--require-approved" => require_approved = true,
+            "--json" => json_mode = true,
             "--help" | "-h" => {
                 println!(
-                    "usage: p3-freeze-check [--schema <schema.json>] [--freeze <freeze.json>] [--require-approved] [--max-errors 20]"
+                    "usage: p3-freeze-check [--schema <schema.json>] [--freeze <freeze.json>] [--require-approved] [--json] [--max-errors 20]"
                 );
                 return Ok(());
             },
@@ -89,7 +91,16 @@ fn main() -> Result<()> {
         if require_approved {
             bail!("--require-approved requires --freeze");
         }
-        println!("p3-freeze-check: schema_draft=2020-12 schema=ok (no --freeze; validator only)");
+        if json_mode {
+            println!(
+                "{}",
+                json!({"ok": true, "mode": "schema", "schema_draft": "2020-12", "schema": "ok"})
+            );
+        } else {
+            println!(
+                "p3-freeze-check: schema_draft=2020-12 schema=ok (no --freeze; validator only)"
+            );
+        }
         return Ok(());
     };
 
@@ -99,15 +110,22 @@ fn main() -> Result<()> {
         serde_json::from_str(&text).with_context(|| format!("parse freeze {freeze_path}"))?;
     let errors = validation_errors(&compiled, &freeze);
     if !errors.is_empty() {
-        println!(
-            "p3-freeze-check: freeze_schema=fail errors={} ({freeze_path})",
-            errors.len()
-        );
-        for err in errors.iter().take(max_errors) {
-            println!("  {err}");
-        }
-        if errors.len() > max_errors {
-            println!("  ... {} more error(s)", errors.len() - max_errors);
+        if json_mode {
+            println!(
+                "{}",
+                json!({"ok": false, "schema": "fail", "input": freeze_path, "errors": errors.iter().take(max_errors).collect::<Vec<_>>(), "error_count": errors.len()})
+            );
+        } else {
+            println!(
+                "p3-freeze-check: freeze_schema=fail errors={} ({freeze_path})",
+                errors.len()
+            );
+            for err in errors.iter().take(max_errors) {
+                println!("  {err}");
+            }
+            if errors.len() > max_errors {
+                println!("  ... {} more error(s)", errors.len() - max_errors);
+            }
         }
         bail!(
             "freeze schema validation failed: {} error(s) in {freeze_path}",
@@ -117,8 +135,16 @@ fn main() -> Result<()> {
 
     let status = freeze.get("status").and_then(Value::as_str).unwrap_or("unknown");
     let freeze_id = freeze.get("freeze_id").and_then(Value::as_str).unwrap_or("unknown");
-    println!("p3-freeze-check: schema=ok status={status} freeze_id={freeze_id}");
-    if require_approved && status != "approved" {
+    let approved_ok = !require_approved || status == "approved";
+    if json_mode {
+        println!(
+            "{}",
+            json!({"ok": approved_ok, "schema": "ok", "input": freeze_path, "status": status, "freeze_id": freeze_id, "require_approved": require_approved})
+        );
+    } else {
+        println!("p3-freeze-check: schema=ok status={status} freeze_id={freeze_id}");
+    }
+    if !approved_ok {
         bail!(
             "freeze status is {status:?}; --require-approved needs status=\"approved\" (field check only, not D1-D4 approval)"
         );
@@ -270,5 +296,24 @@ mod tests {
         let mut extra_provider = protocol_example();
         extra_provider["provider"]["api_key"] = Value::from("secret");
         assert_invalid(&schema, &extra_provider, "extra provider field");
+
+        let mut bad_hash = protocol_example();
+        bad_hash["heldout_truth_sha256"] = Value::from("not-hex");
+        assert_invalid(
+            &schema,
+            &bad_hash,
+            "heldout_truth_sha256 must be hex sha256",
+        );
+
+        let mut good_links = protocol_example();
+        good_links["heldout_truth_sha256"] =
+            Value::from("33f676e51a3f62db25d671e7506caacbe4e2e76a68e1159c1750deae42c06ea9");
+        good_links["truth_schema_uri"] = Value::from("urn:sisyphus:adr022-p3-heldout-truth:v1");
+        good_links["shadow_schema_uri"] = Value::from("urn:sisyphus:adr022-p3-shadow:v1");
+        good_links["protocol_commit"] = Value::from("abc1234");
+        assert!(
+            validation_errors(&schema, &good_links).is_empty(),
+            "optional linkage fields should validate"
+        );
     }
 }

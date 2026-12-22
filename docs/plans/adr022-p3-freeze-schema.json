@@ -29,35 +29,90 @@
     "provider"
   ],
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": {
+      "const": 1
+    },
     "status": {
       "type": "string",
-      "enum": ["draft", "approved"],
+      "enum": [
+        "draft",
+        "approved"
+      ],
       "description": "Use 'draft' until D1-D4 approvals and review are complete; 'approved' is required before Phase 1/2 launch."
     },
-    "freeze_id": { "type": "string", "minLength": 1 },
-    "frozen_at_utc": { "type": "string", "format": "date-time" },
-    "freeze_commit": { "type": "string", "minLength": 1 },
-    "primary_metric_formula": { "type": "string", "minLength": 1 },
-    "baseline_success_rate": { "type": "number", "minimum": 0, "maximum": 1 },
-    "mde_delta": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
-    "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
-    "power": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1 },
-    "required_n_per_arm": { "type": "integer", "minimum": 1 },
-    "assignment_unit": { "type": "string", "minLength": 1 },
-    "sampling_rate": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+    "freeze_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "frozen_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "freeze_commit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "primary_metric_formula": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baseline_success_rate": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "mde_delta": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
+    "alpha": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "power": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "required_n_per_arm": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "assignment_unit": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sampling_rate": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1
+    },
     "exclusion_rules": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "frozen_slices": {
       "type": "array",
       "minItems": 1,
-      "items": { "type": "string", "minLength": 1 }
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
-    "offline_gate_threshold": { "type": "string", "minLength": 1 },
-    "shadow_duration_and_sample": { "type": "string", "minLength": 1 },
+    "offline_gate_threshold": {
+      "type": "string",
+      "minLength": 1
+    },
+    "shadow_duration_and_sample": {
+      "type": "string",
+      "minLength": 1
+    },
     "guardrails": {
       "type": "object",
       "additionalProperties": false,
@@ -68,24 +123,74 @@
         "rollback_rate_max"
       ],
       "properties": {
-        "p95_latency_max": { "type": "string", "minLength": 1 },
-        "token_cost_max": { "type": "string", "minLength": 1 },
-        "error_rate_max": { "type": "string", "minLength": 1 },
-        "rollback_rate_max": { "type": "string", "minLength": 1 }
+        "p95_latency_max": {
+          "type": "string",
+          "minLength": 1
+        },
+        "token_cost_max": {
+          "type": "string",
+          "minLength": 1
+        },
+        "error_rate_max": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rollback_rate_max": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
-    "kill_switch_path": { "type": "string", "minLength": 1 },
-    "rollback_owner": { "type": "string", "minLength": 1 },
+    "kill_switch_path": {
+      "type": "string",
+      "minLength": 1
+    },
+    "rollback_owner": {
+      "type": "string",
+      "minLength": 1
+    },
     "provider": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "model_id", "embedding_dim"],
+      "required": [
+        "name",
+        "model_id",
+        "embedding_dim"
+      ],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "model_id": { "type": "string", "minLength": 1 },
-        "embedding_dim": { "type": "integer", "minimum": 1 }
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "embedding_dim": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     },
-    "notes": { "type": "string" }
+    "notes": {
+      "type": "string"
+    },
+    "heldout_truth_sha256": {
+      "type": "string",
+      "pattern": "^[a-fA-F0-9]{64}$",
+      "description": "Optional SHA-256 hex of the frozen held-out truth file for audit linkage."
+    },
+    "truth_schema_uri": {
+      "type": "string",
+      "minLength": 1
+    },
+    "shadow_schema_uri": {
+      "type": "string",
+      "minLength": 1
+    },
+    "protocol_commit": {
+      "type": "string",
+      "minLength": 1
+    }
   }
 }

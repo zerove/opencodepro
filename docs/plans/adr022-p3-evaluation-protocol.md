@@ -244,7 +244,9 @@ dag_id}` 结构，额外强制：
 （Draft 2020-12，未批准）；只读校验器 `evals/p3_freeze_check.rs`
 （`p3-freeze-check --freeze <file>`，`make p3-freeze-schema-smoke`）校验字段
 完整性、类型/范围、非空值与 date-time 格式。`--require-approved` 仅检查
-`status=approved`，不证明 D1-D4 已批准，也不启动任何实验。
+`status=approved`，不证明 D1-D4 已批准，也不启动任何实验；可选审计链接字段
+（如 `heldout_truth_sha256`）仅用于冻结记录关联。三个 P3 校验器均支持
+`--json` 只读机器输出。
 
 ```json
 {
