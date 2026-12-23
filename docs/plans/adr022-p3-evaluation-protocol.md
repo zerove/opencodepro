@@ -183,7 +183,8 @@ dag_id}` 结构，额外强制：
 
 - 采样单位：按预注册 assignment 单位（请求或项目）；用加盐哈希分桶
   （`hash(salt + unit_id) mod N < 采样率*N`）进入 Phase 1，禁止按用户属性、
-  任务难度或结果好坏挑选样本。
+  任务难度或结果好坏挑选样本。盐值只以 freeze 文件中的 `bucket_salt_ref`
+  引用（密钥库名称/位置）记录，禁止写入原始盐值、shadow log 或 truth 文件。
 - 去重与缺失：同一 `sample_id` 只保留一条；重试/重放按预注册规则归属并
   单独计数；日志缺失、解析失败或 schema 校验失败的比例超过冻结阈值即停止
   采集（写入偏离记录）。
@@ -246,8 +247,9 @@ dag_id}` 结构，额外强制：
 （`p3-freeze-check --freeze <file>`，`make p3-freeze-schema-smoke`）校验字段
 完整性、类型/范围、非空值与 date-time 格式。`--require-approved` 仅检查
 `status=approved`，不证明 D1-D4 已批准，也不启动任何实验；可选审计链接字段
-（如 `heldout_truth_sha256`）仅用于冻结记录关联。三个 P3 校验器均支持
-`--json` 只读机器输出。
+（如 `heldout_truth_sha256`、`truth_artifact_ref`、`shadow_log_artifact_ref`、
+`assignment_sampling_rule_ref`）仅用于冻结记录关联，`bucket_salt_ref` 只能记录
+密钥库引用/名称，禁止写入原始盐值。三个 P3 校验器均支持 `--json` 只读机器输出。
 
 ```json
 {

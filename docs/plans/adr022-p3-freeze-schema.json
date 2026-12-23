@@ -191,6 +191,26 @@
     "protocol_commit": {
       "type": "string",
       "minLength": 1
+    },
+    "assignment_sampling_rule_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional reference to the frozen §2.4 assignment/sampling rule (doc section, ticket, or artifact id). Reference only."
+    },
+    "bucket_salt_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional reference to the pre-registered bucket salt (secret name/id/location in an approved secret store). Reference only: never store the raw salt value in freeze/shadow/truth artifacts or the repository."
+    },
+    "shadow_log_artifact_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional reference to the Phase 1 shadow log artifact/location used for audit. Reference only; not raw data and not a collection approval."
+    },
+    "truth_artifact_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional reference to the frozen held-out truth artifact/location. Reference only; not raw data and not a D2 approval."
     }
   }
 }

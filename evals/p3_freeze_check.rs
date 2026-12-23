@@ -311,9 +311,26 @@ mod tests {
         good_links["truth_schema_uri"] = Value::from("urn:sisyphus:adr022-p3-heldout-truth:v1");
         good_links["shadow_schema_uri"] = Value::from("urn:sisyphus:adr022-p3-shadow:v1");
         good_links["protocol_commit"] = Value::from("abc1234");
+        good_links["assignment_sampling_rule_ref"] =
+            Value::from("docs/plans/adr022-p3-evaluation-protocol.md#24-采样与分配规则启动前冻结");
+        good_links["bucket_salt_ref"] = Value::from("secret-store://p3/ab-bucket-salt");
+        good_links["shadow_log_artifact_ref"] = Value::from("artifact://p3/shadow/<freeze-id>");
+        good_links["truth_artifact_ref"] = Value::from("artifact://p3/heldout-truth/<freeze-id>");
         assert!(
             validation_errors(&schema, &good_links).is_empty(),
             "optional linkage fields should validate"
         );
+
+        for (field, bad) in [
+            ("bucket_salt_ref", Value::from("")),
+            ("assignment_sampling_rule_ref", Value::from("")),
+            ("shadow_log_artifact_ref", Value::from("")),
+            ("truth_artifact_ref", Value::from("")),
+            ("bucket_salt_ref", Value::from(123)),
+        ] {
+            let mut bad_ref = protocol_example();
+            bad_ref[field] = bad;
+            assert_invalid(&schema, &bad_ref, &format!("{field} invalid value"));
+        }
     }
 }
