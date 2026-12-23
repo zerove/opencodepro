@@ -65,6 +65,9 @@ freeze_linked['heldout_truth_sha256'] = truth_sha
 freeze_bad_hash = copy.deepcopy(freeze)
 freeze_bad_hash['heldout_truth_sha256'] = '0' * 64
 (tmp / 'freeze-bad-hash.json').write_text(json.dumps(freeze_bad_hash) + '\n')
+truth_synthetic = copy.deepcopy(truth)
+truth_synthetic['provenance'] = 'synthetic_dev_fixture'
+(tmp / 'truth-synthetic.json').write_text(json.dumps(truth_synthetic) + '\n')
 PY
 
 run_json() {
@@ -277,6 +280,19 @@ import json,sys
 d=json.load(open(sys.argv[1]))
 assert d['ok'] is False
 assert any('flag_violations' in e for e in d['shadow']['strict_errors'])
+PY
+
+# Audit bundle: synthetic truth fails schema and real gate
+expect_fail "$TMP_DIR/bundle-synthetic.json" \
+  "$BUNDLE_BIN" \
+    --truth "$TMP_DIR/truth-synthetic.json" --json
+python3 - "$TMP_DIR/bundle-synthetic.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is False
+assert d['truth']['ok'] is False
+assert d['truth']['schema'] == 'fail'
+assert d['truth']['real_gate'] == 'fail'
 PY
 
 echo "p3-schema-cli-smoke: ok"
