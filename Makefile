@@ -151,6 +151,8 @@ ci-parity:
 	cargo fmt --all --check
 	$(MAKE) check-all
 	cargo clippy --workspace --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests --exclude sisyphus-bridge -- -A clippy::double-must-use -D warnings
+	@echo "━━━ 1b/5 p3 schema 契约 smoke（只读） ━━━"
+	$(MAKE) p3-schema-smoke
 	@echo "━━━ 2/5 deny + machete ━━━"
 	cargo deny check
 	cargo machete crates webui evals
@@ -897,6 +899,7 @@ p3-freeze-schema-smoke:
 
 # ADR-022 P3 全部 schema/协议契约 smoke（只读）
 p3-schema-smoke: p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke
+	./scripts/p3-schema-cli-smoke.sh
 
 .PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke p3-schema-smoke cognitive-stage-snapshot
 
