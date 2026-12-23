@@ -132,10 +132,14 @@ pub(crate) async fn execute_goal_handler(
 
 /// 执行显式团队计划，并把 `TeamEvent` 流转发到全局 SSE 广播器（M1.3）。
 ///
-/// - `plan` 由请求显式提供（bridge 当前未装配 planner LLM，无法从 objective 分解）；
+/// - `plan` 由请求显式提供（自动分解走 gRPC `DecomposeGoal`，由 Bridge 装配的
+///   planner LLM 执行）；
 /// - 事件带 `goal_id`/`project_id`/`trace_id` 维度，客户端可用
 ///   `GET /api/events?goal_id=<id>&project_id=<id>` 精确订阅本次执行；
+/// - `impact_policy` 控制工作区影响策略（缺省见 `TeamExecuteRequest` 文档）；
 /// - `impact_retry_rounds > 0` 时启用工作区影响自动定向重跑（M1.2）；
+/// - `recovery_retry_rounds > 0` 时启用按失败根因的自动定向重跑（M2.1，优先于
+///   `impact_retry_rounds`）；
 /// - 返回最终 `TeamReport` 与订阅维度建议。
 #[instrument(
     name = "http.team_execute",
@@ -190,10 +194,56 @@ pub(crate) async fn team_execute_handler(
         ))
     };
 
-    let orchestrator = state.bridge.team_orchestrator.clone();
-    let context = std::sync::Arc::new(sisyphus_tools_agent::team::TeamContext::new());
+    use sisyphus_tools_agent::team::WorkspaceImpactPolicy;
+
     let impact_retry_rounds = req.impact_retry_rounds.unwrap_or(0);
-    let result = if impact_retry_rounds > 0 {
+    let recovery_retry_rounds = req.recovery_retry_rounds.unwrap_or(0);
+    // 与 CLI 口径对齐：显式策略非法返回 400；缺省在启用工作区影响重跑时取
+    // FailAffectedPending（否则重跑没有可重试的影响类失败），其余取 RecordAffected。
+    let impact_policy = match req.impact_policy.as_deref() {
+        None => {
+            if impact_retry_rounds > 0 {
+                WorkspaceImpactPolicy::FailAffectedPending
+            } else {
+                WorkspaceImpactPolicy::RecordAffected
+            }
+        },
+        Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+            "observe" => WorkspaceImpactPolicy::Observe,
+            "record_affected" | "record-affected" => WorkspaceImpactPolicy::RecordAffected,
+            "fail_affected_pending" | "fail-affected-pending" => {
+                WorkspaceImpactPolicy::FailAffectedPending
+            },
+            other => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!(
+                            "invalid impact_policy '{other}': expected observe, record_affected or fail_affected_pending"
+                        )
+                    })),
+                )
+                    .into_response();
+            },
+        },
+    };
+
+    let context = std::sync::Arc::new(sisyphus_tools_agent::team::TeamContext::new());
+    context.set_workspace_impact_policy(impact_policy);
+    // M1.2（非 CLI 路径自动注入）：请求级包装共享执行器，把 builtin 文件写入/编辑
+    // 成功后的路径记录进本次请求自己的 TeamContext；共享 orchestrator 不被修改，
+    // 并发请求各自绑定自己的上下文，互不串扰。
+    let orchestrator = state.bridge.team_orchestrator.with_file_mutation_context(context.clone());
+    let result = if recovery_retry_rounds > 0 {
+        orchestrator
+            .execute_plan_with_recovery_retry(
+                req.plan,
+                Some(event_tx),
+                context,
+                recovery_retry_rounds,
+            )
+            .await
+    } else if impact_retry_rounds > 0 {
         orchestrator
             .execute_plan_with_impact_retry(req.plan, Some(event_tx), context, impact_retry_rounds)
             .await

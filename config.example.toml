@@ -212,6 +212,11 @@ bridge_address = "http://[::1]:50051"
 # 类型: string | 默认: "http://[::1]:8080"
 http_address = "http://[::1]:8080"
 
+# SSE 断线重连重放窗口容量（条事件）；0 归一化为 1
+# 环境变量: SISYPHUS_SSE_REPLAY_CAPACITY
+# 类型: usize | 默认: 256
+# sse_replay_capacity = 256
+
 # ── 认知循环参数 ──────────────────────────────────────────
 [cognitive_loop]
 # 最大认知迭代次数（预测→执行→反思→进化循环上限）

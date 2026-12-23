@@ -59,6 +59,25 @@ impl TeamOrchestrator {
         }
     }
 
+    /// 返回请求级执行作用域克隆：文件写入/编辑工具成功后把路径记录到
+    /// `context`（`WorkspaceChange`，来源 `tool:file_mutation_sink`）。
+    ///
+    /// 底层共享执行器不被修改，并发请求各自绑定自己的 `TeamContext`，互不串扰。
+    /// 供 Bridge 等非 CLI 执行路径把工具级文件变更注入请求自己的上下文。
+    pub fn with_file_mutation_context(&self, context: Arc<TeamContext>) -> Self {
+        let executor: Arc<dyn ToolExecutor> =
+            Arc::new(super::scoped_executor::ContextFileMutationExecutor::new(
+                self.executor.clone(),
+                context,
+            ));
+        Self {
+            registry: self.registry.clone(),
+            executor,
+            planner_llm: self.planner_llm.clone(),
+            context: self.context.clone(),
+        }
+    }
+
     /// Execute a team plan and produce a report.
     ///
     /// Tasks are validated against the agent registry before execution.

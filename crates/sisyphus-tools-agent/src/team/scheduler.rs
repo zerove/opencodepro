@@ -124,6 +124,78 @@ impl TeamOrchestrator {
         Ok(report)
     }
 
+    /// 执行计划，并按失败根因自动执行定向重跑（M2.1 跨路径一致接线）。
+    ///
+    /// 与 [`Self::execute_plan_with_impact_retry`] 的区别：
+    /// - 任务选择使用统一的恢复决策表 [`super::recovery::select_retry_task_ids`]：
+    ///   工作区影响、超时、瞬时与未知失败可重试，确定性失败（权限/非法参数等）不重试；
+    /// - 恢复态使用 [`TeamResumeState::without_retryable_failures`]，仅重新调度可重试
+    ///   失败任务；已完成任务与确定性失败任务保持不动；
+    /// - 每轮重试前发出 [`TeamEvent::RecoveryRetry`]；轮次上限保证终止。
+    /// - 返回最终合并报告，`iterations` = 1 + 实际使用的重试轮数。
+    pub async fn execute_plan_with_recovery_retry(
+        &self,
+        plan: TeamPlan,
+        event_tx: Option<mpsc::Sender<TeamEvent>>,
+        context: Arc<TeamContext>,
+        max_rounds: usize,
+    ) -> Result<TeamReport, TeamError> {
+        let mut report = self
+            .execute_plan_with_resume(plan.clone(), event_tx.clone(), context.clone(), None)
+            .await?;
+        let mut rounds = 0usize;
+
+        while rounds < max_rounds {
+            let retry_ids = super::recovery::select_retry_task_ids(&report.task_results);
+            if retry_ids.is_empty() {
+                break;
+            }
+
+            rounds += 1;
+            tracing::info!(
+                round = rounds,
+                tasks = ?retry_ids,
+                "recovery auto-retry: re-executing retryable failed tasks"
+            );
+            if let Some(tx) = &event_tx {
+                let _ = tx.try_send(TeamEvent::RecoveryRetry {
+                    round: rounds,
+                    task_ids: retry_ids,
+                });
+            }
+
+            let resume = TeamResumeState {
+                completed_results: report.task_results.clone(),
+                conflict_stats: report.conflict_stats.clone(),
+                processed_change_count: report.processed_change_count,
+            }
+            .without_retryable_failures();
+
+            report = self
+                .execute_plan_with_resume(
+                    plan.clone(),
+                    event_tx.clone(),
+                    context.clone(),
+                    Some(resume),
+                )
+                .await?;
+            report.iterations = rounds + 1;
+        }
+
+        if rounds > 0 {
+            let note = format!("\n[recovery-retry] re-ran retryable tasks in {rounds} round(s)");
+            report.synthesis = Some(match report.synthesis.take() {
+                Some(mut s) => {
+                    s.push_str(&note);
+                    s
+                },
+                None => note.trim().to_string(),
+            });
+        }
+
+        Ok(report)
+    }
+
     /// Execute a plan from a checkpoint/resume state with optional periodic checkpoint persistence (S5).
     ///
     /// When `checkpoint_path` is provided, a checkpoint snapshot is saved after each scheduling batch

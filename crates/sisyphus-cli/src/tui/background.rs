@@ -35,6 +35,24 @@ pub struct AnomalyRow {
     pub timestamp: u64,
 }
 
+/// Bridge SSE `team_conflict_detected` 事件（并行写/读写冲突）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamConflictRow {
+    pub goal_id: String,
+    pub kind: String,
+    pub key: String,
+    pub task_ids: Vec<String>,
+}
+
+/// Bridge SSE `team_workspace_impact` 事件（工作区变更影响评估）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamImpactRow {
+    pub goal_id: String,
+    pub batch_index: usize,
+    pub changed_paths: Vec<String>,
+    pub affected_task_ids: Vec<String>,
+}
+
 /// REST 认知阶段成本快照（与 `/api/cognitive/stage-metrics` 对齐）。
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 pub struct CognitiveStageMetricRow {
@@ -120,6 +138,10 @@ pub enum BgOp {
         rows: Vec<AnomalyRow>,
     },
     AnomalyReportFailed(String),
+    /// 来自 bridge SSE 的并行冲突事件。
+    TeamConflictDetected(TeamConflictRow),
+    /// 来自 bridge SSE 的工作区影响事件。
+    TeamWorkspaceImpact(TeamImpactRow),
     TopologyFetched {
         nodes: Vec<crate::tui::topology::TopologyNode>,
     },
@@ -836,6 +858,98 @@ pub fn spawn_fetch_anomaly_report(bridge_address: String) -> tokio::sync::onesho
             Ok(rows) => BgOp::AnomalyReportFetched { rows },
             Err(e) => BgOp::AnomalyReportFailed(e),
         });
+    });
+    rx
+}
+
+fn string_array(value: Option<&serde_json::Value>) -> Vec<String> {
+    value
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items.iter().filter_map(|item| item.as_str().map(ToString::to_string)).collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 解析 `/api/events` 的单个 SSE `data:` JSON。
+///
+/// 只识别团队冲突/工作区影响事件；其他事件与格式错误返回 `None`（由调用方忽略）。
+/// 纯函数，便于单测覆盖事件字段映射而不依赖真实 SSE 连接。
+pub fn parse_team_sse_data(data: &str) -> Option<BgOp> {
+    let value: serde_json::Value = serde_json::from_str(data).ok()?;
+    let event_type = value.get("event_type").and_then(|v| v.as_str())?;
+    let payload = value.get("payload")?;
+    let goal_id = payload.get("goal_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    match event_type {
+        "team_conflict_detected" => {
+            let kind = payload.get("kind")?.as_str()?.to_string();
+            let key = payload.get("key")?.as_str()?.to_string();
+            let task_ids = string_array(payload.get("task_ids"));
+            Some(BgOp::TeamConflictDetected(TeamConflictRow {
+                goal_id,
+                kind,
+                key,
+                task_ids,
+            }))
+        },
+        "team_workspace_impact" => {
+            let batch_index = payload
+                .get("batch_index")
+                .and_then(|v| v.as_u64())
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            let changed_paths = string_array(payload.get("changed_paths"));
+            let affected_task_ids = string_array(payload.get("affected_task_ids"));
+            Some(BgOp::TeamWorkspaceImpact(TeamImpactRow {
+                goal_id,
+                batch_index,
+                changed_paths,
+                affected_task_ids,
+            }))
+        },
+        _ => None,
+    }
+}
+
+/// 订阅 bridge SSE 团队事件流，驱动仪表盘团队冲突/影响面板。
+///
+/// 断线或 bridge 不可达时后台任务静默结束（TUI 其他功能不依赖它）；
+/// `App::process_events` 从返回的 channel 轮询事件。
+pub fn spawn_team_event_stream(rest_base: String) -> tokio::sync::mpsc::Receiver<BgOp> {
+    let (tx, rx) = tokio::sync::mpsc::channel(100);
+    // usage-scope: no-llm:non_llm_task
+    tokio::spawn(async move {
+        use futures::StreamExt;
+        let base = rest_base.trim_end_matches('/');
+        let url = format!("{base}/api/events?heartbeat=0");
+        let resp =
+            match crate::bridge::with_bearer_auth(reqwest::Client::new().get(&url)).send().await {
+                Ok(resp) if resp.status().is_success() => resp,
+                _ => return,
+            };
+        let mut stream = resp.bytes_stream();
+        let mut buffer = String::new();
+        while let Some(chunk) = stream.next().await {
+            let Ok(bytes) = chunk else { break };
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+            if buffer.contains('\r') {
+                buffer = buffer.replace("\r\n", "\n");
+            }
+            while let Some(idx) = buffer.find("\n\n") {
+                let block: String = buffer.drain(..idx + 2).collect();
+                for line in block.lines() {
+                    let Some(data) = line.strip_prefix("data:") else {
+                        continue;
+                    };
+                    let Some(op) = parse_team_sse_data(data.trim()) else {
+                        continue;
+                    };
+                    if tx.send(op).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        }
     });
     rx
 }
@@ -1633,5 +1747,89 @@ mod stage_metrics_parse_tests {
         assert!(
             parse_cognitive_stage_metrics_response(&serde_json::json!({"stages": "bad"})).is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod team_sse_parse_tests {
+    use super::{parse_team_sse_data, BgOp};
+
+    #[test]
+    fn parses_team_conflict_detected_event() {
+        let data = serde_json::json!({
+            "type": "custom",
+            "event_type": "team_conflict_detected",
+            "payload": {
+                "goal_id": "goal-1",
+                "kind": "write_write",
+                "key": "src/lib.rs",
+                "task_ids": ["t1", "t2"]
+            },
+            "timestamp": "2026-12-24T00:00:00Z"
+        })
+        .to_string();
+        let op = parse_team_sse_data(&data).expect("conflict event must parse");
+        match op {
+            BgOp::TeamConflictDetected(row) => {
+                assert_eq!(row.goal_id, "goal-1");
+                assert_eq!(row.kind, "write_write");
+                assert_eq!(row.key, "src/lib.rs");
+                assert_eq!(row.task_ids, vec!["t1".to_string(), "t2".to_string()]);
+            },
+            other => panic!("unexpected op: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_team_workspace_impact_event() {
+        let data = serde_json::json!({
+            "type": "custom",
+            "event_type": "team_workspace_impact",
+            "payload": {
+                "goal_id": "goal-2",
+                "batch_index": 3,
+                "changed_paths": ["a.rs", "b.rs"],
+                "affected_task_ids": ["t9"]
+            },
+            "timestamp": "2026-12-24T00:00:00Z"
+        })
+        .to_string();
+        let op = parse_team_sse_data(&data).expect("impact event must parse");
+        match op {
+            BgOp::TeamWorkspaceImpact(row) => {
+                assert_eq!(row.goal_id, "goal-2");
+                assert_eq!(row.batch_index, 3);
+                assert_eq!(
+                    row.changed_paths,
+                    vec!["a.rs".to_string(), "b.rs".to_string()]
+                );
+                assert_eq!(row.affected_task_ids, vec!["t9".to_string()]);
+            },
+            other => panic!("unexpected op: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ignores_non_team_and_invalid_data() {
+        let heartbeat = serde_json::json!({"timestamp": "2026-12-24T00:00:00Z"}).to_string();
+        assert!(parse_team_sse_data(&heartbeat).is_none());
+        assert!(parse_team_sse_data("not json").is_none());
+        let other = serde_json::json!({
+            "type": "sop_execution_started",
+            "sop_id": "s",
+            "goal_id": "g",
+            "timestamp": "2026-12-24T00:00:00Z"
+        })
+        .to_string();
+        assert!(parse_team_sse_data(&other).is_none());
+        // conflict 缺少必需字段时不伪造数据
+        let malformed = serde_json::json!({
+            "type": "custom",
+            "event_type": "team_conflict_detected",
+            "payload": {"goal_id": "g"},
+            "timestamp": "2026-12-24T00:00:00Z"
+        })
+        .to_string();
+        assert!(parse_team_sse_data(&malformed).is_none());
     }
 }

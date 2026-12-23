@@ -1157,3 +1157,79 @@ async fn checkpoint_presented_summary_cleared_on_session_change() {
     assert!(continue_last_session(&db, &outcome.session.id).is_ok());
     assert!(continue_last_session(&db, "ses_missing_xyz").unwrap().is_none());
 }
+
+#[tokio::test]
+async fn team_events_update_dashboard_state() {
+    let mut app = App::new(
+        PathBuf::from("/tmp"),
+        "addr".into(),
+        "http://[::1]:8080".into(),
+    );
+    app.apply_bg_op(crate::tui::background::BgOp::TeamConflictDetected(
+        crate::tui::background::TeamConflictRow {
+            goal_id: "goal-1".into(),
+            kind: "write_write".into(),
+            key: "src/lib.rs".into(),
+            task_ids: vec!["t1".into(), "t2".into()],
+        },
+    ));
+    app.apply_bg_op(crate::tui::background::BgOp::TeamWorkspaceImpact(
+        crate::tui::background::TeamImpactRow {
+            goal_id: "goal-1".into(),
+            batch_index: 2,
+            changed_paths: vec!["src/lib.rs".into()],
+            affected_task_ids: vec!["t3".into()],
+        },
+    ));
+    assert_eq!(app.team_conflicts.len(), 1);
+    assert_eq!(app.team_impacts.len(), 1);
+    assert!(app.team_event_status.contains("1 conflicts"));
+    assert!(app.team_event_status.contains("1 impacts"));
+}
+
+#[tokio::test]
+async fn dashboard_renders_team_conflicts_and_impacts() {
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    let mut app = App::new(
+        PathBuf::from("/tmp"),
+        "addr".into(),
+        "http://[::1]:8080".into(),
+    );
+    app.team_conflicts.push(crate::tui::background::TeamConflictRow {
+        goal_id: "goal-1".into(),
+        kind: "write_write".into(),
+        key: "src/lib.rs".into(),
+        task_ids: vec!["t1".into(), "t2".into()],
+    });
+    app.team_impacts.push(crate::tui::background::TeamImpactRow {
+        goal_id: "goal-1".into(),
+        batch_index: 2,
+        changed_paths: vec!["src/lib.rs".into()],
+        affected_task_ids: vec!["t3".into()],
+    });
+    let mut term = Terminal::new(TestBackend::new(120, 36)).unwrap();
+    term.draw(|f| {
+        let area = f.area();
+        crate::tui::dashboard::render_dashboard(f, area, &app);
+    })
+    .unwrap();
+    let rendered = term.backend().to_string();
+    assert!(
+        rendered.contains("write_write"),
+        "conflict row missing: {rendered}"
+    );
+    assert!(
+        rendered.contains("src/lib.rs"),
+        "conflict key missing: {rendered}"
+    );
+    assert!(
+        rendered.contains("batch 2"),
+        "impact row missing: {rendered}"
+    );
+    assert!(
+        rendered.contains("Team Conflicts/Impact"),
+        "panel title missing: {rendered}"
+    );
+}

@@ -386,6 +386,12 @@ impl SseEvent {
                 "team_impact_retry".into(),
                 json!({ "goal_id": goal, "round": round, "task_ids": task_ids }),
             ),
+            sisyphus_tools_agent::team::TeamEvent::RecoveryRetry { round, task_ids } => {
+                Self::custom(
+                    "team_recovery_retry".into(),
+                    json!({ "goal_id": goal, "round": round, "task_ids": task_ids }),
+                )
+            },
             sisyphus_tools_agent::team::TeamEvent::Synthesizing { completed, failed } => {
                 Self::team_synthesizing(goal, *completed, *failed)
             },

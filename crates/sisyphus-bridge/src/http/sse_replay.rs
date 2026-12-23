@@ -35,7 +35,8 @@ use crate::http::sse_handlers::SseEvent;
 /// 默认重放缓冲容量（条）。
 ///
 /// 容量决定断线窗口：按每秒 100 条事件估算，256 条约覆盖 2.5 秒；
-/// 需要更长窗口时通过 `SsePublisher::new` 显式传入更大值。
+/// 需要更长窗口时通过配置 `sse_replay_capacity`（环境变量
+/// `SISYPHUS_SSE_REPLAY_CAPACITY`，亦可用 `SsePublisher::new` 显式传入）调整。
 pub const SSE_REPLAY_CAPACITY: usize = 256;
 
 /// 广播通道里传输的事件：全局序号 + 原始事件。

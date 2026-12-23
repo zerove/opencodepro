@@ -170,6 +170,11 @@ pub fn run_with_options(
         }
     }
 
+    // 订阅 bridge SSE 团队冲突/工作区影响事件流（驱动 Dashboard 团队面板）。
+    // bridge 不可达时后台任务静默退出，不影响其他 TUI 功能。
+    app.team_event_status = "listening".into();
+    app.team_event_rx = Some(background::spawn_team_event_stream(app.rest_base.clone()));
+
     let tick_rate = Duration::from_millis(100);
     let res = run_loop(&mut terminal, &mut app, &perms, tick_rate);
 

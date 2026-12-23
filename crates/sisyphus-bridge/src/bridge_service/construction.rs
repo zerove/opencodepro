@@ -606,8 +606,19 @@ impl MySisyphusBridge {
         strategic_executor.set_kernel(Arc::downgrade(&kernel));
 
         // Create and populate the agent registry
-        let agent_registry = Arc::new(AgentRegistry::new(dyn_llm_client));
+        let agent_registry = Arc::new(AgentRegistry::new(dyn_llm_client.clone()));
         agent_registry.register_builtin();
+        // Bridge 团队端点接受显式 TeamPlan，需有代理承接 `builtin:` 前缀工具
+        //（如 `builtin:file_write`）。仅 Bridge 注册，不改变 CLI 内置代理列表。
+        agent_registry.register(
+            "builtin",
+            sisyphus_tools_agent::agent_registry::AgentInfo {
+                display_name: "内置工具".into(),
+                description: "Bridge 内置工具（builtin: 前缀）".into(),
+                tool_prefixes: vec!["builtin:".into()],
+                max_concurrency: 8,
+            },
+        );
 
         // Populate tool registry from MCP servers
         for (prefix, _label, tools) in &mcp_servers {
@@ -645,7 +656,9 @@ impl MySisyphusBridge {
             agent_registry.list().len()
         );
 
-        let team_llm: Option<Arc<dyn LlmClient>> = None; // planner_llm is optional
+        // 装配 planner LLM，使 gRPC `DecomposeGoal`（以及需要时由调用方触发的
+        // 目标分解）在 Bridge 路径可用；与 CLI 路径使用同一 LLM 客户端实例。
+        let team_llm: Option<Arc<dyn LlmClient>> = Some(dyn_llm_client);
         let team_orchestrator = TeamOrchestrator::new(
             agent_registry.clone(),
             kernel.execution_manager.tool_router.clone(),
@@ -763,5 +776,42 @@ impl MySisyphusBridge {
         jcode_executor.set_caller(bridge_arc.clone());
 
         Ok(bridge_arc.as_ref().clone())
+    }
+}
+
+#[cfg(test)]
+mod planner_wiring_tests {
+    use super::*;
+    use sisyphus_bridge_api::DecomposeGoalRequest;
+
+    /// Bridge 构造必须把 LLM 客户端装配为团队 planner，使 gRPC `DecomposeGoal`
+    /// 不再恒返回 `NoPlanner`；用确定性固定响应客户端验证分解链路可用。
+    #[tokio::test]
+    async fn bridge_team_planner_decomposes_goal() {
+        let mut cfg = Config::default();
+        cfg.llm.embedding.allow_dummy_embeddings = true;
+        cfg.cache.database_url = "sqlite::memory:".to_string();
+        let llm = Arc::new(sisyphus_tools_llm::metis::FixedResponseClient(
+            r#"{"tasks":[{"id":"inspect","agent":"builtin","tool_id":"builtin:file_read","args":{"path":"/tmp/x"},"depends_on":[]}]}"#
+                .to_string(),
+        ));
+        let bridge = MySisyphusBridge::new(Arc::new(RwLock::new(cfg)), Some(llm), None)
+            .await
+            .expect("构造 bridge");
+
+        let resp = bridge
+            .decompose_goal_impl(tonic::Request::new(DecomposeGoalRequest {
+                goal_id: "goal-wired".to_string(),
+                objective: "inspect a file".to_string(),
+                context: String::new(),
+            }))
+            .await
+            .expect("DecomposeGoal RPC 应返回");
+        let inner = resp.into_inner();
+        assert!(inner.success, "分解应成功: {}", inner.error);
+        assert_eq!(inner.tasks.len(), 1);
+        assert_eq!(inner.tasks[0].id, "inspect");
+        assert_eq!(inner.tasks[0].agent_id, "builtin");
+        assert_eq!(inner.tasks[0].tool_id, "builtin:file_read");
     }
 }

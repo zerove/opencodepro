@@ -18,6 +18,7 @@ mod decomposer;
 mod orchestrator;
 pub mod recovery;
 mod scheduler;
+mod scoped_executor;
 
 pub use checkpoint::{TeamCheckpoint, TeamContextSnapshot, TeamResumeState};
 pub use conflict::{
@@ -200,6 +201,14 @@ pub enum TeamEvent {
     },
     /// M1.2（自动定向重跑）：即将对因工作区影响被标记失败的任务执行一轮重试。
     ImpactRetry {
+        /// 重试轮次（从 1 开始）。
+        round: usize,
+        /// 本轮将重新调度的任务 id。
+        task_ids: Vec<String>,
+    },
+    /// M2.1（根因导向自动定向重跑）：即将按恢复策略（M1.4）对可重试失败
+    /// 任务（工作区影响/超时/瞬时/未知）执行一轮重试；确定性失败不重试。
+    RecoveryRetry {
         /// 重试轮次（从 1 开始）。
         round: usize,
         /// 本轮将重新调度的任务 id。

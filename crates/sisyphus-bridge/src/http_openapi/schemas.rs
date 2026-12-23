@@ -194,7 +194,9 @@ pub(super) fn schemas_chunk_1() -> serde_json::Value {
                         "plan": {"$ref": "#/components/schemas/TeamPlan"},
                         "project_id": {"type": "string", "description": "Project ownership; falls back to X-Sisyphus-Workspace-Id header or 'default'"},
                         "event_tx": {"type": "boolean", "description": "Forward team events to SSE; None/true forwards, false disables"},
-                        "impact_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic targeted retry rounds for workspace-impact failures (0 disables)"}
+                        "impact_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic targeted retry rounds for workspace-impact failures (0 disables)"},
+                        "impact_policy": {"type": "string", "enum": ["observe", "record_affected", "fail_affected_pending"], "description": "Workspace-impact policy. Defaults to fail_affected_pending when impact_retry_rounds > 0, otherwise record_affected. Invalid values return 400."},
+                        "recovery_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic root-cause-directed retry rounds (retryable: workspace impact, timeout, transient, unknown; deterministic failures are not retried). Takes precedence over impact_retry_rounds when both > 0. (0 disables)"}
                     }
                 },
                 "TeamPlan": {

@@ -873,6 +873,10 @@ impl ToolExecutor for ScriptedExecutor {
             "mock/fail" => Err(sisyphus_types::TypesError::InternalError(
                 "scripted failure".into(),
             )),
+            // Always fails with a deterministic signal (not retryable by policy).
+            "mock/permission_denied" => Err(sisyphus_types::TypesError::InternalError(
+                "permission denied".into(),
+            )),
             // Fails on the first call, succeeds on the second.
             "mock/succeed_on_second" => {
                 if count == 2 {
@@ -1749,4 +1753,263 @@ async fn test_resume_is_idempotent_when_all_tasks_already_completed() {
     assert_eq!(report.task_results.len(), 1);
     assert_eq!(report.task_results[0].task_id, "t1");
     assert_eq!(report.task_results[0].output, t1.output);
+}
+
+// ── M1.2 非 CLI 路径工作区变更注入（请求级作用域） ──────────────────
+
+fn make_file_ops_registry() -> Arc<AgentRegistry> {
+    let reg = make_registry();
+    reg.register(
+        "file-ops",
+        AgentInfo {
+            display_name: "File Ops".into(),
+            description: "Builtin file tools".into(),
+            tool_prefixes: vec!["file_".into()],
+            max_concurrency: 4,
+        },
+    );
+    reg
+}
+
+fn file_write_plan(goal_id: &str, task_id: &str, path: &str) -> TeamPlan {
+    TeamPlan {
+        goal_id: goal_id.to_string(),
+        tasks: vec![TaskNode {
+            id: task_id.to_string(),
+            agent_id: "file-ops".into(),
+            tool_id: "file_write".into(),
+            args: json!({"path": path, "content": "hello"}),
+            depends_on: vec![],
+            read_keys: vec![],
+            write_keys: vec![],
+        }],
+    }
+}
+
+fn sink_recorded_paths(context: &TeamContext) -> Vec<String> {
+    context
+        .workspace_changes()
+        .into_iter()
+        .filter(|c| c.source.as_deref() == Some("tool:file_mutation_sink"))
+        .map(|c| c.path)
+        .collect()
+}
+
+#[tokio::test]
+async fn scoped_file_mutation_context_records_tool_writes_and_impact() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file_path = dir.path().join("scoped.txt").to_string_lossy().to_string();
+
+    let context = Arc::new(TeamContext::new());
+    context.set_workspace_impact_policy(crate::team::WorkspaceImpactPolicy::RecordAffected);
+    let orchestrator = TeamOrchestrator::new(make_file_ops_registry(), make_executor(), None)
+        .with_file_mutation_context(context.clone());
+    let plan = TeamPlan {
+        goal_id: "scoped-file-writes".into(),
+        tasks: vec![
+            TaskNode {
+                id: "write".into(),
+                agent_id: "file-ops".into(),
+                tool_id: "file_write".into(),
+                args: json!({"path": file_path, "content": "hello"}),
+                depends_on: vec![],
+                read_keys: vec![],
+                write_keys: vec![],
+            },
+            TaskNode {
+                id: "read".into(),
+                agent_id: "file-ops".into(),
+                tool_id: "file_read".into(),
+                args: json!({"path": file_path}),
+                depends_on: vec!["write".into()],
+                read_keys: vec![],
+                write_keys: vec![],
+            },
+        ],
+    };
+
+    let report =
+        orchestrator.execute_plan_with_context(plan, context.clone()).await.expect("execute plan");
+    assert!(report.success, "report: {report:?}");
+    assert_eq!(
+        std::fs::read_to_string(&file_path).expect("read written file"),
+        "hello"
+    );
+    assert_eq!(sink_recorded_paths(&context), vec![file_path.clone()]);
+    assert!(
+        report.workspace_impact_records.iter().any(|r| r.changed_paths.contains(&file_path)
+            && r.affected_task_ids.iter().any(|id| id == "read")),
+        "影响的待执行任务应进入审计记录: {:?}",
+        report.workspace_impact_records
+    );
+}
+
+#[tokio::test]
+async fn file_mutation_context_scopes_are_isolated_across_concurrent_executions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path_a = dir.path().join("a.txt").to_string_lossy().to_string();
+    let path_b = dir.path().join("b.txt").to_string_lossy().to_string();
+    let path_plain = dir.path().join("plain.txt").to_string_lossy().to_string();
+
+    let base = TeamOrchestrator::new(make_file_ops_registry(), make_executor(), None);
+    let ctx_a = Arc::new(TeamContext::new());
+    let ctx_b = Arc::new(TeamContext::new());
+    let orch_a = base.with_file_mutation_context(ctx_a.clone());
+    let orch_b = base.with_file_mutation_context(ctx_b.clone());
+
+    let (res_a, res_b) = tokio::join!(
+        orch_a.execute_plan_with_context(file_write_plan("ga", "ta", &path_a), ctx_a.clone()),
+        orch_b.execute_plan_with_context(file_write_plan("gb", "tb", &path_b), ctx_b.clone()),
+    );
+    assert!(res_a.expect("scoped run a").success);
+    assert!(res_b.expect("scoped run b").success);
+
+    assert_eq!(sink_recorded_paths(&ctx_a), vec![path_a.clone()]);
+    assert_eq!(sink_recorded_paths(&ctx_b), vec![path_b.clone()]);
+    assert_eq!(std::fs::read_to_string(&path_a).expect("read a"), "hello");
+    assert_eq!(std::fs::read_to_string(&path_b).expect("read b"), "hello");
+
+    // 未装饰的共享编排器不受请求级包装影响。
+    let ctx_plain = Arc::new(TeamContext::new());
+    let plain =
+        base.execute_plan_with_context(file_write_plan("gp", "tp", &path_plain), ctx_plain.clone());
+    assert!(plain.await.expect("plain run").success);
+    assert!(sink_recorded_paths(&ctx_plain).is_empty());
+}
+
+// ── M2.1 根因导向自动定向重跑（跨路径一致接线） ──────────────────
+
+fn make_recovery_mock_orchestrator(calls: Arc<RwLock<HashMap<String, usize>>>) -> TeamOrchestrator {
+    let reg = make_registry();
+    reg.register(
+        "mock",
+        AgentInfo {
+            display_name: "Mock".into(),
+            description: "Scripted".into(),
+            tool_prefixes: vec!["mock/".into()],
+            max_concurrency: 4,
+        },
+    );
+    let executor: Arc<dyn ToolExecutor> = Arc::new(ScriptedExecutor { calls });
+    TeamOrchestrator::new(reg, executor, None)
+}
+
+fn recovery_task(id: &str, tool_id: &str) -> TaskNode {
+    TaskNode {
+        id: id.into(),
+        agent_id: "mock".into(),
+        tool_id: tool_id.into(),
+        args: json!({}),
+        depends_on: vec![],
+        read_keys: vec![],
+        write_keys: vec![],
+    }
+}
+
+#[tokio::test]
+async fn recovery_retry_retries_transient_but_not_deterministic_failures() {
+    let calls = Arc::new(RwLock::new(HashMap::new()));
+    let orch = make_recovery_mock_orchestrator(calls.clone());
+    let plan = TeamPlan {
+        goal_id: "recovery-retry".into(),
+        tasks: vec![
+            recovery_task("transient", "mock/succeed_on_second"),
+            recovery_task("deterministic", "mock/permission_denied"),
+        ],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_recovery_retry(plan, Some(tx), Arc::new(TeamContext::new()), 2)
+        .await
+        .expect("计划应执行完成");
+
+    assert_eq!(report.iterations, 2, "一次初始执行 + 一轮根因定向重试");
+    assert!(!report.success, "确定性失败任务不应被放大为成功");
+    let transient =
+        report.task_results.iter().find(|r| r.task_id == "transient").expect("transient result");
+    assert!(transient.success, "瞬时/未知类失败应在定向重试后恢复");
+    let deterministic = report
+        .task_results
+        .iter()
+        .find(|r| r.task_id == "deterministic")
+        .expect("deterministic result");
+    assert!(!deterministic.success, "确定性失败应保持失败");
+
+    let counts = calls.read().unwrap();
+    assert_eq!(counts.get("mock/succeed_on_second"), Some(&2));
+    assert_eq!(
+        counts.get("mock/permission_denied"),
+        Some(&1),
+        "确定性失败不得重跑"
+    );
+    drop(counts);
+
+    let mut retries: Vec<(usize, Vec<String>)> = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let TeamEvent::RecoveryRetry { round, task_ids } = event {
+            retries.push((round, task_ids));
+        }
+    }
+    assert_eq!(retries, vec![(1usize, vec!["transient".to_string()])]);
+    assert!(
+        report.synthesis.as_deref().unwrap_or("").contains("[recovery-retry]"),
+        "synthesis 应标注根因定向重跑: {:?}",
+        report.synthesis
+    );
+}
+
+#[tokio::test]
+async fn recovery_retry_zero_rounds_keeps_single_attempt() {
+    let calls = Arc::new(RwLock::new(HashMap::new()));
+    let orch = make_recovery_mock_orchestrator(calls.clone());
+    let plan = TeamPlan {
+        goal_id: "recovery-retry-off".into(),
+        tasks: vec![recovery_task("transient", "mock/succeed_on_second")],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_recovery_retry(plan, Some(tx), Arc::new(TeamContext::new()), 0)
+        .await
+        .expect("计划应执行完成");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 1, "0 轮时不应追加重试轮次");
+    assert_eq!(
+        calls.read().unwrap().get("mock/succeed_on_second"),
+        Some(&1)
+    );
+    while let Ok(event) = rx.try_recv() {
+        assert!(
+            !matches!(event, TeamEvent::RecoveryRetry { .. }),
+            "0 轮时不应发出 RecoveryRetry 事件"
+        );
+    }
+}
+
+#[tokio::test]
+async fn recovery_retry_caps_at_max_rounds() {
+    let calls = Arc::new(RwLock::new(HashMap::new()));
+    let orch = make_recovery_mock_orchestrator(calls.clone());
+    let plan = TeamPlan {
+        goal_id: "recovery-retry-cap".into(),
+        tasks: vec![recovery_task("always", "mock/fail")],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_recovery_retry(plan, Some(tx), Arc::new(TeamContext::new()), 2)
+        .await
+        .expect("计划应执行完成");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 3, "一次初始执行 + 上限 2 轮重试");
+    assert_eq!(calls.read().unwrap().get("mock/fail"), Some(&3));
+
+    let mut rounds: Vec<usize> = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if let TeamEvent::RecoveryRetry { round, task_ids } = event {
+            assert_eq!(task_ids, vec!["always".to_string()]);
+            rounds.push(round);
+        }
+    }
+    assert_eq!(rounds, vec![1, 2], "每轮重试前各发一次 RecoveryRetry 事件");
 }

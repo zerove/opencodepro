@@ -72,11 +72,15 @@ pub(crate) fn render_dashboard(frame: &mut ratatui::Frame, area: Rect, app: &App
     let inner = bottom_block.inner(bottom_area);
     frame.render_widget(bottom_block, bottom_area);
 
-    let [left_table, right_table] =
+    let [left_table, right_side] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(inner);
+    let [chaos_area, team_area] =
+        Layout::vertical([Constraint::Percentage(45), Constraint::Percentage(55)])
+            .areas(right_side);
 
     render_anomaly_table(frame, left_table, app);
-    render_chaos_table(frame, right_table, app);
+    render_chaos_table(frame, chaos_area, app);
+    render_team_table(frame, team_area, app);
 }
 
 /// 返回 5 张状态卡各自的 (block, gauge_percent)。
@@ -246,5 +250,72 @@ fn render_chaos_table(frame: &mut ratatui::Frame, area: Rect, app: &App) {
         ],
     )
     .block(Block::default().title(" Chaos Experiments "));
+    frame.render_widget(table, area);
+}
+
+/// 团队冲突 / 工作区影响面板（数据来自 bridge SSE 的 team_* 事件）。
+fn render_team_table(frame: &mut ratatui::Frame, area: Rect, app: &App) {
+    let theme = app.theme();
+    let mut rows: Vec<Row> = Vec::new();
+
+    for row in app.team_conflicts.iter().rev().take(3) {
+        rows.push(Row::new(vec![
+            Cell::from(Span::styled("conflict", Style::default().fg(theme.warning))),
+            Cell::from(Span::styled(
+                row.goal_id.clone(),
+                Style::default().fg(theme.fg),
+            )),
+            Cell::from(Span::styled(
+                format!("{} {} tasks={}", row.kind, row.key, row.task_ids.join(",")),
+                Style::default().fg(theme.fg),
+            )),
+        ]));
+    }
+    for row in app.team_impacts.iter().rev().take(3) {
+        rows.push(Row::new(vec![
+            Cell::from(Span::styled("impact", Style::default().fg(theme.secondary))),
+            Cell::from(Span::styled(
+                row.goal_id.clone(),
+                Style::default().fg(theme.fg),
+            )),
+            Cell::from(Span::styled(
+                format!(
+                    "batch {} changed={} affected={}",
+                    row.batch_index,
+                    row.changed_paths.join(","),
+                    row.affected_task_ids.join(",")
+                ),
+                Style::default().fg(theme.fg),
+            )),
+        ]));
+    }
+
+    if rows.is_empty() {
+        let status = if app.team_event_status.is_empty() {
+            "no team events".to_string()
+        } else {
+            app.team_event_status.clone()
+        };
+        rows.push(Row::new(vec![
+            Cell::from(Span::styled("—", Style::default().fg(theme.muted))),
+            Cell::from(Span::styled("—", Style::default().fg(theme.muted))),
+            Cell::from(Span::styled(status, Style::default().fg(theme.muted))),
+        ]));
+    }
+
+    let title = format!(
+        " Team Conflicts/Impact ({} conflicts, {} impacts) ",
+        app.team_conflicts.len(),
+        app.team_impacts.len()
+    );
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(9),
+            Constraint::Length(14),
+            Constraint::Min(12),
+        ],
+    )
+    .block(Block::default().title(title));
     frame.render_widget(table, area);
 }

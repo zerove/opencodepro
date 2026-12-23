@@ -542,6 +542,13 @@ pub(crate) struct App {
     /// 已安装技能中的自编程统计（驱动仪表盘 Self-Programming / Quality 卡片）。
     pub(crate) dashboard_sp_stats: SelfProgrammingStats,
 
+    // 团队协作可观测（bridge SSE team_conflict_detected / team_workspace_impact）
+    pub(crate) team_conflicts: Vec<super::background::TeamConflictRow>,
+    pub(crate) team_impacts: Vec<super::background::TeamImpactRow>,
+    pub(crate) team_event_status: String,
+    /// bridge SSE 团队事件流通道（`spawn_team_event_stream`），由 `process_events` 轮询。
+    pub(crate) team_event_rx: Option<tokio::sync::mpsc::Receiver<super::background::BgOp>>,
+
     // 流式事件缓冲区
     pub(crate) stream_events: Vec<StreamEvent>,
     pub(crate) stream_show: bool,
@@ -718,6 +725,11 @@ impl App {
             dashboard_chaos_running: false,
             dashboard_cog_active: false,
             dashboard_sp_stats: SelfProgrammingStats::default(),
+
+            team_conflicts: Vec::new(),
+            team_impacts: Vec::new(),
+            team_event_status: "idle".into(),
+            team_event_rx: None,
 
             stream_events: Vec::new(),
             stream_show: false,
@@ -1283,6 +1295,11 @@ impl App {
                 ops.push(op);
             }
         }
+        if let Some(rx) = self.team_event_rx.as_mut() {
+            while let Ok(op) = rx.try_recv() {
+                ops.push(op);
+            }
+        }
         if let Some(mut rx) = self.pending_op.take() {
             if let Ok(op) = rx.try_recv() {
                 ops.push(op);
@@ -1446,6 +1463,30 @@ impl App {
                 // 保留上一次成功拉取的明细，只更新状态，避免界面瞬间清空。
                 self.dashboard_anomaly_status = format!("failed: {e}");
                 self.add_log(LogEntry::Error(format!("Failed to fetch anomalies: {e}")));
+            },
+            crate::tui::background::BgOp::TeamConflictDetected(row) => {
+                self.team_conflicts.push(row);
+                if self.team_conflicts.len() > 50 {
+                    let excess = self.team_conflicts.len() - 50;
+                    self.team_conflicts.drain(..excess);
+                }
+                self.team_event_status = format!(
+                    "connected ({} conflicts, {} impacts)",
+                    self.team_conflicts.len(),
+                    self.team_impacts.len()
+                );
+            },
+            crate::tui::background::BgOp::TeamWorkspaceImpact(row) => {
+                self.team_impacts.push(row);
+                if self.team_impacts.len() > 50 {
+                    let excess = self.team_impacts.len() - 50;
+                    self.team_impacts.drain(..excess);
+                }
+                self.team_event_status = format!(
+                    "connected ({} conflicts, {} impacts)",
+                    self.team_conflicts.len(),
+                    self.team_impacts.len()
+                );
             },
             crate::tui::background::BgOp::HealthDeepFetched {
                 all_ok,

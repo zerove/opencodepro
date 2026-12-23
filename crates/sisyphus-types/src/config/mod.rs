@@ -87,6 +87,13 @@ pub struct Config {
     /// HTTP REST API address (e.g. `http://[::1]:8080`).
     #[serde(default = "default_http_address")]
     pub http_address: String,
+
+    /// SSE 断线重连重放缓冲容量（条事件）。
+    ///
+    /// 决定 `/api/events` 的 `Last-Event-ID` 补发窗口：超出容量后旧事件淘汰。
+    /// `0` 归一化为 `1`（见 `SseReplayBuffer::new`）。
+    #[serde(default = "default_sse_replay_capacity")]
+    pub sse_replay_capacity: usize,
 }
 
 fn default_bridge_address() -> String {
@@ -95,6 +102,10 @@ fn default_bridge_address() -> String {
 
 fn default_http_address() -> String {
     "http://[::1]:8080".into()
+}
+
+fn default_sse_replay_capacity() -> usize {
+    256
 }
 
 /// JWT configuration for REST API authentication.
@@ -150,6 +161,7 @@ impl Default for Config {
             auth_token: String::new(),
             bridge_address: default_bridge_address(),
             http_address: default_http_address(),
+            sse_replay_capacity: default_sse_replay_capacity(),
         }
     }
 }
@@ -494,6 +506,9 @@ impl Config {
         }
         if let Some(v) = env_string("SISYPHUS_HTTP_ADDRESS") {
             self.http_address = v;
+        }
+        if let Some(v) = env_usize("SISYPHUS_SSE_REPLAY_CAPACITY") {
+            self.sse_replay_capacity = v;
         }
         if let Some(v) = env_bool("SISYPHUS_CHAOS_ENABLED") {
             self.chaos.enabled = v;
@@ -972,6 +987,17 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
         assert_eq!(config.jwt.secret, "test-secret");
         assert_eq!(config.jwt.access_ttl_secs, 1800);
         assert_eq!(config.jwt.issuer, "test-issuer");
+    }
+
+    #[test]
+    fn test_sse_replay_capacity_default_and_env_override() {
+        static PAIRS: [(&str, &str); 1] = [("SISYPHUS_SSE_REPLAY_CAPACITY", "1024")];
+        // SAFETY: 单线程测试，变量名为配置覆盖专用。
+        let _guard = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
+        let mut config = Config::default();
+        assert_eq!(config.sse_replay_capacity, 256, "默认重放窗口 256");
+        config.apply_env_overrides();
+        assert_eq!(config.sse_replay_capacity, 1024);
     }
 
     #[test]

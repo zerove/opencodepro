@@ -101,6 +101,14 @@ pub struct TeamExecuteRequest {
     pub event_tx: Option<bool>,
     /// 工作区影响自动定向重跑轮次（`0`/缺省关闭）。
     pub impact_retry_rounds: Option<usize>,
+    /// 工作区影响策略：`observe` / `record_affected` / `fail_affected_pending`
+    /// （其它值返回 400）。缺省：`impact_retry_rounds > 0` 时为
+    /// `fail_affected_pending`，否则为 `record_affected`。
+    pub impact_policy: Option<String>,
+    /// 按失败根因自动定向重跑轮次（M2.1；`0`/缺省关闭）。
+    /// 可重试：工作区影响/超时/瞬时/未知；确定性失败不重试。
+    /// 与 `impact_retry_rounds` 同时 > 0 时本字段优先。
+    pub recovery_retry_rounds: Option<usize>,
 }
 
 /// Team 执行响应。
@@ -947,6 +955,16 @@ impl RestApiState {
         provider: Arc<dyn Fn() -> sisyphus_types::HttpClientStats + Send + Sync>,
     ) -> Self {
         self.http_stats = Some(provider);
+        self
+    }
+
+    /// 配置 SSE 断线重连重放窗口容量（条事件，`0` 归一化为 `1`）。
+    ///
+    /// 来源为 `Config.sse_replay_capacity` / `SISYPHUS_SSE_REPLAY_CAPACITY`。
+    /// 必须在发布任何事件之前调用（main.rs 构造后立即调用）；重建
+    /// `SsePublisher` 会丢弃已发布事件与现有订阅者，因此不提供运行时热更新。
+    pub fn with_sse_replay_capacity(mut self, replay_capacity: usize) -> Self {
+        self.sse_broadcaster = SsePublisher::new(SSE_CHANNEL_CAPACITY, replay_capacity);
         self
     }
 }

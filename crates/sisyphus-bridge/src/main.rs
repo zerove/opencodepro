@@ -192,13 +192,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ── Start HTTP REST API server ──────────────────────────────────────
     let data_dir = std::path::PathBuf::from("data");
 
-    // Get JWT config from shared config
-    let jwt_config = {
+    // Get JWT config and SSE replay window from shared config
+    let (jwt_config, sse_replay_capacity) = {
         let config = shared_config.read().map_err(|e| {
             Box::new(std::io::Error::other(format!("Config lock poisoned: {e}")))
                 as Box<dyn std::error::Error>
         })?;
-        config.jwt.clone()
+        (config.jwt.clone(), config.sse_replay_capacity)
     };
 
     // 桥接持有的 shared_http（来自 LLM client 注册），暴露给 /api/metrics
@@ -208,6 +208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         crate::http::RestApiState::new(bridge.clone(), data_dir)
     };
+    let rest_state = rest_state.with_sse_replay_capacity(sse_replay_capacity);
     let rest_state = match http_stats_provider {
         Some(provider) => rest_state.with_http_stats(provider),
         None => rest_state,

@@ -178,6 +178,7 @@ mod tests {
     use super::*;
     use crate::http::sse_handlers::test_support::make_test_state;
     use crate::http::sse_handlers::{matches_filters, SseFilters};
+    use std::sync::Arc;
     use std::time::Duration;
 
     // ── broadcast_event_handler 维度透传 ────────────────────────────
@@ -534,6 +535,8 @@ mod tests {
             project_id: Some("proj-http".to_string()),
             event_tx: None,
             impact_retry_rounds: None,
+            impact_policy: None,
+            recovery_retry_rounds: None,
         };
 
         let resp = team_execute_handler(
@@ -571,6 +574,190 @@ mod tests {
         assert!(saw_complete, "应广播 team_complete 事件");
     }
 
+    /// 配置化重放窗口：`with_sse_replay_capacity` 必须真正改变缓冲容量并裁剪旧事件。
+    #[tokio::test]
+    async fn test_with_sse_replay_capacity_configures_window() {
+        let state = make_test_state(None).await.with_sse_replay_capacity(2);
+        assert_eq!(state.sse_broadcaster.replay().capacity(), 2);
+        for i in 0..3 {
+            state.sse_broadcaster.publish(SseEvent::Custom {
+                event_type: "custom_event".to_string(),
+                payload: serde_json::json!({"i": i}),
+                timestamp: jiff::Timestamp::now(),
+            });
+        }
+        let replayed = state.sse_broadcaster.replay_since(Some(0));
+        let ids: Vec<u64> = replayed.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec![2, 3], "容量 2 只保留最近两条，旧事件淘汰");
+    }
+
+    /// Bridge 共享 `TeamOrchestrator` + 请求级作用域：`builtin:file_write`
+    /// 成功后的路径必须记录到本次请求的 `TeamContext`（来源
+    /// `tool:file_mutation_sink`），且不污染共享实例下其他上下文。
+    #[tokio::test]
+    async fn bridge_scoped_orchestrator_records_builtin_file_mutations() {
+        use sisyphus_tools_agent::team::{TaskNode, TeamContext, TeamPlan};
+
+        let state = make_test_state(None).await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("bridge-scoped.txt");
+        let path_str = path.to_string_lossy().to_string();
+        let plan = |goal_id: &str| TeamPlan {
+            goal_id: goal_id.to_string(),
+            tasks: vec![TaskNode {
+                id: "write".to_string(),
+                agent_id: "builtin".to_string(),
+                tool_id: "builtin:file_write".to_string(),
+                args: serde_json::json!({"path": path_str, "content": "scoped"}),
+                depends_on: vec![],
+                read_keys: vec![],
+                write_keys: vec![],
+            }],
+        };
+
+        let scoped_ctx = Arc::new(TeamContext::new());
+        let scoped = state.bridge.team_orchestrator.with_file_mutation_context(scoped_ctx.clone());
+        let report = scoped
+            .execute_plan_with_context(plan("goal-scoped"), scoped_ctx.clone())
+            .await
+            .expect("scoped team execution");
+        assert!(report.success, "report: {report:?}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read written file"),
+            "scoped"
+        );
+        let sink_paths: Vec<String> = scoped_ctx
+            .workspace_changes()
+            .into_iter()
+            .filter(|c| c.source.as_deref() == Some("tool:file_mutation_sink"))
+            .map(|c| c.path)
+            .collect();
+        assert_eq!(sink_paths, vec![path_str.clone()]);
+
+        // 未装饰的共享实例保持原行为：不会把变更记进新上下文。
+        let other_ctx = Arc::new(TeamContext::new());
+        let other_report = state
+            .bridge
+            .team_orchestrator
+            .execute_plan_with_context(plan("goal-unscoped"), other_ctx.clone())
+            .await
+            .expect("unscoped team execution");
+        assert!(other_report.success);
+        assert!(
+            other_ctx
+                .workspace_changes()
+                .iter()
+                .all(|c| c.source.as_deref() != Some("tool:file_mutation_sink")),
+            "共享实例不应携带请求级 sink"
+        );
+    }
+
+    /// 端到端：`POST /api/team/execute` 执行 `builtin:file_write` 后，
+    /// 影响评估记录与 `team_workspace_impact` SSE 事件应包含真实写入路径。
+    #[tokio::test]
+    async fn team_execute_handler_records_builtin_file_mutation_impact() {
+        use crate::http::handlers::team_execute_handler;
+        use crate::http::types::{TeamExecuteRequest, WorkspaceContext};
+        use sisyphus_tools_agent::team::{TaskNode, TeamPlan};
+
+        let state = make_test_state(None).await;
+        let mut rx = state.sse_broadcaster.subscribe();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("handler-write.txt");
+        let path_str = path.to_string_lossy().to_string();
+
+        let req = TeamExecuteRequest {
+            plan: TeamPlan {
+                goal_id: "goal-builtin-write".to_string(),
+                tasks: vec![
+                    TaskNode {
+                        id: "write".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_write".to_string(),
+                        args: serde_json::json!({"path": path_str, "content": "handler"}),
+                        depends_on: vec![],
+                        read_keys: vec![],
+                        write_keys: vec![],
+                    },
+                    TaskNode {
+                        id: "read".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_read".to_string(),
+                        args: serde_json::json!({"path": path_str}),
+                        depends_on: vec!["write".to_string()],
+                        read_keys: vec![],
+                        write_keys: vec![],
+                    },
+                ],
+            },
+            project_id: Some("proj-builtin".to_string()),
+            event_tx: None,
+            impact_retry_rounds: None,
+            impact_policy: None,
+            recovery_retry_rounds: None,
+        };
+
+        let resp = team_execute_handler(
+            State(state.clone()),
+            WorkspaceContext { project_id: None },
+            None,
+            Json(req),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 256 * 1024).await.expect("读取响应体");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("响应应为 JSON");
+        assert_eq!(json["success"], true, "团队执行应成功: {json}");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("读取写入文件"),
+            "handler"
+        );
+
+        let records =
+            json["report"]["workspace_impact_records"].as_array().expect("应有影响审计记录");
+        assert!(
+            records.iter().any(|rec| {
+                rec["changed_paths"]
+                    .as_array()
+                    .is_some_and(|paths| paths.iter().any(|p| p == path_str.as_str()))
+                    && rec["affected_task_ids"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == "read"))
+            }),
+            "影响记录应含真实写入路径与受影响任务: {records:?}"
+        );
+        // 请求级 sink 注入记录 + 调度写键推断记录，至少 2 条变更被消费。
+        assert!(
+            json["report"]["processed_change_count"].as_u64().unwrap_or(0) >= 2,
+            "processed_change_count 应体现 sink 注入: {}",
+            json["report"]["processed_change_count"]
+        );
+
+        let mut saw_impact_path = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let SseEvent::Custom {
+                event_type,
+                payload,
+                ..
+            } = &*ev
+            {
+                if event_type == "team_workspace_impact" {
+                    let has_path = payload["changed_paths"]
+                        .as_array()
+                        .is_some_and(|paths| paths.iter().any(|p| p == path_str.as_str()));
+                    let has_task = payload["affected_task_ids"]
+                        .as_array()
+                        .is_some_and(|ids| ids.iter().any(|id| id == "read"));
+                    saw_impact_path |= has_path && has_task;
+                }
+            }
+        }
+        assert!(
+            saw_impact_path,
+            "应广播含真实路径与受影响任务的 team_workspace_impact"
+        );
+    }
+
     /// project_id 过滤必须真的走生产广播链路，而不只是纯函数。
     #[tokio::test]
     async fn test_broadcast_project_id_is_filterable_end_to_end() {
@@ -602,5 +789,267 @@ mod tests {
                 ..Default::default()
             }
         ));
+    }
+
+    /// 非法 `impact_policy` 必须在进入调度前返回 400（不得静默回退默认策略）。
+    #[tokio::test]
+    async fn team_execute_rejects_invalid_impact_policy() {
+        use crate::http::handlers::team_execute_handler;
+        use crate::http::types::{TeamExecuteRequest, WorkspaceContext};
+        use sisyphus_tools_agent::team::{TaskNode, TeamPlan};
+
+        let state = make_test_state(None).await;
+        let req = TeamExecuteRequest {
+            plan: TeamPlan {
+                goal_id: "goal-bad-policy".to_string(),
+                tasks: vec![TaskNode {
+                    id: "read".to_string(),
+                    agent_id: "builtin".to_string(),
+                    tool_id: "builtin:file_read".to_string(),
+                    args: json!({"path": "/nonexistent"}),
+                    depends_on: vec![],
+                    read_keys: vec![],
+                    write_keys: vec![],
+                }],
+            },
+            project_id: None,
+            event_tx: Some(false),
+            impact_retry_rounds: None,
+            impact_policy: Some("bogus".to_string()),
+            recovery_retry_rounds: None,
+        };
+        let resp = team_execute_handler(
+            State(state),
+            WorkspaceContext { project_id: None },
+            None,
+            Json(req),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), 16 * 1024).await.expect("读取响应体");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("响应应为 JSON");
+        assert!(
+            json["error"].as_str().unwrap_or("").contains("impact_policy"),
+            "错误应指出非法 impact_policy: {json}"
+        );
+    }
+
+    /// M2.1 跨路径接线：`recovery_retry_rounds > 0` 时仅重跑可重试失败
+    /// （未知/瞬时/超时/工作区影响），确定性失败不重跑，并广播
+    /// `team_recovery_retry` 事件。
+    #[tokio::test]
+    async fn team_execute_recovery_retry_rounds_retry_only_retryable() {
+        use crate::http::handlers::team_execute_handler;
+        use crate::http::types::{TeamExecuteRequest, WorkspaceContext};
+        use sisyphus_tools_agent::team::{TaskNode, TeamPlan};
+
+        let state = make_test_state(None).await;
+        let mut rx = state.sse_broadcaster.subscribe();
+        let req = TeamExecuteRequest {
+            plan: TeamPlan {
+                goal_id: "goal-recovery".to_string(),
+                tasks: vec![
+                    // 读取不存在的文件：错误未命中确定性信号 → Unknown（可重试）。
+                    TaskNode {
+                        id: "missing".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_read".to_string(),
+                        args: json!({"path": "/definitely/missing/recovery-retry.txt"}),
+                        depends_on: vec![],
+                        read_keys: vec![],
+                        write_keys: vec![],
+                    },
+                    // 缺少必填参数：错误含 "Missing required param" → Deterministic（不重试）。
+                    TaskNode {
+                        id: "bad-args".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:json_query".to_string(),
+                        args: json!({"nope": 1}),
+                        depends_on: vec![],
+                        read_keys: vec![],
+                        write_keys: vec![],
+                    },
+                ],
+            },
+            project_id: Some("proj-recovery".to_string()),
+            event_tx: None,
+            impact_retry_rounds: None,
+            impact_policy: None,
+            recovery_retry_rounds: Some(1),
+        };
+        let resp = team_execute_handler(
+            State(state.clone()),
+            WorkspaceContext { project_id: None },
+            None,
+            Json(req),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 256 * 1024).await.expect("读取响应体");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("响应应为 JSON");
+        assert_eq!(json["success"], false, "确定性失败应保持失败: {json}");
+        assert_eq!(
+            json["report"]["iterations"], 2,
+            "一次初始执行 + 一轮根因定向重跑"
+        );
+        assert!(
+            json["report"]["synthesis"].as_str().unwrap_or("").contains("[recovery-retry]"),
+            "synthesis 应标注根因定向重跑: {}",
+            json["report"]["synthesis"]
+        );
+
+        let mut retries: Vec<serde_json::Value> = Vec::new();
+        let mut started: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        while let Ok(ev) = rx.try_recv() {
+            if let SseEvent::Custom {
+                event_type,
+                payload,
+                ..
+            } = &*ev
+            {
+                match event_type.as_str() {
+                    "team_recovery_retry" => retries.push(payload.clone()),
+                    "team_task_started" => {
+                        if let Some(id) = payload["task_id"].as_str() {
+                            *started.entry(id.to_string()).or_insert(0) += 1;
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        assert_eq!(
+            retries.len(),
+            1,
+            "应恰好广播一次 team_recovery_retry: {retries:?}"
+        );
+        assert_eq!(retries[0]["round"], 1);
+        let retry_ids = retries[0]["task_ids"].as_array().expect("task_ids 应为数组");
+        assert!(
+            retry_ids.iter().any(|v| v == "missing"),
+            "应重试可重试失败: {retry_ids:?}"
+        );
+        assert!(
+            !retry_ids.iter().any(|v| v == "bad-args"),
+            "确定性失败不得进入重试列表: {retry_ids:?}"
+        );
+        assert_eq!(started.get("missing"), Some(&2), "可重试任务应再次启动");
+        assert_eq!(started.get("bad-args"), Some(&1), "确定性失败不得重跑");
+    }
+
+    /// M1.2 跨路径接线：`impact_retry_rounds > 0` 且未显式指定
+    /// `impact_policy` 时，默认启用 `FailAffectedPending`，使受影响待执行
+    /// 任务被标记失败并可自动定向重跑成功。
+    #[tokio::test]
+    async fn team_execute_impact_retry_rounds_default_to_fail_affected_pending() {
+        use crate::http::handlers::team_execute_handler;
+        use crate::http::types::{TeamExecuteRequest, WorkspaceContext};
+        use sisyphus_tools_agent::team::{TaskNode, TeamPlan};
+
+        let state = make_test_state(None).await;
+        let mut rx = state.sse_broadcaster.subscribe();
+        let dir = tempfile::tempdir().expect("tempdir");
+        let shared_path = dir.path().join("shared.txt");
+        let shared_str = shared_path.to_string_lossy().to_string();
+        let gate_path = dir.path().join("gate.txt");
+        let gate_str = gate_path.to_string_lossy().to_string();
+
+        let req = TeamExecuteRequest {
+            plan: TeamPlan {
+                goal_id: "goal-impact-default".to_string(),
+                tasks: vec![
+                    TaskNode {
+                        id: "write".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_write".to_string(),
+                        args: json!({"path": shared_str, "content": "shared"}),
+                        depends_on: vec![],
+                        read_keys: vec![],
+                        write_keys: vec!["shared".to_string()],
+                    },
+                    TaskNode {
+                        id: "gate".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_write".to_string(),
+                        args: json!({"path": gate_str, "content": "gate"}),
+                        depends_on: vec![],
+                        read_keys: vec![],
+                        write_keys: vec!["gate".to_string()],
+                    },
+                    TaskNode {
+                        id: "consume".to_string(),
+                        agent_id: "builtin".to_string(),
+                        tool_id: "builtin:file_read".to_string(),
+                        args: json!({"path": shared_str}),
+                        depends_on: vec!["gate".to_string()],
+                        read_keys: vec!["shared".to_string()],
+                        write_keys: vec![],
+                    },
+                ],
+            },
+            project_id: Some("proj-impact".to_string()),
+            event_tx: None,
+            impact_retry_rounds: Some(1),
+            impact_policy: None,
+            recovery_retry_rounds: None,
+        };
+        let resp = team_execute_handler(
+            State(state.clone()),
+            WorkspaceContext { project_id: None },
+            None,
+            Json(req),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), 256 * 1024).await.expect("读取响应体");
+        let json: serde_json::Value = serde_json::from_slice(&body).expect("响应应为 JSON");
+        assert_eq!(
+            json["success"], true,
+            "默认 FailAffectedPending + 重试应恢复: {json}"
+        );
+        assert_eq!(
+            json["report"]["iterations"], 2,
+            "一次初始执行 + 一轮影响定向重跑"
+        );
+        assert!(
+            !json["report"]["workspace_impact_records"]
+                .as_array()
+                .expect("影响记录数组")
+                .is_empty(),
+            "应记录工作区影响审计"
+        );
+
+        let mut saw_impact = false;
+        let mut saw_impact_retry = false;
+        while let Ok(ev) = rx.try_recv() {
+            if let SseEvent::Custom {
+                event_type,
+                payload,
+                ..
+            } = &*ev
+            {
+                match event_type.as_str() {
+                    "team_workspace_impact" => {
+                        let affected = payload["affected_task_ids"]
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().any(|id| id == "consume"));
+                        saw_impact |= affected;
+                    },
+                    "team_impact_retry" => {
+                        let retried = payload["task_ids"]
+                            .as_array()
+                            .is_some_and(|ids| ids.iter().any(|id| id == "consume"));
+                        saw_impact_retry |= retried;
+                    },
+                    _ => {},
+                }
+            }
+        }
+        assert!(
+            saw_impact,
+            "应广播受影响任务 consume 的 team_workspace_impact"
+        );
+        assert!(saw_impact_retry, "应广播重跑 consume 的 team_impact_retry");
     }
 }
