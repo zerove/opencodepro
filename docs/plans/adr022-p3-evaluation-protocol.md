@@ -316,4 +316,32 @@ Phase 1/2。
 | 任务级 A/B 与评审 | 未开始 |
 
 在 D1-D4 与冻结模板完成前，唯一允许继续的是不改变生产默认的离线/合成回归
-与既有 harness 维护；不得以更多 golden/合成指标替代真实任务级证据。
+与既有 harness 维护；不得以更多 golden/合成指标替代真实任务级证据。待外部
+提供的交接材料与只读验证方式见 §7。
+
+## 7. D1–D4 外部依赖交接清单（待提供，不构成批准）
+
+本节列出把状态从 no-go 推进到 Phase 1 前，需要数据/产品/法务/安全等外部
+负责人提供的最小交接材料与只读验证方式。本节不新增采集写路径，不改变任何
+schema，也不构成 D1-D4 批准；实际数据与密钥一律保存在仓库外，不得提交。
+
+| 门禁 | 交接材料 | 只读验证 |
+|---|---|---|
+| D1 真实脱敏任务样本 | 真实生产任务流量的来源、导出时间窗、负责方与样本量口径说明；按已批准 D4 策略脱敏的 JSONL（字段对齐 §2.1 schema，或经评审批准的等价格式）；`redaction_policy`/`retention_class` 指向已批准策略 | 按 shadow schema 只读校验与审计：`p3-shadow-check --schema docs/plans/adr022-p3-shadow-schema.json --input <file> --audit --require-clean-flags --require-selected-null-when-empty`；若 D4 要求仅记录 token 计数，追加 `--require-token-count-only`；保留 `--json` 输出（仓库外） |
+| D2 真实生产 held-out DAG truth | 仓库外 truth 文件，元数据按 §2.2：`schema_version=1`、`provenance=real_production_heldout`、`freeze_id`、`frozen_at`（RFC3339）、`freeze_commit`、`split_rule` 非空；另附 split/防泄漏说明与受控脱敏映射位置 | `p3-truth-check --truth <file>` 通过 schema、结构门禁与 real gate；`p3-truth-check --truth <file> --print-sha256` 记录哈希并用 `--expect-sha256 <hex>` 复核；把该哈希填入冻结模板 `heldout_truth_sha256` |
+| D3 真实 provider 与预算 | 已批准的真实 embedding provider 接入说明（端点/模型通过环境变量注入，密钥不入库不回显）、预算上限、调用失败/回退与 kill switch 规则；需要冻结的字段写入 §5 模板 | 按 §5 模板填写后由 `p3-freeze-check --freeze <file>` 校验字段；不包含真实密钥；若后续需要改仓库内配置，按项目规则同步 `config.example.toml`、`apply_env_overrides()` 与 `book/` |
+| D4 隐私与保留审批 | 已批准的 `redaction_policy`、`retention_class`、访问控制、保留期策略表与用途（是否可用于调参/训练）的审批引用；盐值只写 `bucket_salt_ref`（密钥库引用，禁止原始值） | 冻结模板与 shadow schema 校验字段引用；审批需独立评审记录；字段合法不代表 D4 已批准 |
+
+交接材料齐备后的只读顺序：
+
+1. 用 `p3-truth-check --truth <file> --print-sha256` 生成并记录 truth 哈希，
+   将哈希与 D3/D4 引用写入冻结模板；评审通过前冻结记录 `status` 保持
+   `draft`。
+2. 运行 `p3-freeze-check --freeze <file> --json` 校验冻结模板；完成独立评审
+   后才可标记 `status=approved`，并用 `--require-approved` 复核字段状态。
+3. 用 `p3-audit-bundle --shadow <shadow.jsonl> --truth <truth.json>
+   --freeze <freeze.json> --expect-truth-sha256 <hex> --require-clean-flags --json`
+   生成 Phase 1 审计汇总留档；任一检查失败即不得进入 Phase 2。
+4. 影子采集写入路径仍未实现；只有 D4 批准且冻结评审完成后，才以独立变更
+   实现默认关闭、仅写脱敏记录的采集路径。Phase 2 任务级 A/B 与
+   `TODO.md` §9.2.1 的勾选均以主指标结果为准。
