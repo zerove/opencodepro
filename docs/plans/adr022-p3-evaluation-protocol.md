@@ -250,6 +250,14 @@ dag_id}` 结构，额外强制：
 （如 `heldout_truth_sha256`、`truth_artifact_ref`、`shadow_log_artifact_ref`、
 `assignment_sampling_rule_ref`）仅用于冻结记录关联，`bucket_salt_ref` 只能记录
 密钥库引用/名称，禁止写入原始盐值。三个 P3 校验器均支持 `--json` 只读机器输出。
+只读汇总命令 `evals/p3_audit_bundle.rs`（`p3-audit-bundle [--shadow <shadow.jsonl>]
+[--truth <truth.json>] [--freeze <freeze.json>] [--expect-truth-sha256 <hex>]
+[--max-invalid-ratio <0..1>] [--require-clean-flags]
+[--require-selected-null-when-empty] [--require-token-count-only]
+[--require-approved]`，`make p3-audit-bundle-schema-smoke`）输出统一 JSON，
+聚合三个 schema 编译、可选 truth schema/structure/real_gate/sha256、可选 freeze
+schema/status、可选 shadow 校验/audit/strict 与 freeze→truth 哈希交叉核对；任一
+检查失败即非零退出。它不采集、不写入，也不能替代 D1-D4 批准。
 
 ```json
 {
@@ -300,6 +308,7 @@ Phase 1/2。
 | 本预注册协议（Draft）与影子采集 schema 草案 | 已成文，未批准；shadow schema 经 Draft 2020-12 编译/示例/反例 smoke 校验（`make p3-shadow-schema-smoke`）；校验器支持 `--audit` 只读汇总与 opt-in 严格检查（`--require-clean-flags`、`--require-selected-null-when-empty`）；采集实现未开始 |
 | Phase 0 held-out truth schema 与只读校验器（opt-in 门禁） | 已加入 `adr022-p3-heldout-truth-schema.json` 与 `p3-truth-check`（`make p3-truth-schema-smoke`）；支持只读 `--print-sha256`/`--expect-sha256` 冻结哈希证据；两个 harness 的 `--require-real-heldout` 执行 provenance+结构门禁；不改变 golden/合成默认运行 |
 | 冻结模板 schema 与只读校验器 | 已加入 `adr022-p3-freeze-schema.json` 与 `p3-freeze-check`（`make p3-freeze-schema-smoke`，`make p3-schema-smoke` 聚合）；仅校验模板完整性/字段约束，不代表 D1-D4 批准或启动实验 |
+| 只读审计汇总命令（统一 JSON） | 已加入 `p3-audit-bundle`（`make p3-audit-bundle-schema-smoke`，`make p3-schema-smoke` 聚合）；聚合 schema/structure/sha256/audit/strict 检查与 freeze→truth 哈希交叉核对，仍为只读草案，不采集不写入 |
 | 结构相似度探针（含难负样本/tool 匿名化） | 负结果，停止推进接入 |
 | D1 真实脱敏数据、D2 真实 held-out DAG | 缺失，阻塞 |
 | D3 真实 provider/预算、D4 隐私审批 | 缺失，阻塞 |

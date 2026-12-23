@@ -77,6 +77,10 @@ name = "p3-freeze-check"
 path = "p3_freeze_check.rs"
 
 [[bin]]
+name = "p3-audit-bundle"
+path = "p3_audit_bundle.rs"
+
+[[bin]]
 name = "self-prog-demo"
 path = "self_prog_demo.rs"
 

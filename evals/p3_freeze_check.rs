@@ -16,40 +16,20 @@
 //! `--require-approved` additionally fails unless `status` is `approved`
 //! (a field check only; it does not prove D1-D4 approvals or launch readiness).
 
+mod p3_schema_util;
+
 use std::fs;
 
 use anyhow::{bail, Context, Result};
-use jsonschema::{Draft, JSONSchema};
+use p3_schema_util::{compile_schema, load_schema, validation_errors};
 use serde_json::{json, Value};
 
+#[cfg(test)]
+use jsonschema::JSONSchema;
+#[cfg(test)]
+use p3_schema_util::EXPECTED_SCHEMA_URI;
+
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-freeze-schema.json";
-const EXPECTED_SCHEMA_URI: &str = "https://json-schema.org/draft/2020-12/schema";
-
-fn load_schema(path: &str) -> Result<Value> {
-    let text = fs::read_to_string(path).with_context(|| format!("read schema {path}"))?;
-    let value: Value =
-        serde_json::from_str(&text).with_context(|| format!("parse schema {path}"))?;
-    let schema_uri = value.get("$schema").and_then(Value::as_str).unwrap_or("");
-    if schema_uri != EXPECTED_SCHEMA_URI {
-        bail!("{path}: unexpected $schema {schema_uri:?}; expected {EXPECTED_SCHEMA_URI:?}");
-    }
-    Ok(value)
-}
-
-fn compile_schema(schema: &Value) -> Result<JSONSchema> {
-    JSONSchema::options()
-        .with_draft(Draft::Draft202012)
-        .should_validate_formats(true)
-        .compile(schema)
-        .map_err(|err| anyhow::anyhow!("compile schema: {err}"))
-}
-
-fn validation_errors(schema: &JSONSchema, value: &Value) -> Vec<String> {
-    match schema.validate(value) {
-        Ok(()) => Vec::new(),
-        Err(errors) => errors.map(|err| format!("{} at {}", err, err.instance_path)).collect(),
-    }
-}
 
 fn main() -> Result<()> {
     let mut schema_path = DEFAULT_SCHEMA_PATH.to_string();

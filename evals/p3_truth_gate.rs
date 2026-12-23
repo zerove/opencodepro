@@ -174,6 +174,16 @@ fn validate_structure(truth: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Read-only structure gate (catalog/DAG/query coherence) without provenance
+/// checks. Used by `p3-audit-bundle` to report structure separately; the full
+/// `require_real_heldout_truth` gate still includes provenance.
+// Shared by sibling eval bins via `mod p3_truth_gate`; only the audit bundle
+// calls this split-out gate, so it is unused in the other bins by design.
+#[allow(dead_code)]
+pub fn validate_truth_structure(truth: &Value) -> Result<()> {
+    validate_structure(truth)
+}
+
 /// Fail closed unless `truth` carries the frozen real held-out provenance
 /// metadata and a coherent DAG/query structure required by protocol §2.2.
 pub fn require_real_heldout_truth(truth: &Value) -> Result<()> {

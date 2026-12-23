@@ -897,11 +897,16 @@ p3-truth-schema-smoke:
 p3-freeze-schema-smoke:
 	cargo test -p eval-runner --bin p3-freeze-check
 
+# ADR-022 P3 只读审计汇总命令（统一 JSON：schema/structure/sha256/audit/strict）
+# （不采集、不写入、不批准任何阶段）
+p3-audit-bundle-schema-smoke:
+	cargo test -p eval-runner --bin p3-audit-bundle
+
 # ADR-022 P3 全部 schema/协议契约 smoke（只读）
-p3-schema-smoke: p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke
+p3-schema-smoke: p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke p3-audit-bundle-schema-smoke
 	./scripts/p3-schema-cli-smoke.sh
 
-.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke p3-schema-smoke cognitive-stage-snapshot
+.PHONY: sop-embed-eval sop-embed-eval-heldout sop-embed-eval-task-heldout sop-embed-pipeline-smoke p3-shadow-schema-smoke p3-truth-schema-smoke p3-freeze-schema-smoke p3-audit-bundle-schema-smoke p3-schema-smoke cognitive-stage-snapshot
 
 # — T3.2 provider 引导端到端验收（真实 provider + mock 失败路径） —
 # 默认打本机 ollama；用 SISYPHUS_LLM_ENDPOINT/SISYPHUS_LLM_MODEL（兼容

@@ -2,7 +2,8 @@
 # ADR-022 P3 schema/validator CLI contract smoke (read-only).
 # Exercises --json / --expect-sha256 / --require-approved / --max-invalid-ratio /
 # --require-clean-flags / --require-selected-null-when-empty /
-# --require-token-count-only success and fail-closed exit codes.
+# --require-token-count-only / p3-audit-bundle unified summary success and
+# fail-closed exit codes.
 # No network, no model, no data collection.
 set -euo pipefail
 
@@ -15,14 +16,15 @@ TMP_DIR="$(mktemp -d "$TMP_BASE/p3-schema-cli.XXXXXX")"
 cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
 
-cargo build -q -p eval-runner --bin p3-shadow-check --bin p3-truth-check --bin p3-freeze-check
+cargo build -q -p eval-runner --bin p3-shadow-check --bin p3-truth-check --bin p3-freeze-check --bin p3-audit-bundle
 SHADOW_BIN="./target/debug/p3-shadow-check"
 TRUTH_BIN="./target/debug/p3-truth-check"
 FREEZE_BIN="./target/debug/p3-freeze-check"
+BUNDLE_BIN="./target/debug/p3-audit-bundle"
 
 python3 - "$TMP_DIR" <<'PY'
 from pathlib import Path
-import copy, json, re, sys
+import copy, hashlib, json, re, sys
 tmp = Path(sys.argv[1])
 doc = Path('docs/plans/adr022-p3-evaluation-protocol.md').read_text()
 blocks = re.findall(r'```json\n(.*?)\n```', doc, re.S)
@@ -56,6 +58,13 @@ token_only['query']['token_count'] = 42
 
 (tmp / 'freeze.json').write_text(json.dumps(freeze) + '\n')
 (tmp / 'truth.json').write_text(json.dumps(truth) + '\n')
+truth_sha = hashlib.sha256((tmp / 'truth.json').read_bytes()).hexdigest()
+freeze_linked = copy.deepcopy(freeze)
+freeze_linked['heldout_truth_sha256'] = truth_sha
+(tmp / 'freeze-linked.json').write_text(json.dumps(freeze_linked) + '\n')
+freeze_bad_hash = copy.deepcopy(freeze)
+freeze_bad_hash['heldout_truth_sha256'] = '0' * 64
+(tmp / 'freeze-bad-hash.json').write_text(json.dumps(freeze_bad_hash) + '\n')
 PY
 
 run_json() {
@@ -195,6 +204,79 @@ d=json.load(open(sys.argv[1]))
 assert d['ok'] is False
 assert d['require_approved'] is True
 assert d['status'] == 'draft'
+PY
+
+# Audit bundle: schema-only summary
+run_json "$TMP_DIR/bundle-schema.json" "$BUNDLE_BIN" --json
+python3 - "$TMP_DIR/bundle-schema.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is True
+assert d['mode'] == 'audit_bundle'
+assert d['approval_implied'] is False
+assert d['collection_writer'] == 'not_implemented'
+assert all(v['ok'] for v in d['schemas'].values())
+assert d['shadow']['present'] is False
+PY
+
+# Audit bundle: full read-only pass (shadow audit + truth gate/sha + linked freeze)
+run_json "$TMP_DIR/bundle-ok.json" \
+  "$BUNDLE_BIN" \
+    --shadow "$TMP_DIR/shadow.jsonl" \
+    --truth "$TMP_DIR/truth.json" \
+    --freeze "$TMP_DIR/freeze-linked.json" \
+    --expect-truth-sha256 "$TRUTH_SHA" \
+    --require-clean-flags --json
+python3 - "$TMP_DIR/bundle-ok.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is True
+assert d['truth']['structure'] == 'ok'
+assert d['truth']['real_gate'] == 'ok'
+assert d['truth']['sha256_match'] is True
+assert d['freeze']['status'] == 'draft'
+assert d['freeze']['schema'] == 'ok'
+assert d['shadow']['records'] == 1
+assert d['shadow']['audit']['flag_violations'] == 0
+assert d['cross_checks']['freeze_truth_sha256_match'] is True
+PY
+
+# Audit bundle: draft freeze fails --require-approved
+expect_fail "$TMP_DIR/bundle-approved.json" \
+  "$BUNDLE_BIN" \
+    --shadow "$TMP_DIR/shadow.jsonl" \
+    --truth "$TMP_DIR/truth.json" \
+    --freeze "$TMP_DIR/freeze-linked.json" --require-approved --json
+python3 - "$TMP_DIR/bundle-approved.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is False
+assert d['freeze']['approved_ok'] is False
+PY
+
+# Audit bundle: freeze truth hash mismatch fails cross-check
+expect_fail "$TMP_DIR/bundle-bad-hash.json" \
+  "$BUNDLE_BIN" \
+    --truth "$TMP_DIR/truth.json" \
+    --freeze "$TMP_DIR/freeze-bad-hash.json" --json
+python3 - "$TMP_DIR/bundle-bad-hash.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is False
+assert d['cross_checks']['freeze_truth_sha256_match'] is False
+assert d['cross_checks']['errors']
+PY
+
+# Audit bundle: bad shadow flags fail --require-clean-flags
+expect_fail "$TMP_DIR/bundle-bad-shadow.json" \
+  "$BUNDLE_BIN" \
+    --shadow "$TMP_DIR/shadow-bad-flag.jsonl" \
+    --require-clean-flags --json
+python3 - "$TMP_DIR/bundle-bad-shadow.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d['ok'] is False
+assert any('flag_violations' in e for e in d['shadow']['strict_errors'])
 PY
 
 echo "p3-schema-cli-smoke: ok"

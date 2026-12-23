@@ -23,241 +23,25 @@
 //! on protocol-incoherent audit counters; default behavior is unchanged. It
 //! never writes or collects records.
 
-use std::collections::HashSet;
+mod p3_schema_util;
+mod p3_shadow_audit;
+
 use std::fs;
 
 use anyhow::{bail, Context, Result};
-use jsonschema::{Draft, JSONSchema};
-use serde_json::{json, Value};
+use p3_schema_util::{compile_schema, load_schema};
+use p3_shadow_audit::{
+    audit_json, audit_records, invalid_ratio as compute_invalid_ratio, nearest_rank_p95,
+    strict_errors as compute_strict_errors, validate_jsonl, AuditReport, StrictOptions,
+};
+use serde_json::json;
+
+#[cfg(test)]
+use jsonschema::JSONSchema;
+#[cfg(test)]
+use p3_schema_util::{validation_errors, EXPECTED_SCHEMA_URI};
 
 const DEFAULT_SCHEMA_PATH: &str = "docs/plans/adr022-p3-shadow-schema.json";
-const EXPECTED_SCHEMA_URI: &str = "https://json-schema.org/draft/2020-12/schema";
-
-struct InputReport {
-    records: usize,
-    valid: usize,
-    invalid: usize,
-    duplicates: usize,
-    errors: Vec<String>,
-    valid_records: Vec<Value>,
-}
-
-fn load_schema(path: &str) -> Result<Value> {
-    let text = fs::read_to_string(path).with_context(|| format!("read schema {path}"))?;
-    let value: Value =
-        serde_json::from_str(&text).with_context(|| format!("parse schema {path}"))?;
-    let schema_uri = value.get("$schema").and_then(Value::as_str).unwrap_or("");
-    if schema_uri != EXPECTED_SCHEMA_URI {
-        bail!("{path}: unexpected $schema {schema_uri:?}; expected {EXPECTED_SCHEMA_URI:?}");
-    }
-    Ok(value)
-}
-
-fn compile_schema(schema: &Value) -> Result<JSONSchema> {
-    JSONSchema::options()
-        .with_draft(Draft::Draft202012)
-        .should_validate_formats(true)
-        .compile(schema)
-        .map_err(|err| anyhow::anyhow!("compile schema: {err}"))
-}
-
-fn validation_errors(schema: &JSONSchema, value: &Value) -> Vec<String> {
-    match schema.validate(value) {
-        Ok(()) => Vec::new(),
-        Err(errors) => errors.map(|err| format!("{} at {}", err, err.instance_path)).collect(),
-    }
-}
-
-fn validate_jsonl(schema: &JSONSchema, text: &str) -> InputReport {
-    let mut report = InputReport {
-        records: 0,
-        valid: 0,
-        invalid: 0,
-        duplicates: 0,
-        errors: Vec::new(),
-        valid_records: Vec::new(),
-    };
-    let mut seen_sample_ids: HashSet<String> = HashSet::new();
-
-    for (idx, line) in text.lines().enumerate() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let line_no = idx + 1;
-        report.records += 1;
-
-        let value: Value = match serde_json::from_str(trimmed) {
-            Ok(value) => value,
-            Err(err) => {
-                report.invalid += 1;
-                report.errors.push(format!("line {line_no}: invalid JSON: {err}"));
-                continue;
-            },
-        };
-        let errors = validation_errors(schema, &value);
-        if !errors.is_empty() {
-            report.invalid += 1;
-            for err in errors {
-                report.errors.push(format!("line {line_no}: schema: {err}"));
-            }
-            continue;
-        }
-        if let Some(sample_id) = value.get("sample_id").and_then(Value::as_str) {
-            if !seen_sample_ids.insert(sample_id.to_string()) {
-                report.invalid += 1;
-                report.duplicates += 1;
-                report.errors.push(format!("line {line_no}: duplicate sample_id"));
-                continue;
-            }
-        }
-        report.valid += 1;
-        report.valid_records.push(value);
-    }
-
-    report
-}
-
-#[derive(Default)]
-struct AuditReport {
-    records: usize,
-    embedding_off: usize,
-    shadow_on: usize,
-    flag_violations: usize,
-    selected_null: usize,
-    selected_present_when_control_empty: usize,
-    top1_comparable: usize,
-    top1_agreement: usize,
-    status_success: usize,
-    status_failure: usize,
-    status_aborted: usize,
-    accepted: usize,
-    rollback: usize,
-    iterations_total: u64,
-    tokens_total: u64,
-    latency_total: u64,
-    latency_max: u64,
-    latency_values: Vec<u64>,
-    query_text: usize,
-    token_count_only: usize,
-}
-
-fn audit_records(records: &[Value]) -> AuditReport {
-    let mut audit = AuditReport {
-        records: records.len(),
-        ..AuditReport::default()
-    };
-    for record in records {
-        let embedding = record.pointer("/provenance/flags/embedding").and_then(Value::as_str);
-        let shadow = record.pointer("/provenance/flags/shadow").and_then(Value::as_str);
-        let embedding_ok = embedding == Some("off");
-        let shadow_ok = shadow == Some("on");
-        if embedding_ok {
-            audit.embedding_off += 1;
-        }
-        if shadow_ok {
-            audit.shadow_on += 1;
-        }
-        if !embedding_ok || !shadow_ok {
-            audit.flag_violations += 1;
-        }
-
-        let control_candidates_empty = record
-            .pointer("/retrieval/control/candidates")
-            .and_then(Value::as_array)
-            .is_some_and(Vec::is_empty);
-        let selected_is_null = record.pointer("/retrieval/selected").is_some_and(Value::is_null);
-        if selected_is_null {
-            audit.selected_null += 1;
-        }
-        if control_candidates_empty && !selected_is_null {
-            audit.selected_present_when_control_empty += 1;
-        }
-        let control_top1 =
-            record.pointer("/retrieval/control/candidates/0").and_then(Value::as_str);
-        let shadow_top1 = record.pointer("/retrieval/shadow/candidates/0").and_then(Value::as_str);
-        if let (Some(control), Some(shadow)) = (control_top1, shadow_top1) {
-            audit.top1_comparable += 1;
-            if control == shadow {
-                audit.top1_agreement += 1;
-            }
-        }
-
-        match record.pointer("/execution/status").and_then(Value::as_str) {
-            Some("success") => audit.status_success += 1,
-            Some("failure") => audit.status_failure += 1,
-            Some("aborted") => audit.status_aborted += 1,
-            _ => {},
-        }
-        if record.pointer("/execution/accepted").and_then(Value::as_bool) == Some(true) {
-            audit.accepted += 1;
-        }
-        if record.pointer("/execution/rollback").and_then(Value::as_bool) == Some(true) {
-            audit.rollback += 1;
-        }
-        if let Some(iterations) = record.pointer("/execution/iterations").and_then(Value::as_u64) {
-            audit.iterations_total += iterations;
-        }
-        if let Some(tokens) = record.pointer("/execution/tokens_est").and_then(Value::as_u64) {
-            audit.tokens_total += tokens;
-        }
-        if let Some(latency) = record.pointer("/execution/latency_ms").and_then(Value::as_u64) {
-            audit.latency_total += latency;
-            audit.latency_max = audit.latency_max.max(latency);
-            audit.latency_values.push(latency);
-        }
-
-        if record.pointer("/query/text").is_some() {
-            audit.query_text += 1;
-        } else if record.pointer("/query/token_count").is_some() {
-            audit.token_count_only += 1;
-        }
-    }
-    audit
-}
-
-fn nearest_rank_p95(values: &mut [u64]) -> Option<u64> {
-    if values.is_empty() {
-        return None;
-    }
-    values.sort_unstable();
-    let len = values.len();
-    let rank = (95 * len).div_ceil(100);
-    values.get(rank.saturating_sub(1).min(len - 1)).copied()
-}
-
-fn audit_json(audit: &AuditReport) -> Value {
-    let agreement_ratio = if audit.top1_comparable == 0 {
-        0.0
-    } else {
-        audit.top1_agreement as f64 / audit.top1_comparable as f64
-    };
-    let mut latencies = audit.latency_values.clone();
-    let p95 = nearest_rank_p95(&mut latencies);
-    json!({
-        "records": audit.records,
-        "embedding_off": audit.embedding_off,
-        "shadow_on": audit.shadow_on,
-        "flag_violations": audit.flag_violations,
-        "selected_null": audit.selected_null,
-        "selected_present_when_control_empty": audit.selected_present_when_control_empty,
-        "top1_agreement": audit.top1_agreement,
-        "top1_comparable": audit.top1_comparable,
-        "top1_agreement_ratio": agreement_ratio,
-        "status_success": audit.status_success,
-        "status_failure": audit.status_failure,
-        "status_aborted": audit.status_aborted,
-        "accepted": audit.accepted,
-        "rollback": audit.rollback,
-        "avg_iterations": if audit.records == 0 { None } else { Some(audit.iterations_total as f64 / audit.records as f64) },
-        "avg_tokens_est": if audit.records == 0 { None } else { Some(audit.tokens_total as f64 / audit.records as f64) },
-        "avg_latency_ms": if audit.records == 0 { None } else { Some(audit.latency_total as f64 / audit.records as f64) },
-        "p95_latency_ms": p95,
-        "max_latency_ms": audit.latency_max,
-        "query_text": audit.query_text,
-        "token_count_only": audit.token_count_only,
-    })
-}
 
 fn print_audit(audit: &AuditReport) {
     println!(
@@ -387,41 +171,14 @@ fn main() -> Result<()> {
     } else {
         None
     };
-    let invalid_ratio = if report.records == 0 {
-        0.0
-    } else {
-        report.invalid as f64 / report.records as f64
+    let invalid_ratio = compute_invalid_ratio(&report);
+    let strict_options = StrictOptions {
+        max_invalid_ratio,
+        require_clean_flags,
+        require_selected_null_when_empty,
+        require_token_count_only,
     };
-    let mut strict_errors: Vec<String> = Vec::new();
-    if let Some(max_invalid_ratio) = max_invalid_ratio {
-        if invalid_ratio > max_invalid_ratio {
-            strict_errors.push(format!(
-                "invalid_ratio={invalid_ratio:.4} exceeds max_invalid_ratio={max_invalid_ratio:.4} (invalid={}/{})",
-                report.invalid, report.records
-            ));
-        }
-    }
-    if let Some(audit_report) = audit_report.as_ref() {
-        if require_clean_flags && audit_report.flag_violations > 0 {
-            strict_errors.push(format!(
-                "flag_violations={} (expected embedding=off shadow=on)",
-                audit_report.flag_violations
-            ));
-        }
-        if require_selected_null_when_empty && audit_report.selected_present_when_control_empty > 0
-        {
-            strict_errors.push(format!(
-                "selected_present_when_control_empty={} (control-empty records must have selected=null)",
-                audit_report.selected_present_when_control_empty
-            ));
-        }
-        if require_token_count_only && audit_report.query_text > 0 {
-            strict_errors.push(format!(
-                "query_text={} (D4 token-count-only audit requires no query.text)",
-                audit_report.query_text
-            ));
-        }
-    }
+    let strict_errors = compute_strict_errors(&report, audit_report.as_ref(), &strict_options);
 
     if json_mode {
         let out = json!({
@@ -478,6 +235,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
 
     fn embedded_schema_value() -> Value {
         serde_json::from_str(include_str!("../docs/plans/adr022-p3-shadow-schema.json"))
