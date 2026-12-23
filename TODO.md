@@ -35,7 +35,7 @@
 - [ ] **技能市场 (Skill Market)**:
     - [ ] 设计动态技能加载协议
     - [ ] 实现从远程/本地仓库安装新工具的能力
-- [ ] **视觉结构化输出（#visual-structured-output）**: `crates/sisyphus-visual/src/lib.rs` 的 `HttpVlmProvider::analyze_image`（189 行 FIXME）当前只把视觉模型返回的自由文本填入 `description`，`detected_elements` 恒为空列表，未约定结构化输出模式（schema）、也未从返回内容解析结构化元素；需定义输出 schema 并在此解析，属接口变更，须同步 `VisualAnalysisResult` 消费方（webui / bridge）。暂不实施原因：端到端验证需真实 VLM 服务（带真实图片与结构化响应样本），本地无此服务与凭证时只能改解析逻辑、无法证明真实响应可被正确解析。
+- [ ] **视觉结构化输出端到端验证（#visual-structured-output）**: `crates/sisyphus-visual/src/lib.rs` 已定义结构化输出 schema 并通过 `parse_visual_content` 解析 JSON/嵌入 JSON（`parse_visual_pure_json_with_elements`/`parse_visual_embedded_json_in_text`），非 PNG/占位输入走本地模拟路径。仍未完成：真实 VLM 服务端到端验证（带真实图片与结构化响应样本）与消费方（webui/bridge）展示确认；本地无真实 VLM 凭据/样本时保持 BLOCKED。
 
 ### 阶段 3: 认知能力深化 (Core Intelligence Enhancement)
 - [ ] **概率引导规划**: 蒙特卡洛模拟路径概率集成到 `Predict` 阶段 (MonteCarloSimulator 已集成)

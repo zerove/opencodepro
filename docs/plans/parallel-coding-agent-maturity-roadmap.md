@@ -107,7 +107,8 @@
   - 测试：`team_execute_handler_broadcasts_scoped_events`（handler 端到端 + SSE 维度/过滤）、`test_forward_team_events_injects_scope_dimensions`、`test_team_events_pass_goal_filter`、`test_cognitive_iteration_events_pass_goal_filter`、`every_route_is_documented` 通过；证据：`docs/benchmarks/parallel-coding/2026-11-19-m13-team-sse-endpoint/`（`exit_code=0`，命令与输出以归档为准）。
   - SSE 断线重连事件重放（深化）：新增 `http/sse_replay.rs` —— `SseReplayBuffer`（有界环形缓冲，默认 256 条）、`PublishedSseEvent { id, event }`（广播单元，`Deref` 兼容既有订阅代码）、`SsePublisher`（**先记录后广播**的唯一写入口）。事件在每个发布点分配进程内单调 ID 并写入 SSE `id:` 字段；`/api/events` 连接携带 `Last-Event-ID` header（优先）或 `?last_event_id=` 时，先补发严格大于该 ID 的缓冲事件再接续实时流；订阅与快照重叠窗口通过 `replayed_through` 游标去重。服务重启导致游标大于最新 ID 时退回实时流（避免永久跳过新事件）；旧版 UUID 客户端按「未声明断点」处理。重放同样受 `events`/`sop_id`/`session_id`/`project_id`/`goal_id` 过滤约束。`/api/events/health` 新增 `replay.{buffered,capacity,latest_id}` 指标，OpenAPI 同步 `last_event_id`/`Last-Event-ID` 参数与重放语义。
   - 测试（重放）：`sse_replay` 缓冲单测 6 项（单调 ID、游标过滤、容量淘汰、无订阅者仍可补发、发布/广播同 ID）+ handler 级 5 项（游标补发、header 优先、无游标不重播、重放受维度过滤、重启游标回退）；证据：`docs/benchmarks/parallel-coding/2026-11-19-m13-sse-replay/`（`exit_code=0`，命令与输出以归档为准）。
-  - 待深化：TUI 团队冲突/影响状态展示；跨路径（gRPC/CLI）统一订阅语义；重放窗口可配置化（配置项/环境变量）与跨进程序号（多实例/重启后仍可续传）。
+  - **深化（2026-12-24，A1+A3）**：SSE 重放窗口可配置化落地——`Config.sse_replay_capacity`（默认 256，`SISYPHUS_SSE_REPLAY_CAPACITY`），`RestApiState::with_sse_replay_capacity(usize)` 启动前注入，`SseReplayBuffer::new` 对 0 归一化为 1；TUI Dashboard 订阅 Bridge `/api/events?heartbeat=0`，解析 `team_conflict_detected`/`team_workspace_impact` 并展示最近冲突/影响记录（无事件时显示真实空状态）；Bridge `/api/team/execute` 接线 `impact_policy`（`observe`/`record_affected`/`fail_affected_pending`，非法 400，`impact_retry_rounds>0` 默认 fail_affected_pending）与 `recovery_retry_rounds`（根因定向重跑，优先于 impact retry），并广播 `team_recovery_retry`。证据：`docs/benchmarks/parallel-coding/2026-12-24-m21-recovery-retry-cross-path/`（`exit_code=0`）。
+  - 待深化：跨进程序号（多实例/重启后仍可续传，当前为进程内单调 ID）；更丰富的 TUI 交互/筛选；gRPC/CLI/Bridge 订阅语义的更完整统一说明与回归覆盖。
   - 测试加固：补充报告级 `conflict_stats` 断言（S1 无冲突为零、S2 写冲突与串行化波次可观测）。
   - 验证：`cargo test -j 1 -p sisyphus-tools-agent --lib`、`cargo check -p sisyphus-cli -p sisyphus-bridge` 通过（计数以实跑输出为准）。
 - [x] **M1.2 工作区协调原语（最小闭环：接口 + 调度内信号/标记接线，持续深化）**：
@@ -123,7 +124,8 @@
   - 测试：新增 context 策略/记录单测与 orchestrator 集成测试 `test_workspace_impact_recorded_for_pending_task`、`test_workspace_impact_fail_affected_pending_strategy`、`test_impact_retry_recovers_failed_pending_task`、`test_impact_retry_disabled_with_zero_rounds`、`test_impact_retry_skips_non_impact_failures`；新增 M0.3/S3 用例 `test_parallel_read_write_conflict_is_detected`；executor 增加文件变更 sink 回调测试。
   - 验证：`cargo test -j 1 -p sisyphus-tools-executor`、`cargo test -j 1 -p sisyphus-tools-agent --lib`（169 passed, 0 failed）、`cargo check -p sisyphus-cli -p sisyphus-bridge` 通过（计数以实跑输出为准）。
   - 证据：`docs/benchmarks/parallel-coding/2026-11-19-s4-impact-auto-retry/`（自动定向重跑三用例，`exit_code=0`；命令与输出以归档为准）。
-  - 待深化：覆盖更多工具/FS 事件源与非 CLI 执行路径的自动注入；基于影响的子计划重生成（LLM/启发式）与跨轮次预算/回归保护，并补充场景化端到端证据。
+  - **深化（2026-12-24，A2）**：Bridge 非 CLI 工作区变更注入最小闭环——`ContextFileMutationExecutor`（请求级装饰器，包装 `Arc<dyn ToolExecutor>`）在 `file_write`/`file_edit`/`file_edit_all`（含 `builtin:`）成功后提取 `path` 并 `record_workspace_change(..., source="tool:file_mutation_sink")`；`TeamOrchestrator::with_file_mutation_context(context)` 返回请求级克隆，不修改共享 orchestrator；Bridge `/api/team/execute` 每请求新建 `TeamContext`（默认 `RecordAffected`）并注入 scoped executor；Bridge 注册 `builtin` agent（`tool_prefixes=["builtin:"]`）以承接显式计划中的 builtin 工具。证据：`http::sse_handlers::broadcast::tests::bridge_scoped_orchestrator_records_builtin_file_mutations`、`...::team_execute_handler_records_builtin_file_mutation_impact`（本次实跑通过，归档见 `docs/benchmarks/parallel-coding/2026-12-24-m21-recovery-retry-cross-path/` 同批次验证上下文）。
+  - 待深化：覆盖更多工具/FS 事件源（shell/patch/外部进程）的自动注入；基于影响的子计划重生成（LLM/启发式）与跨轮次预算/回归保护；更完整场景化端到端证据。
 
 - [x] **M0.3/S5 最小恢复切片（持续）**：
   - 新增 `crates/sisyphus-tools-agent/src/team/checkpoint.rs`：`TeamCheckpoint`/`TeamContextSnapshot`/`TeamResumeState`（含计划、已完成结果、冲突统计、上下文快照、工作区变更/影响审计与 `processed_change_count`）支持 JSON 保存/加载与上下文恢复。
@@ -136,7 +138,8 @@
 - [x] **M2.1 编排后验证触发与定向重试（CLI 最小集成，持续）**：
   - `sisyphus-cli::delegate`：`team run` 显式分解+执行计划；在编排完成后汇总上下文记录的文件类工作区变更路径与影响记录路径，调用 `post_edit::verify_after_edit` 执行配置驱动的 post-edit 验证（未配置时跳过）；输出验证摘要。
   - verify-fix + 定向重试闭环（最小，多轮）：支持 `SISYPHUS_TEAM_VERIFY_FIX_CMD` 修复钩子、`SISYPHUS_TEAM_VERIFY_RETRY`（workspace-impact 任务定向重试）与 `SISYPHUS_TEAM_VERIFY_FIX_ROUNDS`（默认 1）组合；每轮可执行修复命令→复验，并在仍失败时对 impact-failed 任务执行一次恢复重试→复验，直至通过或轮次耗尽。
-  - 待深化：与 LLM 驱动 verify-fix/诊断修复循环的自动闭环、基于失败根因的更细粒度任务选择/重规划、可审计证据归档与跨路径（非 CLI/bridge）一致接线。
   - **深化（2026-12-10，M1.4+M2.1）**：新增 `crates/sisyphus-tools-agent/src/team/recovery.rs` 标准化失败恢复决策表（根因分类 `classify_failure` → 动作 `recovery_action`：工作区影响/瞬时/超时可重试、确定性错误放弃并标记人工审查、退避建议 `recovery_backoff_ms`）；恢复态新增 `without_retryable_failures`；CLI verify-fix 定向重试改按根因选择（`select_retry_task_ids`），不再只覆盖 workspace-impact 类。单测 7 项 + 真实中断集成测试 2 项通过（计数以实跑输出为准）。
+  - **深化（2026-12-24，A3/A4）**：跨路径（Bridge）根因定向重试接线——`TeamOrchestrator::execute_plan_with_recovery_retry` 按 `select_retry_task_ids`/`without_retryable_failures` 重跑可重试失败（工作区影响/超时/瞬时/未知），确定性失败不重试，发出 `TeamEvent::RecoveryRetry`（SSE `team_recovery_retry`）并在 synthesis 标注 `[recovery-retry]`；Bridge `/api/team/execute` 支持 `recovery_retry_rounds`（优先于 `impact_retry_rounds`）与 `impact_policy` 默认/校验；Bridge 构造装配 `team_llm=Some(dyn_llm_client.clone())` 使 gRPC `DecomposeGoal` 可用（`bridge_team_planner_decomposes_goal`）。新增 evals 入口 `evals/parallel_coding_scenarios_eval.sh`（S1-S5/M1.3/M2.1 确定性命令映射，真实命令不伪造结果）。证据：`docs/benchmarks/parallel-coding/2026-12-24-m21-recovery-retry-cross-path/`（`exit_code=0`）。
+  - 待深化：与 LLM 驱动 verify-fix/诊断修复循环的自动闭环、基于失败根因的更细粒度任务选择/重规划、更完整可审计证据归档与跨路径一致接线说明。
 
 > 后续工作按 Phase M0→M4 推进；每项完成需附可复现验证证据并在对应计划/TODO 中登记。
