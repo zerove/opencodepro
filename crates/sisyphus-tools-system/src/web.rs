@@ -25,21 +25,7 @@ fn ddg_re(pattern: &str) -> ToolResult<Regex> {
 
 // ── Public API ──────────────────────────────────────────────
 
-/// Fetch a URL and return its content as text.
-/// Tries DoH-based direct connection first, then falls back to default client.
-pub async fn webfetch(url: &str) -> ToolResult<FetchResult> {
-    let host = extract_host(url)?;
-    let port = extract_port(url);
-
-    let client = match build_direct_client(host, port).await {
-        Ok(c) => c,
-        Err(_) => reqwest::Client::builder()
-            .user_agent("Sisyphus/0.1")
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .map_err(|e| ToolError::WebError(format!("failed to build client: {e}")))?,
-    };
-
+async fn fetch_with_client(client: reqwest::Client, url: &str) -> ToolResult<FetchResult> {
     let resp = client
         .get(url)
         .send()
@@ -83,6 +69,65 @@ pub async fn webfetch(url: &str) -> ToolResult<FetchResult> {
     }
 }
 
+/// Fetch a URL and return its content as text.
+/// Tries DoH-based direct connection first, then falls back to default client.
+pub async fn webfetch(url: &str) -> ToolResult<FetchResult> {
+    let host = extract_host(url)?;
+    let port = extract_port(url);
+    let host_owned = host.to_owned();
+    let url_owned = url.to_owned();
+
+    let direct = async {
+        let client = build_direct_client(&host_owned, port).await?;
+        fetch_with_client(client, &url_owned).await
+    };
+    let fallback = async {
+        let client = reqwest::Client::builder()
+            .user_agent("Sisyphus/0.1")
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .map_err(|e| ToolError::WebError(format!("failed to build client: {e}")))?;
+        fetch_with_client(client, &url_owned).await
+    };
+
+    // 并行竞速：正常网络走默认客户端快速成功；WSL DNS 劫持等场景下
+    // 默认路径失败时由 DoH 直连兜底。避免“先 DoH 全部超时再 fallback”的串行等待。
+    tokio::pin!(direct);
+    tokio::pin!(fallback);
+    let mut direct_err: Option<ToolError> = None;
+    let mut fallback_err: Option<ToolError> = None;
+    loop {
+        tokio::select! {
+            res = &mut direct, if direct_err.is_none() => match res {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    direct_err = Some(e);
+                    if let Some(fb) = fallback_err.take() {
+                        return Err(ToolError::WebError(format!(
+                            "direct: {}; fallback: {}",
+                            direct_err.as_ref().map(ToString::to_string).unwrap_or_default(),
+                            fb
+                        )));
+                    }
+                }
+            },
+            res = &mut fallback, if fallback_err.is_none() => match res {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    fallback_err = Some(e);
+                    if let Some(dr) = direct_err.take() {
+                        return Err(ToolError::WebError(format!(
+                            "direct: {}; fallback: {}",
+                            dr,
+                            fallback_err.as_ref().map(ToString::to_string).unwrap_or_default()
+                        )));
+                    }
+                }
+            },
+        }
+    }
+}
+
 /// Search the web using DuckDuckGo HTML search.
 /// No API key required. Returns up to `num_results` results.
 /// Uses DoH-based direct connection first, then falls back to default client.
@@ -101,26 +146,15 @@ pub async fn websearch(query: &str, num_results: usize) -> ToolResult<Vec<Search
 ///
 /// 端点/主机/端口分离传入，使状态码处理与结果解析等逻辑可在本地回环服务器上
 /// 被测试覆盖（真实 DuckDuckGo 会返回 202 反爬页，无法稳定用于断言）。
-async fn websearch_via(
+async fn websearch_with_client(
+    client: reqwest::Client,
     endpoint: &str,
-    host: &str,
-    port: u16,
     query: &str,
     num_results: usize,
 ) -> ToolResult<Vec<SearchResult>> {
     let re_result = ddg_re(r#"<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>(.*?)</a>"#)?;
     let re_snippet = ddg_re(r#"<a[^>]*class="result__snippet"[^>]*>(.*?)</a>"#)?;
     let re_tag = ddg_re(r"<[^>]*>")?;
-
-    // Try DoH-based direct connection first, fallback to default client.
-    let client = match build_direct_client(host, port).await {
-        Ok(c) => c,
-        Err(_) => reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
-            .timeout(std::time::Duration::from_secs(15))
-            .build()
-            .map_err(|e| ToolError::WebError(format!("failed to build client: {e}")))?,
-    };
 
     let params = [("q", query)];
     let resp = client
@@ -191,6 +225,66 @@ async fn websearch_via(
     }
 
     Ok(results)
+}
+
+async fn websearch_via(
+    endpoint: &str,
+    host: &str,
+    port: u16,
+    query: &str,
+    num_results: usize,
+) -> ToolResult<Vec<SearchResult>> {
+    let endpoint_owned = endpoint.to_owned();
+    let host_owned = host.to_owned();
+    let query_owned = query.to_owned();
+
+    let direct = async {
+        let client = build_direct_client(&host_owned, port).await?;
+        websearch_with_client(client, &endpoint_owned, &query_owned, num_results).await
+    };
+    let fallback = async {
+        let client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36")
+            .timeout(std::time::Duration::from_secs(15))
+            .build()
+            .map_err(|e| ToolError::WebError(format!("failed to build client: {e}")))?;
+        websearch_with_client(client, &endpoint_owned, &query_owned, num_results).await
+    };
+
+    tokio::pin!(direct);
+    tokio::pin!(fallback);
+    let mut direct_err: Option<ToolError> = None;
+    let mut fallback_err: Option<ToolError> = None;
+    loop {
+        tokio::select! {
+            res = &mut direct, if direct_err.is_none() => match res {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    direct_err = Some(e);
+                    if let Some(fb) = fallback_err.take() {
+                        return Err(ToolError::WebError(format!(
+                            "direct: {}; fallback: {}",
+                            direct_err.as_ref().map(ToString::to_string).unwrap_or_default(),
+                            fb
+                        )));
+                    }
+                }
+            },
+            res = &mut fallback, if fallback_err.is_none() => match res {
+                Ok(v) => return Ok(v),
+                Err(e) => {
+                    fallback_err = Some(e);
+                    if let Some(dr) = direct_err.take() {
+                        return Err(ToolError::WebError(format!(
+                            "direct: {}; fallback: {}",
+                            dr,
+                            fallback_err.as_ref().map(ToString::to_string).unwrap_or_default()
+                        )));
+                    }
+                }
+            },
+        }
+    }
 }
 
 /// Simple HTML-to-text conversion without external parser.

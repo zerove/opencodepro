@@ -14,57 +14,61 @@ const DOH_SERVERS: &[(&str, Ipv4Addr)] = &[
     ("cloudflare-dns.com", Ipv4Addr::new(1, 0, 0, 1)),
 ];
 
+async fn resolve_one_doh(domain: &str, doh_host: &str, doh_ip: Ipv4Addr) -> ToolResult<IpAddr> {
+    let url = format!("https://{doh_host}/resolve?name={domain}&type=A");
+    let addr = SocketAddr::new(IpAddr::V4(doh_ip), 443);
+    let client = reqwest::Client::builder()
+        .user_agent("Sisyphus/0.1")
+        .timeout(std::time::Duration::from_secs(6))
+        .no_proxy()
+        .resolve(doh_host, addr)
+        .build()
+        .map_err(|e| ToolError::WebError(format!("failed to build DoH client: {e}")))?;
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| ToolError::WebError(format!("DoH request failed: {e}")))?;
+    if !resp.status().is_success() {
+        return Err(ToolError::WebError(format!("DoH status {}", resp.status())));
+    }
+    let json = resp
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|e| ToolError::WebError(format!("DoH json decode failed: {e}")))?;
+    if let Some(answer) = json["Answer"].as_array() {
+        for entry in answer {
+            if entry["type"].as_i64() == Some(1) {
+                if let Some(ip_str) = entry["data"].as_str() {
+                    if let Ok(ip) = ip_str.parse::<IpAddr>() {
+                        return Ok(ip);
+                    }
+                }
+            }
+        }
+    }
+    Err(ToolError::WebError("no A record in DoH response".into()))
+}
+
 /// Resolve a domain name via Google/Cloudflare DoH JSON API on **port 443**,
 /// bypassing the hijacked system DNS (port 53) in WSL environments.
 async fn resolve_via_doh(domain: &str) -> ToolResult<IpAddr> {
-    let mut last_err = String::from("no DoH server reachable");
-
+    let mut set = tokio::task::JoinSet::new();
     for &(doh_host, doh_ip) in DOH_SERVERS {
-        let url = format!("https://{doh_host}/resolve?name={domain}&type=A");
-        let addr = SocketAddr::new(IpAddr::V4(doh_ip), 443);
+        let domain = domain.to_owned();
+        set.spawn(async move { resolve_one_doh(&domain, doh_host, doh_ip).await });
+    }
 
-        let client = match reqwest::Client::builder()
-            .user_agent("Sisyphus/0.1")
-            .timeout(std::time::Duration::from_secs(6))
-            .no_proxy()
-            .resolve(doh_host, addr)
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                last_err = e.to_string();
-                continue;
+    let mut last_err = String::from("no DoH server reachable");
+    while let Some(res) = set.join_next().await {
+        match res {
+            Ok(Ok(ip)) => {
+                set.abort_all();
+                return Ok(ip);
             },
-        };
-
-        match client.get(&url).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                let json = match resp.json::<serde_json::Value>().await {
-                    Ok(v) => v,
-                    Err(e) => {
-                        last_err = e.to_string();
-                        continue;
-                    },
-                };
-                if let Some(answer) = json["Answer"].as_array() {
-                    for entry in answer {
-                        if entry["type"].as_i64() == Some(1) {
-                            if let Some(ip_str) = entry["data"].as_str() {
-                                if let Ok(ip) = ip_str.parse::<IpAddr>() {
-                                    return Ok(ip);
-                                }
-                            }
-                        }
-                    }
-                }
-                last_err = "no A record in DoH response".into();
-            },
-            Ok(resp) => {
-                last_err = format!("DoH status {}", resp.status());
-            },
-            Err(e) => {
-                last_err = e.to_string();
-            },
+            Ok(Err(e)) => last_err = e.to_string(),
+            Err(e) => last_err = e.to_string(),
         }
     }
 
