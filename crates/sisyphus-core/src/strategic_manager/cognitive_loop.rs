@@ -1241,12 +1241,20 @@ impl StrategicManager {
             version: 0,
             vector_clock: std::collections::BTreeMap::new(),
         };
+        let exp_record_started = std::time::Instant::now();
         if let Err(e) = self.experience_bank.record(exp_to_record).await {
             tracing::warn!(
                 project_id = project_id.unwrap_or("<none>"),
                 sop_id,
                 error = %e,
+                elapsed_ms = exp_record_started.elapsed().as_millis() as u64,
                 "failed to record reflection experience; continuing with reflection result"
+            );
+        } else {
+            tracing::debug!(
+                sop_id,
+                elapsed_ms = exp_record_started.elapsed().as_millis() as u64,
+                "reflection experience recorded"
             );
         }
 

@@ -87,7 +87,12 @@ impl IntelligenceManager {
         ctx: &ExecutionContext,
     ) -> Result<ReflectionReport, sisyphus_types::IntelError> {
         // 1. 核心反思器的基础反思
+        let base_started = std::time::Instant::now();
         let mut report = self.intel.reflector.reflect(trace, prediction, None).await?;
+        tracing::debug!(
+            elapsed_ms = base_started.elapsed().as_millis() as u64,
+            "reflect_on_trace: base reflector completed"
+        );
 
         // 2. 深度语义反思交给注入的专家评审器。
         //
@@ -105,10 +110,16 @@ impl IntelligenceManager {
             .map(|entry| (entry.key().clone(), entry.value().to_string()))
             .collect();
 
+        let expert_started = std::time::Instant::now();
         let expert_suggestions = self
             .expert_reviewer
             .suggestions(modified_files, results, self.llm_client.as_ref())
             .await;
+        tracing::debug!(
+            elapsed_ms = expert_started.elapsed().as_millis() as u64,
+            suggestions = expert_suggestions.len(),
+            "reflect_on_trace: expert reviewer completed"
+        );
 
         // 将专家发现合并到报告中
         report.suggested_improvements.extend(expert_suggestions);

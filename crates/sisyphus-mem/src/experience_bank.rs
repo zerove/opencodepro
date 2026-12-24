@@ -380,21 +380,25 @@ impl VectorExperienceBank {
         }
 
         // 1. Generate text embedding for the context
+        let t0 = std::time::Instant::now();
         let text_embedding = self
             .embedding_client
             .embed(&exp.context_text)
             .await
             .map_err(|e| TypesError::ExperienceError(format!("embedding failed: {e}")))?;
+        let embed_ms = t0.elapsed().as_millis() as u64;
         exp.embedding = Some(text_embedding.clone());
 
         // 2. Store the full experience object in MfsStore for easy retrieval
         //    主键纳入来源节点与该节点的写入计数：仅用秒级 timestamp 会在
         //    同一秒内的两次写入之间撞主键，导致第二条静默丢失。
         let key = experience_store_id(exp.timestamp, &origin, counter);
+        let t1 = std::time::Instant::now();
         self.store
             .record_experience(&exp, &key)
             .await
             .map_err(|e| TypesError::ExperienceError(format!("store record failed: {e}")))?;
+        let store_ms = t1.elapsed().as_millis() as u64;
 
         // 落库已改变摘要可达集合 → 立刻失效（不放在函数末尾，理由见
         // `invalidate_digest_cache`）。
@@ -408,10 +412,18 @@ impl VectorExperienceBank {
             "project_id": exp.project_id,
             "modality": "text",
         });
+        let t2 = std::time::Instant::now();
         self.vector_store
             .store_embedding(&key, text_embedding, metadata)
             .await
             .map_err(|e| TypesError::ExperienceError(format!("vector store failed: {e}")))?;
+        let vector_ms = t2.elapsed().as_millis() as u64;
+        tracing::debug!(
+            embed_ms,
+            store_ms,
+            vector_ms,
+            "experience_bank.record: embed+store+vector"
+        );
 
         // 4. If visual embedding is provided, store it in the vector store as well
         if let Some(ref vis_emb) = exp.visual_embedding {
