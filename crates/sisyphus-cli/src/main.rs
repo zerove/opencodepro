@@ -147,7 +147,11 @@ fn resolve_config_with(
 ) -> sisyphus_types::Config {
     match config_path {
         Some(path) => match sisyphus_types::Config::from_file(&path.to_string_lossy()) {
-            Ok(cfg) => cfg,
+            Ok(mut cfg) => {
+                // 覆盖优先级：默认值 < 配置文件 < 环境变量（见 book/src/configuration.md）。
+                cfg.apply_env_overrides();
+                cfg
+            },
             Err(e) => {
                 eprintln!("Warning: failed to load config '{}': {e}", path.display());
                 default_with_env()
@@ -176,6 +180,23 @@ mod tests {
         });
         assert!(applied);
         assert_eq!(cfg.tool_allow_dangerous, vec!["test-injected".to_string()]);
+    }
+
+    #[test]
+    fn test_resolver_with_valid_file_applies_env_overrides() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let cfg_path = dir.path().join("sisyphus.toml");
+        std::fs::write(&cfg_path, "[team]\nimpact_policy = \"record_affected\"\n")
+            .expect("write config");
+        // SAFETY: 测试内串行设置并尽快恢复；只影响本测试关注的 team 字段。
+        let _guard = unsafe {
+            sisyphus_types::env_guard::EnvVarGuard::set("SISYPHUS_TEAM_IMPACT_POLICY", "observe")
+        };
+        let cfg = resolve_config(Some(&cfg_path));
+        assert_eq!(
+            cfg.team.impact_policy, "observe",
+            "配置文件存在时环境变量仍应覆盖同名字段"
+        );
     }
 
     #[test]

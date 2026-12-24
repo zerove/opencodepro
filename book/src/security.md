@@ -30,6 +30,24 @@ external_dir_permissions = [
 - `{env:VAR_NAME|default}` - 使用环境变量，带默认值回退
 - `{env:VAR_NAME:}` - 使用环境变量，缺失时为空字符串
 
+## 危险命令护栏（M2.2）
+
+shell 执行除工具级权限判定外，还经过**命令内容护栏**（`detect_dangerous_shell_command`）。
+命中以下保守模式时一律拒绝，**优先于 allow 规则与 `--yes`**（显式自动化授权不能绕过不可逆操作）：
+
+- 根/家目录递归强删（`rm -rf /`、`rm -fr /*`、`rm -rf ~`）与 `rm --no-preserve-root`；
+- 文件系统格式化（`mkfs.*`）、直接写块设备（`dd of=/dev/sdX`、重定向到 `/dev/nvme*` 等）；
+- `chmod -R 777 /`；
+- fork bomb；
+- 下载内容直接管道执行（`curl/wget ... | sh`）；
+- 系统关机/重启（`shutdown`/`reboot`/`poweroff`/`halt`/`init 0|6`）。
+
+护栏为静态字符串分析：不展开变量、通配符或命令替换；不确定的形态不拦截，避免误伤日常开发命令
+（如 `rm -rf /tmp/build`、`echo hi > /dev/null`、`dd ... of=/tmp/disk.img`）。
+命中时审计记录 `decision=deny`、`source=rule:guardrail:<pattern>`、`resolved=guardrail-denied`。
+工具执行轨（`PermissionChecker::require_shell_command`）与 CLI 轨（`require_command_with`、
+`CliDevApprover`、TUI `shell::exec`）采用同一检测函数与审计口径。
+
 ## RBAC（基于角色的访问控制）
 
 角色：`admin`、`user`、`viewer`、`guest`

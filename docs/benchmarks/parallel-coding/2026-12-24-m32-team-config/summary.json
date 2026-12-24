@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "scenario": "M3.2",
+  "timestamp_utc": "2026-12-24T01:57:43Z",
+  "git": {
+    "head": "426222617457c684fa78bcd06d3aff0eb5b451ea",
+    "dirty_files": 48
+  },
+  "output_dir": "docs/benchmarks/parallel-coding/2026-12-24-m32-team-config",
+  "note": "M3.2 SISYPHUS_TEAM_* convergence into Config.team (TeamRunConfig, apply_env_overrides, validate, CLI config file + env precedence).",
+  "environment": {
+    "host": "zeron",
+    "kernel": "Linux zeron 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 GNU/Linux",
+    "pwd": "/home/zeron/dev/opencodepro",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "env_file": "env.txt"
+  },
+  "execution": {
+    "status": "COMPLETED",
+    "command": [
+      "bash",
+      "-lc",
+      "justrust test -j 1 -p sisyphus-types --lib team && justrust test -j 1 -p sisyphus-cli --bin sisyphus resolver_with_valid_file"
+    ],
+    "exit_code": 0,
+    "elapsed_ms": 2535,
+    "log": "run.log"
+  },
+  "metrics": {
+    "scenario_pass": true,
+    "wall_time_ms": 2535,
+    "command_exit_code": 0
+  }
+}

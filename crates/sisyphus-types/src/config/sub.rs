@@ -660,6 +660,98 @@ impl DevConfig {
     }
 }
 
+// ── TeamRunConfig (M3.2) ─────────────────────────────────────────────
+
+/// 并行团队（`sisyphus team run`）运行策略与恢复/验证开关。
+///
+/// 收敛原先散落在 CLI `delegate.rs` 里的 `SISYPHUS_TEAM_*` 环境变量读取；
+/// 显式 CLI 参数（如 `--checkpoint`）优先于此处配置。
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TeamRunConfig {
+    /// 周期/最终检查点输出路径；空字符串表示不启用。
+    #[serde(default)]
+    pub checkpoint_out: String,
+    /// 工作区影响策略：`observe` / `record_affected` / `fail_affected_pending`。
+    #[serde(default = "default_team_impact_policy")]
+    pub impact_policy: String,
+    /// 确定性中断注入：N 批次后中断（`0` 关闭）。
+    #[serde(default)]
+    pub interrupt_after_batches: usize,
+    /// 工作区影响自动定向重跑轮数（`0` 关闭）。
+    #[serde(default)]
+    pub impact_retry_rounds: usize,
+    /// 编排后 verify-fix 修复命令；空字符串表示不启用。
+    #[serde(default)]
+    pub verify_fix_cmd: String,
+    /// 验证失败时是否对可重试失败任务做定向重试。
+    #[serde(default)]
+    pub verify_retry: bool,
+    /// verify-fix 轮数（`0` 归一化为 1）。
+    #[serde(default = "default_team_verify_fix_rounds")]
+    pub verify_fix_rounds: usize,
+    /// LLM 驱动诊断/定向重规划轮数（`0` 关闭）。
+    #[serde(default)]
+    pub llm_remediation_rounds: usize,
+}
+
+fn default_team_impact_policy() -> String {
+    "record_affected".to_string()
+}
+
+fn default_team_verify_fix_rounds() -> usize {
+    1
+}
+
+impl Default for TeamRunConfig {
+    fn default() -> Self {
+        Self {
+            checkpoint_out: String::new(),
+            impact_policy: default_team_impact_policy(),
+            interrupt_after_batches: 0,
+            impact_retry_rounds: 0,
+            verify_fix_cmd: String::new(),
+            verify_retry: false,
+            verify_fix_rounds: default_team_verify_fix_rounds(),
+            llm_remediation_rounds: 0,
+        }
+    }
+}
+
+impl TeamRunConfig {
+    /// 校验 team 配置：影响策略取值合法且轮次上限合理。
+    pub fn validate(&self) -> Result<(), TypesError> {
+        let policy = self.impact_policy.trim().to_ascii_lowercase();
+        if !policy.is_empty()
+            && !matches!(
+                policy.as_str(),
+                "observe"
+                    | "record_affected"
+                    | "fail_affected_pending"
+                    | "fail-affected-pending"
+                    | "fail"
+            )
+        {
+            return Err(TypesError::ConfigValidationError(format!(
+                "team.impact_policy: unknown policy '{}' (expected observe, record_affected or fail_affected_pending)",
+                self.impact_policy
+            )));
+        }
+        for (field, value) in [
+            ("team.interrupt_after_batches", self.interrupt_after_batches),
+            ("team.impact_retry_rounds", self.impact_retry_rounds),
+            ("team.verify_fix_rounds", self.verify_fix_rounds),
+            ("team.llm_remediation_rounds", self.llm_remediation_rounds),
+        ] {
+            if value > 100 {
+                return Err(TypesError::ConfigValidationError(format!(
+                    "{field} must be <= 100"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 // ── ClusterConfig (TODO 8.3.1) ─────────────────────────────────────────────
 
 /// Cluster peer protocol configuration (ADR-009 § 1).

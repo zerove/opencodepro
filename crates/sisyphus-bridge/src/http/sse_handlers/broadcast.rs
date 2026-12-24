@@ -193,6 +193,7 @@ mod tests {
     #[tokio::test]
     async fn broadcast_top_level_dimensions_reach_subscribers() {
         let state = make_test_state(None).await;
+        let expected_id = (u64::from(state.sse_broadcaster.boot_epoch()) << 32) + 1;
         let mut rx = state.sse_broadcaster.subscribe();
 
         let req = BroadcastEventRequest {
@@ -208,8 +209,8 @@ mod tests {
         let body = axum::body::to_bytes(resp.into_body(), 4096).await.expect("读取响应体");
         let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
         assert_eq!(
-            json["event_id"], 1,
-            "响应必须回传发布序号，客户端可用作 Last-Event-ID: {json}"
+            json["event_id"], expected_id,
+            "响应必须回传发布序号（boot epoch 基数 + 1），客户端可用作 Last-Event-ID: {json}"
         );
 
         let ev = rx.recv().await.expect("订阅者应收到广播事件");
@@ -393,6 +394,29 @@ mod tests {
         assert!(payload.get("trace_id").is_none());
     }
 
+    /// M2.1：LLM 补救事件必须映射为 `team_llm_remediation` 并携带诊断轮次
+    /// 与补救任务数量，且保留 goal_id 维度供订阅过滤。
+    #[test]
+    fn test_llm_remediation_event_maps_to_sse_payload() {
+        let event = sisyphus_tools_agent::team::TeamEvent::LlmRemediation {
+            round: 2,
+            failed_task_ids: vec!["t1".to_string(), "t2".to_string()],
+            remediation_task_count: 3,
+        };
+        let sse = SseEvent::from_team_event(&event, Some("goal-remediation"));
+        assert_eq!(sse.event_type(), "team_llm_remediation");
+        assert_eq!(sse.goal_id(), Some("goal-remediation"));
+        assert_eq!(sse.payload_field("round"), Some(serde_json::json!(2)));
+        assert_eq!(
+            sse.payload_field("failed_task_ids"),
+            Some(serde_json::json!(["t1", "t2"]))
+        );
+        assert_eq!(
+            sse.payload_field("remediation_task_count"),
+            Some(serde_json::json!(3))
+        );
+    }
+
     #[test]
     fn test_team_events_pass_goal_filter() {
         // M1.3：team 事件必须携带 goal_id 维度，并能被 ?goal_id= 精确过滤。
@@ -496,17 +520,22 @@ mod tests {
             .expect("转发器应退出")
             .expect("不得 panic");
 
+        let base = u64::from(publisher.boot_epoch()) << 32;
         let buffered = publisher.replay_since(Some(0));
         let ids: Vec<u64> = buffered.iter().map(|entry| entry.id).collect();
-        assert_eq!(ids, vec![1, 2], "team 事件必须获得连续发布序号");
+        assert_eq!(
+            ids,
+            vec![base + 1, base + 2],
+            "team 事件必须获得连续发布序号（boot epoch 基数 + 序号）"
+        );
         assert_eq!(buffered[0].event_type(), "team_plan_ready");
         assert_eq!(buffered[1].event_type(), "team_synthesizing");
         assert_eq!(buffered[0].goal_id(), Some("goal-ids"));
 
-        // 重连者从 1 号之后补发：只应拿到 2 号。
-        let resumed = publisher.replay_since(Some(1));
+        // 重连者从第 1 条之后补发：只应拿到第 2 条。
+        let resumed = publisher.replay_since(Some(base + 1));
         assert_eq!(resumed.len(), 1);
-        assert_eq!(resumed[0].id, 2);
+        assert_eq!(resumed[0].id, base + 2);
     }
 
     /// 端到端：`POST /api/team/execute` 的响应与 SSE 事件必须带同一
@@ -537,6 +566,7 @@ mod tests {
             impact_retry_rounds: None,
             impact_policy: None,
             recovery_retry_rounds: None,
+            llm_remediation_rounds: None,
         };
 
         let resp = team_execute_handler(
@@ -577,8 +607,16 @@ mod tests {
     /// 配置化重放窗口：`with_sse_replay_capacity` 必须真正改变缓冲容量并裁剪旧事件。
     #[tokio::test]
     async fn test_with_sse_replay_capacity_configures_window() {
-        let state = make_test_state(None).await.with_sse_replay_capacity(2);
+        let state = make_test_state(None).await;
+        let epoch = state.sse_broadcaster.boot_epoch();
+        let state = state.with_sse_replay_capacity(2);
         assert_eq!(state.sse_broadcaster.replay().capacity(), 2);
+        assert_eq!(
+            state.sse_broadcaster.boot_epoch(),
+            epoch,
+            "调整重放窗口不得改变 boot epoch（否则已有 Last-Event-ID 会失效）"
+        );
+        let base = u64::from(epoch) << 32;
         for i in 0..3 {
             state.sse_broadcaster.publish(SseEvent::Custom {
                 event_type: "custom_event".to_string(),
@@ -588,7 +626,11 @@ mod tests {
         }
         let replayed = state.sse_broadcaster.replay_since(Some(0));
         let ids: Vec<u64> = replayed.iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![2, 3], "容量 2 只保留最近两条，旧事件淘汰");
+        assert_eq!(
+            ids,
+            vec![base + 2, base + 3],
+            "容量 2 只保留最近两条，旧事件淘汰"
+        );
     }
 
     /// Bridge 共享 `TeamOrchestrator` + 请求级作用域：`builtin:file_write`
@@ -695,6 +737,7 @@ mod tests {
             impact_retry_rounds: None,
             impact_policy: None,
             recovery_retry_rounds: None,
+            llm_remediation_rounds: None,
         };
 
         let resp = team_execute_handler(
@@ -817,6 +860,7 @@ mod tests {
             impact_retry_rounds: None,
             impact_policy: Some("bogus".to_string()),
             recovery_retry_rounds: None,
+            llm_remediation_rounds: None,
         };
         let resp = team_execute_handler(
             State(state),
@@ -876,6 +920,7 @@ mod tests {
             impact_retry_rounds: None,
             impact_policy: None,
             recovery_retry_rounds: Some(1),
+            llm_remediation_rounds: None,
         };
         let resp = team_execute_handler(
             State(state.clone()),
@@ -993,6 +1038,7 @@ mod tests {
             impact_retry_rounds: Some(1),
             impact_policy: None,
             recovery_retry_rounds: None,
+            llm_remediation_rounds: None,
         };
         let resp = team_execute_handler(
             State(state.clone()),

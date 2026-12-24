@@ -109,6 +109,10 @@ pub struct TeamExecuteRequest {
     /// 可重试：工作区影响/超时/瞬时/未知；确定性失败不重试。
     /// 与 `impact_retry_rounds` 同时 > 0 时本字段优先。
     pub recovery_retry_rounds: Option<usize>,
+    /// LLM 驱动的失败诊断 → 补救任务 → 定向重试轮次（M2.1 修复闭环；`0`/缺省关闭）。
+    /// 需要 Bridge 装配 planner LLM；无 LLM 或补救任务为空时安全退化为普通执行。
+    /// 与 `recovery_retry_rounds`/`impact_retry_rounds` 同时 > 0 时本字段优先。
+    pub llm_remediation_rounds: Option<usize>,
 }
 
 /// Team 执行响应。
@@ -964,7 +968,10 @@ impl RestApiState {
     /// 必须在发布任何事件之前调用（main.rs 构造后立即调用）；重建
     /// `SsePublisher` 会丢弃已发布事件与现有订阅者，因此不提供运行时热更新。
     pub fn with_sse_replay_capacity(mut self, replay_capacity: usize) -> Self {
-        self.sse_broadcaster = SsePublisher::new(SSE_CHANNEL_CAPACITY, replay_capacity);
+        // 保留当前 boot epoch：重放窗口调整不应改变既有 Last-Event-ID 的解析空间。
+        let boot_epoch = self.sse_broadcaster.boot_epoch();
+        self.sse_broadcaster =
+            SsePublisher::with_boot_epoch(SSE_CHANNEL_CAPACITY, replay_capacity, boot_epoch);
         self
     }
 }

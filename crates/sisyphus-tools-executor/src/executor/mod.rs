@@ -1,3 +1,4 @@
+use sisyphus_tools_core::mutation_paths::extract_shell_write_paths_from_value;
 use sisyphus_tools_core::ToolError;
 use sisyphus_tools_llm::metis::LlmClient;
 use std::sync::Arc;
@@ -89,6 +90,30 @@ fn extract_path_arg(tool_id: &str, args: &[u8]) -> Option<String> {
     }
 }
 
+/// 从 shell 工具参数提取写路径（M1.2：命令字符串重定向/`rm`/`mv`/`sed -i` 等）。
+/// 解析失败或无写意图时返回空列表，不影响原工具结果。
+fn extract_shell_write_paths_from_args(tool_id: &str, args: &[u8]) -> Vec<String> {
+    match serde_json::from_slice::<serde_json::Value>(args) {
+        Ok(v) => extract_shell_write_paths_from_value(&v),
+        Err(e) => {
+            eprintln!(
+                "warn: tool_id={tool_id} args JSON parse failed: {e}; shell mutation notification skipped"
+            );
+            Vec::new()
+        },
+    }
+}
+
+/// 从 shell 类工具参数提取命令字符串（`command`/`cmd`），供内容护栏检查。
+fn extract_shell_command_arg(tool_id: &str, args: &[u8]) -> Option<String> {
+    let name = tool_id.strip_prefix("builtin:").unwrap_or(tool_id);
+    if !matches!(name, "exec" | "bash" | "bash_exec" | "shell" | "sh") {
+        return None;
+    }
+    let value = serde_json::from_slice::<serde_json::Value>(args).ok()?;
+    value.get("command").or_else(|| value.get("cmd")).and_then(|v| v.as_str()).map(str::to_string)
+}
+
 impl BuiltinToolExecutor {
     /// 启用 `PermissionChecker`（`Permission::Deny` 拒绝 + file_ 路径守卫）。
     /// `Permission::Ask` 在工具执行轨无交互通道，`require` 会拒绝并
@@ -114,6 +139,12 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
         // 授权：装载检查器时 Deny 拒绝、Ask 因无交互通道 fail-safe 拒绝。
         if let Some(checker) = &self.permission_checker {
             checker.require(tool_id).map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
+            // M2.2 命令内容护栏：工具级放行（含 --yes）后，灾难性 shell 命令仍拒绝。
+            if let Some(command) = extract_shell_command_arg(tool_id, &args) {
+                checker
+                    .require_shell_command(tool_id, &command)
+                    .map_err(|e| sisyphus_types::TypesError::tool(tool_id, e))?;
+            }
             // 路径守卫：file_* 工具的 path 参数须落在允许的外部目录内
             // （未配置外部目录时 check_path_allowed 直接放行，不改变默认行为）。
             if tool_id.starts_with("file_") {
@@ -176,7 +207,19 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
                         "grep" => file_cmds::cmd_grep(enriched_args),
 
                         // ── process commands ──────────────────────────
-                        "bash_exec" => process_cmds::cmd_bash_exec(enriched_args).await,
+                        "bash_exec" => {
+                            let shell_paths =
+                                extract_shell_write_paths_from_args("bash_exec", &enriched_args);
+                            let res = process_cmds::cmd_bash_exec(enriched_args).await;
+                            if res.is_ok() {
+                                if let Some(sink) = mutation_sink.as_ref() {
+                                    for path in shell_paths {
+                                        sink(path);
+                                    }
+                                }
+                            }
+                            res
+                        },
                         "web_search" => process_cmds::cmd_web_search(enriched_args).await,
                         "web_fetch" => process_cmds::cmd_web_fetch(enriched_args).await,
 
@@ -294,7 +337,16 @@ impl sisyphus_types::ToolExecutor for BuiltinToolExecutor {
                         "scribe/update_docs" => {
                             agent_cmds::cmd_scribe_update_docs(client.as_ref(), enriched_args).await
                         },
-                        "scribe/apply_update" => agent_cmds::cmd_scribe_apply_update(enriched_args),
+                        "scribe/apply_update" => {
+                            let path = extract_path_arg("scribe/apply_update", &enriched_args);
+                            let res = agent_cmds::cmd_scribe_apply_update(enriched_args);
+                            if res.is_ok() {
+                                if let (Some(sink), Some(path)) = (mutation_sink.as_ref(), path) {
+                                    sink(path);
+                                }
+                            }
+                            res
+                        },
 
                         // ── security commands ─────────────────────────
                         "security/audit_code" => {
@@ -744,6 +796,26 @@ mod tests {
         let args = mkargs(json!({"path": path_str, "old": "hello", "new": "world"}));
         assert_ok(ex.execute("file_edit", args, 0).await);
         assert_eq!(seen.lock().expect("lock").len(), 2);
+
+        // M1.2：shell 命令写路径也经同一 sink 注入。
+        let args = mkargs(json!({"command": format!("echo world > '{path_str}'")}));
+        assert_ok(ex.execute("bash_exec", args, 0).await);
+        assert_eq!(seen.lock().expect("lock").len(), 3);
+
+        // 只读 shell 命令不触发 sink。
+        let args = mkargs(json!({"command": "echo noop"}));
+        assert_ok(ex.execute("bash_exec", args, 0).await);
+        assert_eq!(seen.lock().expect("lock").len(), 3);
+
+        // scribe/apply_update 写入也触发 sink。
+        let doc_path = dir.path().join("doc.md");
+        let doc_str = doc_path.to_string_lossy().to_string();
+        let args = mkargs(json!({"path": doc_str, "content": "updated"}));
+        assert_ok(ex.execute("scribe/apply_update", args, 0).await);
+        assert_eq!(
+            seen.lock().expect("lock").last().map(String::as_str),
+            Some(doc_str.as_str())
+        );
     }
 }
 
@@ -832,6 +904,28 @@ mod permission_tests {
             !format!("{ok:?}").contains("PermissionDenied"),
             "file 等非危险工具不应被默认拒绝: {ok:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn dangerous_shell_command_is_blocked_even_when_tool_allowed() {
+        let checker =
+            sisyphus_tools_system::permissions::PermissionChecker::with_default_dangerous_deny(
+                vec![(
+                    "bash_exec".to_string(),
+                    sisyphus_tools_core::Permission::Allow,
+                )],
+            )
+            .with_auto_approve(true);
+        let ex = perm_executor().with_permission(checker);
+        let r = ex.execute("bash_exec", br#"{"command":"rm -rf /"}"#.to_vec(), 0).await;
+        let err = r.expect_err("灾难性命令必须被内容护栏拦截");
+        assert!(
+            format!("{err:?}").contains("guardrail"),
+            "应为护栏拒绝而非其他错误: {err:?}"
+        );
+        // 正常命令仍可放行（真实执行 echo）。
+        let ok = ex.execute("bash_exec", br#"{"command":"echo hi"}"#.to_vec(), 0).await;
+        assert!(ok.is_ok(), "正常命令不应被护栏误伤: {ok:?}");
     }
 
     #[tokio::test]

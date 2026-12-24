@@ -392,6 +392,21 @@ quality = clamp(
 | `verify_cmd` | `SISYPHUS_DEV_VERIFY_CMD` | string | `""` | 客观验收命令；空字符串表示不设置闸门（模型自评） |
 | `verify_fix_attempts` | `SISYPHUS_DEV_VERIFY_FIX_ATTEMPTS` | usize（`<= 100`） | `2` | 闸门失败后的自动修复次数；`0` 表示仅判定不修复 |
 
+### `[team]` 字段（M3.2）
+
+并行团队（`sisyphus team run`）运行策略与恢复/验证开关；原先散落的 `SISYPHUS_TEAM_*` 环境变量统一经 `apply_env_overrides()` 收敛到 `Config.team`。显式 CLI 参数（如 `--checkpoint`）优先于此处配置。
+
+| 字段 | 环境变量 | 类型 | 默认 | 说明 |
+|------|----------|------|------|------|
+| `checkpoint_out` | `SISYPHUS_TEAM_CHECKPOINT_OUT` | string | `""` | 周期/最终检查点输出路径；空字符串不启用 |
+| `impact_policy` | `SISYPHUS_TEAM_IMPACT_POLICY` | string | `"record_affected"` | `observe` / `record_affected` / `fail_affected_pending` |
+| `interrupt_after_batches` | `SISYPHUS_TEAM_INTERRUPT_AFTER_BATCHES` | usize（`<= 100`） | `0` | 确定性中断注入：N 批次后中断 |
+| `impact_retry_rounds` | `SISYPHUS_TEAM_IMPACT_RETRY_ROUNDS` | usize（`<= 100`） | `0` | 工作区影响自动定向重跑轮数 |
+| `verify_fix_cmd` | `SISYPHUS_TEAM_VERIFY_FIX_CMD` | string | `""` | 编排后 verify-fix 修复命令 |
+| `verify_retry` | `SISYPHUS_TEAM_VERIFY_RETRY` | bool | `false` | 验证失败时可重试任务定向重试 |
+| `verify_fix_rounds` | `SISYPHUS_TEAM_VERIFY_FIX_ROUNDS` | usize（`<= 100`） | `1` | verify-fix 轮数（`0` 归一化为 `1`） |
+| `llm_remediation_rounds` | `SISYPHUS_TEAM_LLM_REMEDIATION_ROUNDS` | usize（`<= 100`） | `0` | LLM 驱动诊断/定向重规划轮数 |
+
 ### `[cluster.strategy_selection]` 字段（v0.4.0 Phase E，ADR-017 Amendment 3）
 
 执行路径消费集群策略权重的开关。`enabled = false`（默认）时策略提示只依据本地

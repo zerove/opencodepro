@@ -36,7 +36,7 @@ pub async fn run_tasks(
 
     // 每条命令单独判定并写审计（deny → 直接拒绝，不执行任何命令）。
     for t in &tasks {
-        crate::permission::require_tool_with(perms, "exec", auto_approve)
+        crate::permission::require_command_with(perms, "exec", &t.command, auto_approve)
             .with_context(|| format!("任务 {} 的命令被权限策略拒绝", t.id))?;
     }
 
@@ -121,7 +121,9 @@ pub async fn run_tasks(
 /// 使用配置文件运行代理团队
 /// 团队检查点命令选项（`team run --checkpoint/--resume`）。
 ///
-/// `path` 未给定时回退到环境变量 `SISYPHUS_TEAM_CHECKPOINT_OUT`（保持既有脚本口径）；
+/// `path` 未给定时回退到 `Config.team.checkpoint_out`（M3.2；该字段由
+/// `apply_env_overrides()` 读取 `SISYPHUS_TEAM_CHECKPOINT_OUT`），再兜底直读
+/// 同名环境变量以兼容未加载配置的既有脚本口径。
 /// `resume` 为真时必须能定位到检查点文件，否则报错退出而不是静默从零重跑。
 #[derive(Debug, Clone, Default)]
 pub struct TeamCheckpointOptions {
@@ -130,10 +132,14 @@ pub struct TeamCheckpointOptions {
 }
 
 impl TeamCheckpointOptions {
-    /// 解析生效的检查点路径：显式参数优先，其次环境变量。
-    fn resolved_path(&self) -> Option<PathBuf> {
+    /// 解析生效的检查点路径：显式参数优先，其次配置字段，最后环境变量兜底。
+    fn resolved_path_with(&self, configured: &str) -> Option<PathBuf> {
         if let Some(p) = &self.path {
             return Some(p.clone());
+        }
+        let configured = configured.trim();
+        if !configured.is_empty() {
+            return Some(PathBuf::from(configured));
         }
         std::env::var("SISYPHUS_TEAM_CHECKPOINT_OUT")
             .ok()
@@ -191,6 +197,8 @@ pub async fn run_team_with_config(
     // 调用方传入的全局配置（--config/env 已解析）：既供 LLM 客户端读取端点，
     // 也供下方 permission_checker 读 tool_allow_dangerous，不再用默认配置覆盖。
     let permission_checker = Arc::new(build_team_permission_checker(&app_config, auto_approve));
+    // M3.2：团队运行开关统一取自 `Config.team`（env 经 apply_env_overrides 收敛）。
+    let team_run = app_config.team.clone();
     let config = Arc::new(RwLock::new(app_config));
     let llm_client = Arc::new(DynamicLlmClient::new(config));
     let registry = Arc::new(AgentRegistry::new(llm_client.clone()));
@@ -226,12 +234,7 @@ pub async fn run_team_with_config(
     let team_context = Arc::new(crate::tools::team::TeamContext::new());
     // 可配置工作区影响策略：observe / record_affected / fail_affected_pending
     // 默认 record_affected：便于 CLI 路径审计与后续定向处理；不改变旧默认 Observe 的库级语义。
-    let impact_policy = match std::env::var("SISYPHUS_TEAM_IMPACT_POLICY")
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let impact_policy = match team_run.impact_policy.trim().to_ascii_lowercase().as_str() {
         "observe" => crate::tools::team::WorkspaceImpactPolicy::Observe,
         "fail_affected_pending" | "fail-affected-pending" | "fail" => {
             crate::tools::team::WorkspaceImpactPolicy::FailAffectedPending
@@ -287,7 +290,7 @@ pub async fn run_team_with_config(
     // 检查点文件缺失/损坏时报错退出——resume 的语义是「接着上次干」，
     // 静默从零重跑会让调用方误以为进度被续上了。
     let resume_checkpoint = if checkpoint_options.resume {
-        let path = checkpoint_options.resolved_path().ok_or_else(|| {
+        let path = checkpoint_options.resolved_path_with(&team_run.checkpoint_out).ok_or_else(|| {
             anyhow::anyhow!(
                 "--resume 需要检查点路径：请同时指定 --checkpoint <path> 或设置 SISYPHUS_TEAM_CHECKPOINT_OUT"
             )
@@ -312,21 +315,16 @@ pub async fn run_team_with_config(
             .await
             .map_err(|e| anyhow::anyhow!("Team goal decomposition failed: {}", e))?
     };
-    let checkpoint_out = checkpoint_options.resolved_path();
+    let checkpoint_out = checkpoint_options.resolved_path_with(&team_run.checkpoint_out);
     let checkpoint_path = checkpoint_out.as_deref();
     let resumed_context =
         resume_checkpoint.as_ref().map(|(_, ckpt)| Arc::new(ckpt.restore_context()));
-    let interrupt_after_batches = std::env::var("SISYPHUS_TEAM_INTERRUPT_AFTER_BATCHES")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|&n| n > 0);
+    let interrupt_after_batches =
+        (team_run.interrupt_after_batches > 0).then_some(team_run.interrupt_after_batches);
     if let Some(n) = interrupt_after_batches {
         println!("⏸️  确定性中断注入已启用: {} 批次后中断（S5）", n);
     }
-    let impact_retry_rounds = std::env::var("SISYPHUS_TEAM_IMPACT_RETRY_ROUNDS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .unwrap_or(0);
+    let impact_retry_rounds = team_run.impact_retry_rounds;
     if impact_retry_rounds > 0 {
         println!(
             "🔁 工作区影响自动定向重跑已启用: 最多 {} 轮（M1.2）",
@@ -474,25 +472,31 @@ pub async fn run_team_with_config(
     }
 
     // M2.1：编排后验证 + 可选 verify-fix 钩子 + 可选定向重试（支持多轮）
-    let fix_cmd = std::env::var("SISYPHUS_TEAM_VERIFY_FIX_CMD")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
-    let verify_retry = matches!(
-        std::env::var("SISYPHUS_TEAM_VERIFY_RETRY")
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase()
-            .as_str(),
-        "1" | "true" | "yes" | "on"
-    );
-    let fix_rounds = std::env::var("SISYPHUS_TEAM_VERIFY_FIX_ROUNDS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|&n| n > 0)
-        .unwrap_or(1);
+    let fix_cmd = {
+        let trimmed = team_run.verify_fix_cmd.trim().to_string();
+        (!trimmed.is_empty()).then_some(trimmed)
+    };
+    let verify_retry = team_run.verify_retry;
+    let fix_rounds = team_run.verify_fix_rounds.max(1);
+    let llm_remediation_rounds = team_run.llm_remediation_rounds;
+    if llm_remediation_rounds > 0 {
+        println!(
+            "🤖 LLM 驱动诊断/定向重规划已启用: 最多 {} 轮（M2.1）",
+            llm_remediation_rounds
+        );
+    }
+
+    fn format_verify_failure(outcome: &crate::post_edit::VerifyOutcome) -> String {
+        format!(
+            "{} (exit {:?})\n{}",
+            outcome.summary_line(),
+            outcome.exit_code,
+            outcome.detail.trim()
+        )
+    }
 
     let mut verify_failed = false;
+    let mut verify_failure_detail: Option<String> = None;
     let verify_paths = collect_verify_paths(&team_context, &report);
     if !verify_paths.is_empty() {
         if let Some(outcome) = crate::post_edit::verify_after_edit(&verify_paths)? {
@@ -500,6 +504,7 @@ pub async fn run_team_with_config(
             println!("{}", outcome.summary_line());
             verify_failed = outcome.status.is_failure();
             if verify_failed {
+                verify_failure_detail = Some(format_verify_failure(&outcome));
                 println!("验证未通过：将结合受影响任务与变更路径进行定向排查/修复。");
             }
         }
@@ -526,6 +531,9 @@ pub async fn run_team_with_config(
                     println!("\n--- 编排后验证（修复后，第 {} 轮）---", round);
                     println!("{}", outcome2.summary_line());
                     verify_failed = outcome2.status.is_failure();
+                    if verify_failed {
+                        verify_failure_detail = Some(format_verify_failure(&outcome2));
+                    }
                 }
             } else {
                 verify_failed = false;
@@ -566,6 +574,9 @@ pub async fn run_team_with_config(
                         println!("\n--- 编排后验证（重试后，第 {} 轮）---", round);
                         println!("{}", outcome.summary_line());
                         verify_failed = outcome.status.is_failure();
+                        if verify_failed {
+                            verify_failure_detail = Some(format_verify_failure(&outcome));
+                        }
                     }
                 } else {
                     verify_failed = false;
@@ -575,6 +586,44 @@ pub async fn run_team_with_config(
 
         if !did_action {
             break;
+        }
+    }
+
+    // M2.1：LLM 驱动诊断/定向重规划闭环（可选，SISYPHUS_TEAM_LLM_REMEDIATION_ROUNDS>0）。
+    // 验证仍失败时把验证输出交给 planner LLM 诊断，执行其生成的补救任务，
+    // 并对原计划中的可重试失败任务做定向重试；无 LLM/空补救时安全停止。
+    if verify_failed && llm_remediation_rounds > 0 {
+        println!(
+            "\n--- LLM 驱动诊断与定向重规划（最多 {} 轮）---",
+            llm_remediation_rounds
+        );
+        report = orchestrator
+            .remediate_plan_failures(
+                &plan,
+                report.clone(),
+                None,
+                team_context.clone(),
+                llm_remediation_rounds,
+                verify_failure_detail.as_deref(),
+            )
+            .await
+            .map_err(|e| anyhow::anyhow!("LLM remediation execution failed: {}", e))?;
+        print_team_report(&report);
+
+        let verify_paths_after = collect_verify_paths(&team_context, &report);
+        if !verify_paths_after.is_empty() {
+            if let Some(outcome) = crate::post_edit::verify_after_edit(&verify_paths_after)? {
+                println!("\n--- 编排后验证（LLM 补救后）---");
+                println!("{}", outcome.summary_line());
+                verify_failed = outcome.status.is_failure();
+            }
+        } else {
+            verify_failed = false;
+        }
+        if verify_failed {
+            println!("⚠️  LLM 补救后验证仍未通过。");
+        } else {
+            println!("✅ LLM 补救后验证通过。");
         }
     }
 
@@ -619,7 +668,7 @@ pub async fn run_inline(
 ) -> Result<()> {
     // 每条命令单独判定并写审计（deny → 直接拒绝，不执行任何命令）。
     for cmd in commands {
-        crate::permission::require_tool_with(perms, "exec", auto_approve)
+        crate::permission::require_command_with(perms, "exec", cmd, auto_approve)
             .with_context(|| format!("命令被权限策略拒绝: {cmd}"))?;
     }
 

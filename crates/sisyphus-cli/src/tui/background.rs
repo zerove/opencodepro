@@ -406,8 +406,32 @@ struct DevAskApprover {
 
 #[async_trait::async_trait]
 impl crate::tools::developer::DevApprover for DevAskApprover {
-    async fn approve(&self, tool_id: &str, _action: &serde_json::Value) -> Result<bool, String> {
+    async fn approve(&self, tool_id: &str, action: &serde_json::Value) -> Result<bool, String> {
         use crate::permission::Decision;
+
+        // M2.2 命令内容护栏：灾难性 shell 命令直接拒绝（不进入审批弹窗）。
+        if crate::tools::permissions::is_shell_tool_name(tool_id) {
+            let command = action
+                .get("params")
+                .and_then(|p| p.get("command"))
+                .or_else(|| action.get("command"))
+                .and_then(|c| c.as_str());
+            if let Some(command) = command {
+                if let Some(hit) =
+                    crate::tools::permissions::detect_dangerous_shell_command(command)
+                {
+                    let decision = crate::permission::PermissionDecision {
+                        decision: Decision::Deny,
+                        source: crate::permission::DecisionSource::Rule(format!(
+                            "guardrail:{}",
+                            hit.pattern
+                        )),
+                    };
+                    self.perms.record_decision(tool_id, &decision, "guardrail-denied");
+                    return Ok(false);
+                }
+            }
+        }
 
         let decision = self.perms.evaluate(tool_id);
         match decision.decision {

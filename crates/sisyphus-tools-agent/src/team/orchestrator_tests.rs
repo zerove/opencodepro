@@ -2013,3 +2013,387 @@ async fn recovery_retry_caps_at_max_rounds() {
     }
     assert_eq!(rounds, vec![1, 2], "每轮重试前各发一次 RecoveryRetry 事件");
 }
+
+// ── M2.1 LLM 驱动诊断/修复闭环（LLM remediation） ──────────────────
+
+struct RemediationExecutor {
+    calls: Arc<RwLock<HashMap<String, usize>>>,
+    fixed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[async_trait::async_trait]
+impl ToolExecutor for RemediationExecutor {
+    async fn execute(
+        &self,
+        tool_id: &str,
+        _args: Vec<u8>,
+        _fuel_limit: u64,
+    ) -> Result<Vec<u8>, sisyphus_types::TypesError> {
+        {
+            let mut m = self.calls.write().unwrap();
+            *m.entry(tool_id.to_string()).or_insert(0) += 1;
+        }
+        match tool_id {
+            "mock/flaky_until_fix" => {
+                if self.fixed.load(std::sync::atomic::Ordering::SeqCst) {
+                    Ok(json!({"result": "fixed"}).to_string().into_bytes())
+                } else {
+                    Err(sisyphus_types::TypesError::InternalError(
+                        "scripted temp failure".into(),
+                    ))
+                }
+            },
+            "mock/apply_fix" => {
+                self.fixed.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({"result": "fix applied"}).to_string().into_bytes())
+            },
+            "mock/noop" => Ok(json!({"result": "noop"}).to_string().into_bytes()),
+            _ => Ok(json!({"result": "ok"}).to_string().into_bytes()),
+        }
+    }
+}
+
+struct RemediationLlm {
+    response: String,
+    prompts: Arc<RwLock<Vec<String>>>,
+}
+
+#[async_trait::async_trait]
+impl LlmClient for RemediationLlm {
+    async fn generate(&self, prompt: &str) -> Result<String, sisyphus_types::TypesError> {
+        self.prompts.write().unwrap().push(prompt.to_string());
+        Ok(self.response.clone())
+    }
+
+    async fn chat(
+        &self,
+        system: &str,
+        user: &str,
+        _json_mode: bool,
+    ) -> Result<String, sisyphus_types::TypesError> {
+        self.prompts.write().unwrap().push(format!("{system}\n{user}"));
+        Ok(self.response.clone())
+    }
+
+    fn get_params_for(&self, _agent_id: &str) -> (String, String, String) {
+        (
+            "default".to_string(),
+            "default".to_string(),
+            "default".to_string(),
+        )
+    }
+
+    fn breaker(&self) -> CircuitBreaker {
+        CircuitBreaker::default()
+    }
+}
+
+fn make_remediation_orchestrator(
+    response: &str,
+) -> (
+    TeamOrchestrator,
+    Arc<RwLock<HashMap<String, usize>>>,
+    Arc<std::sync::atomic::AtomicBool>,
+    Arc<RwLock<Vec<String>>>,
+) {
+    let reg = make_registry();
+    reg.register(
+        "mock",
+        AgentInfo {
+            display_name: "Mock".into(),
+            description: "Scripted remediation".into(),
+            tool_prefixes: vec!["mock/".into()],
+            max_concurrency: 4,
+        },
+    );
+    let calls = Arc::new(RwLock::new(HashMap::new()));
+    let fixed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let executor: Arc<dyn ToolExecutor> = Arc::new(RemediationExecutor {
+        calls: calls.clone(),
+        fixed: fixed.clone(),
+    });
+    let prompts = Arc::new(RwLock::new(Vec::new()));
+    let llm: Arc<dyn LlmClient> = Arc::new(RemediationLlm {
+        response: response.to_string(),
+        prompts: prompts.clone(),
+    });
+    let orch = TeamOrchestrator::new(reg, executor, Some(llm));
+    (orch, calls, fixed, prompts)
+}
+
+fn remediation_plan(goal_id: &str, tool_id: &str) -> TeamPlan {
+    TeamPlan {
+        goal_id: goal_id.into(),
+        tasks: vec![TaskNode {
+            id: "t1".into(),
+            agent_id: "mock".into(),
+            tool_id: tool_id.into(),
+            args: json!({}),
+            depends_on: vec![],
+            read_keys: vec![],
+            write_keys: vec![],
+        }],
+    }
+}
+
+const APPLY_FIX_RESPONSE: &str = r#"{
+    "diagnosis": "flaky until fix",
+    "tasks": [{
+        "id": "apply_fix",
+        "agent": "mock",
+        "tool_id": "mock/apply_fix",
+        "args": {},
+        "depends_on": [],
+        "read_keys": ["src/lib.rs"],
+        "write_keys": ["src/lib.rs"]
+    }]
+}"#;
+
+#[tokio::test]
+async fn llm_remediation_proposes_fix_tasks_and_recovers_failure() {
+    let (orch, calls, fixed, prompts) = make_remediation_orchestrator(APPLY_FIX_RESPONSE);
+    let plan = remediation_plan("llm-remediation", "mock/flaky_until_fix");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, Some(tx), Arc::new(TeamContext::new()), 1)
+        .await
+        .expect("执行应完成");
+
+    assert!(
+        report.success,
+        "补救任务 + 定向重试后应恢复成功: {report:?}"
+    );
+    assert_eq!(report.iterations, 2, "一次初始执行 + 一轮 LLM 补救");
+    assert_eq!(
+        report.task_results.len(),
+        2,
+        "原任务 + 补救任务都应进入报告"
+    );
+    assert!(
+        report.task_results.iter().any(|r| r.task_id == "llm_fix_r1_apply_fix" && r.success),
+        "补救任务应执行并合并进报告: {:?}",
+        report.task_results
+    );
+    let original = report.task_results.iter().find(|r| r.task_id == "t1").expect("原任务结果");
+    assert!(original.success, "原失败任务应在补救后定向重试成功");
+
+    let counts = calls.read().unwrap();
+    assert_eq!(
+        counts.get("mock/flaky_until_fix"),
+        Some(&2),
+        "初始失败 + 补救后重试"
+    );
+    assert_eq!(counts.get("mock/apply_fix"), Some(&1), "补救任务执行一次");
+    drop(counts);
+    assert!(fixed.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        report.synthesis.as_deref().unwrap_or("").contains("[llm-remediation]"),
+        "synthesis 应标注 LLM 补救: {:?}",
+        report.synthesis
+    );
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let TeamEvent::LlmRemediation {
+            round,
+            failed_task_ids,
+            remediation_task_count,
+        } = ev
+        {
+            events.push((round, failed_task_ids, remediation_task_count));
+        }
+    }
+    assert_eq!(
+        events,
+        vec![(1usize, vec!["t1".to_string()], 1usize)],
+        "应广播一次 LlmRemediation 事件"
+    );
+
+    let prompt = prompts.read().unwrap().join("\n");
+    assert!(
+        prompt.contains("scripted temp failure"),
+        "诊断提示词应包含失败任务信息: {prompt}"
+    );
+}
+
+#[tokio::test]
+async fn llm_remediation_zero_rounds_keeps_single_attempt() {
+    let (orch, calls, fixed, _prompts) = make_remediation_orchestrator(APPLY_FIX_RESPONSE);
+    let plan = remediation_plan("llm-remediation-off", "mock/flaky_until_fix");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, Some(tx), Arc::new(TeamContext::new()), 0)
+        .await
+        .expect("执行应完成");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 1, "0 轮时不追加重试轮次");
+    assert_eq!(calls.read().unwrap().get("mock/flaky_until_fix"), Some(&1));
+    assert!(!fixed.load(std::sync::atomic::Ordering::SeqCst));
+    while let Ok(ev) = rx.try_recv() {
+        assert!(
+            !matches!(ev, TeamEvent::LlmRemediation { .. }),
+            "0 轮时不应发出 LlmRemediation 事件"
+        );
+    }
+}
+
+#[tokio::test]
+async fn llm_remediation_without_planner_llm_is_noop() {
+    let calls = Arc::new(RwLock::new(HashMap::new()));
+    let orch = make_recovery_mock_orchestrator(calls.clone());
+    let plan = TeamPlan {
+        goal_id: "llm-remediation-no-llm".into(),
+        tasks: vec![recovery_task("always", "mock/fail")],
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, Some(tx), Arc::new(TeamContext::new()), 2)
+        .await
+        .expect("无 planner LLM 时应安全退化为普通执行");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 1);
+    assert_eq!(calls.read().unwrap().get("mock/fail"), Some(&1));
+    while let Ok(ev) = rx.try_recv() {
+        assert!(!matches!(ev, TeamEvent::LlmRemediation { .. }));
+    }
+}
+
+#[tokio::test]
+async fn llm_remediation_malformed_response_stops_gracefully() {
+    let (orch, calls, fixed, _prompts) = make_remediation_orchestrator("not json at all");
+    let plan = remediation_plan("llm-remediation-bad-json", "mock/flaky_until_fix");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, Some(tx), Arc::new(TeamContext::new()), 2)
+        .await
+        .expect("LLM 解析失败不应把执行放大为 Err");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 1, "解析失败时应停止补救，不伪造轮次");
+    assert_eq!(calls.read().unwrap().get("mock/flaky_until_fix"), Some(&1));
+    assert!(!fixed.load(std::sync::atomic::Ordering::SeqCst));
+    while let Ok(ev) = rx.try_recv() {
+        assert!(!matches!(ev, TeamEvent::LlmRemediation { .. }));
+    }
+}
+
+#[tokio::test]
+async fn llm_remediation_respects_max_rounds() {
+    let response = r#"{"diagnosis":"noop","tasks":[{"id":"noop","agent":"mock","tool_id":"mock/noop","args":{},"depends_on":[]}]}"#;
+    let (orch, calls, fixed, _prompts) = make_remediation_orchestrator(response);
+    let plan = remediation_plan("llm-remediation-cap", "mock/flaky_until_fix");
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, None, Arc::new(TeamContext::new()), 2)
+        .await
+        .expect("执行应完成");
+
+    assert!(!report.success, "无效补救不应被放大为成功");
+    assert_eq!(report.iterations, 3, "一次初始执行 + 上限 2 轮补救");
+    let counts = calls.read().unwrap();
+    assert_eq!(
+        counts.get("mock/flaky_until_fix"),
+        Some(&3),
+        "初始 + 每轮定向重试"
+    );
+    assert_eq!(counts.get("mock/noop"), Some(&2), "每轮执行一次补救任务");
+    drop(counts);
+    assert!(!fixed.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        report.task_results.iter().any(|r| r.task_id == "llm_fix_r1_noop")
+            && report.task_results.iter().any(|r| r.task_id == "llm_fix_r2_noop"),
+        "两轮补救任务结果都应保留: {:?}",
+        report.task_results
+    );
+}
+
+#[tokio::test]
+async fn llm_remediation_skips_oversized_proposal() {
+    // 9 个补救任务 > 上限 8：整份补救计划跳过（预算保护），保持原报告。
+    let tasks: Vec<serde_json::Value> = (0..9)
+        .map(|i| {
+            json!({
+                "id": format!("fix{i}"),
+                "agent": "mock",
+                "tool_id": "mock/noop",
+                "args": {},
+                "depends_on": []
+            })
+        })
+        .collect();
+    let response = json!({"diagnosis": "too many", "tasks": tasks}).to_string();
+    let (orch, calls, _fixed, _prompts) = make_remediation_orchestrator(&response);
+    let plan = remediation_plan("llm-remediation-cap-tasks", "mock/flaky_until_fix");
+    let report = orch
+        .execute_plan_with_llm_remediation(plan, None, Arc::new(TeamContext::new()), 1)
+        .await
+        .expect("执行应完成");
+
+    assert!(!report.success);
+    assert_eq!(report.iterations, 1);
+    assert_eq!(calls.read().unwrap().get("mock/flaky_until_fix"), Some(&1));
+    assert_eq!(
+        calls.read().unwrap().get("mock/noop"),
+        None,
+        "超限补救计划不得执行"
+    );
+}
+
+#[tokio::test]
+async fn llm_remediation_uses_verification_failure_when_no_task_failed() {
+    let (orch, calls, fixed, prompts) = make_remediation_orchestrator(APPLY_FIX_RESPONSE);
+    let plan = remediation_plan("llm-remediation-verify", "mock/ok");
+    let report = orch
+        .execute_plan_with_resume(plan.clone(), None, Arc::new(TeamContext::new()), None)
+        .await
+        .expect("初始执行应成功");
+    assert!(report.success, "初始任务本身成功");
+    prompts.write().unwrap().clear();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+    let report = orch
+        .remediate_plan_failures(
+            &plan,
+            report,
+            Some(tx),
+            Arc::new(TeamContext::new()),
+            1,
+            Some("cargo test failed: assertion `left == right`"),
+        )
+        .await
+        .expect("补救应完成");
+
+    assert!(report.success, "补救任务成功后报告应成功: {report:?}");
+    assert_eq!(report.iterations, 2);
+    assert_eq!(calls.read().unwrap().get("mock/apply_fix"), Some(&1));
+    assert!(fixed.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(
+        report.task_results.iter().any(|r| r.task_id == "llm_fix_r1_apply_fix"),
+        "验证失败触发的补救任务应合并进报告: {:?}",
+        report.task_results
+    );
+
+    let joined = prompts.read().unwrap().join("\n");
+    assert!(
+        joined.contains("assertion `left == right`"),
+        "诊断提示词应包含验证失败输出: {joined}"
+    );
+
+    let mut events = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        if let TeamEvent::LlmRemediation {
+            round,
+            failed_task_ids,
+            remediation_task_count,
+        } = ev
+        {
+            events.push((round, failed_task_ids, remediation_task_count));
+        }
+    }
+    assert_eq!(
+        events,
+        vec![(1usize, Vec::<String>::new(), 1usize)],
+        "仅验证失败无任务失败时 failed_task_ids 应为空"
+    );
+}

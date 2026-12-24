@@ -5,13 +5,19 @@
 //! `TeamContext` 直接写进共享执行器（并发请求会串扰）。
 //!
 //! 本模块提供一个轻量 `ToolExecutor` 装饰器：在一次执行范围内包装底层
-//! 执行器，把 `file_write` / `file_edit` / `file_edit_all`（以及
-//! `builtin:` 前缀形式）成功后的 `path` 记录到该次执行自己的
+//! 执行器，把 `file_write` / `file_edit` / `file_edit_all` / `scribe/apply_update`
+//! 成功后的 `path`、patch 类工具（`apply_patch`/`patch`）参数中的路径，
+//! 以及 shell 类工具（`bash_exec` 等）命令里的写路径（重定向/`rm`/`mv`/
+//! `sed -i` 等，见 `sisyphus_tools_core::mutation_paths`）记录到该次执行自己的
 //! `TeamContext`，与 CLI 的 `file_mutation_sink` 口径保持一致。
 
 use super::{TeamContext, WorkspaceChange, WorkspaceChangeKind};
 use async_trait::async_trait;
+use sisyphus_tools_core::mutation_paths::{
+    extract_patch_write_paths, extract_shell_write_paths_from_value,
+};
 use sisyphus_types::{ExecutionMeasurement, ToolExecutor, TypesError};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// 包装共享执行器，把文件变更成功事件定向记录到单个 `TeamContext`。
@@ -26,26 +32,63 @@ impl ContextFileMutationExecutor {
     }
 }
 
-/// 从工具参数 JSON 提取 `path` 字段；缺失/非字符串/解析失败时返回 `None`。
-fn extract_path_arg(args: &[u8]) -> Option<String> {
-    let value = serde_json::from_slice::<serde_json::Value>(args).ok()?;
-    value.get("path").and_then(|p| p.as_str()).map(str::to_string)
+/// 工具名去掉 `builtin:` 前缀（CLI 直接执行器 / Bridge 路由）。
+fn tool_name(tool_id: &str) -> &str {
+    tool_id.strip_prefix("builtin:").unwrap_or(tool_id)
 }
 
-/// 判断工具 ID 是否指向文件写入类 builtin 工具。
+/// 直接带顶层 `path` 参数的文件写入类 builtin 工具。
 ///
-/// 只接受无前缀形式（CLI 直接执行器）或 `builtin:` 前缀形式（Bridge 路由），
-/// 避免把名称碰巧相同的 MCP/agent 工具误记成工作区文件变更。
-fn is_file_mutation_tool(tool_id: &str) -> bool {
-    let name = tool_id.strip_prefix("builtin:").unwrap_or(tool_id);
-    matches!(name, "file_write" | "file_edit" | "file_edit_all")
+/// 只接受无前缀形式或 `builtin:` 前缀形式，避免把名称碰巧相同的
+/// MCP/agent 工具误记成工作区文件变更。
+fn is_direct_file_mutation(name: &str) -> bool {
+    matches!(
+        name,
+        "file_write" | "file_edit" | "file_edit_all" | "scribe/apply_update"
+    )
+}
+
+/// patch 类工具：路径可能来自嵌套对象或 unified diff 文本。
+fn is_patch_mutation(name: &str) -> bool {
+    matches!(name, "apply_patch" | "patch" | "file_patch")
+}
+
+/// shell 类工具：从命令字符串推断写路径。
+fn is_shell_tool(name: &str) -> bool {
+    matches!(name, "bash_exec" | "bash" | "shell" | "exec" | "sh")
 }
 
 fn record_if_mutated(context: &TeamContext, tool_id: &str, args: &[u8], succeeded: bool) {
-    if !succeeded || !is_file_mutation_tool(tool_id) {
+    if !succeeded {
         return;
     }
-    if let Some(path) = extract_path_arg(args) {
+    let name = tool_name(tool_id);
+    let direct = is_direct_file_mutation(name);
+    let patch = is_patch_mutation(name);
+    let shell = is_shell_tool(name);
+    if !direct && !patch && !shell {
+        return;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(args) else {
+        return;
+    };
+    let mut paths: Vec<String> = Vec::new();
+    if direct {
+        if let Some(path) = value.get("path").and_then(|p| p.as_str()) {
+            paths.push(path.to_string());
+        }
+    }
+    if patch {
+        paths.extend(extract_patch_write_paths(&value));
+    }
+    if shell {
+        paths.extend(extract_shell_write_paths_from_value(&value));
+    }
+    let mut seen = HashSet::new();
+    for path in paths {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
         context.record_workspace_change(
             WorkspaceChange::new(path, WorkspaceChangeKind::Modified)
                 .with_source("tool:file_mutation_sink"),
@@ -173,6 +216,89 @@ mod tests {
         assert!(executor.execute("file_write", b"not-json".to_vec(), 0).await.is_ok());
 
         assert!(context.workspace_changes().is_empty());
+    }
+
+    #[tokio::test]
+    async fn records_patch_paths_from_nested_json_and_unified_diff() {
+        let context = Arc::new(TeamContext::new());
+        let executor = ContextFileMutationExecutor::new(
+            Arc::new(EchoExecutor { fail: false }),
+            context.clone(),
+        );
+
+        let nested = serde_json::to_vec(&json!({"patch": {"path": "src/lib.rs", "diff": "@@"}}))
+            .expect("json");
+        assert!(executor.execute("builtin:apply_patch", nested, 0).await.is_ok());
+
+        let diff = serde_json::to_vec(&json!({
+            "patch": "--- a/src/old.rs\n+++ b/src/new.rs\n@@ -1 +1 @@\n-a\n+b"
+        }))
+        .expect("json");
+        assert!(executor.execute("patch", diff, 0).await.is_ok());
+
+        let changes = source_paths(&context);
+        let paths: Vec<&str> = changes.iter().map(|(path, _)| path.as_str()).collect();
+        assert!(paths.contains(&"src/lib.rs"), "paths={paths:?}");
+        assert!(paths.contains(&"src/old.rs"), "paths={paths:?}");
+        assert!(paths.contains(&"src/new.rs"), "paths={paths:?}");
+        assert!(changes
+            .iter()
+            .all(|(_, source)| source.as_deref() == Some("tool:file_mutation_sink")));
+    }
+
+    #[tokio::test]
+    async fn records_shell_write_paths_only_for_successful_write_commands() {
+        let context = Arc::new(TeamContext::new());
+        let executor = ContextFileMutationExecutor::new(
+            Arc::new(EchoExecutor { fail: false }),
+            context.clone(),
+        );
+
+        let write = serde_json::to_vec(&json!({
+            "command": "echo hi > src/out.rs && rm -f src/old.rs"
+        }))
+        .expect("json");
+        assert!(executor.execute("builtin:bash_exec", write, 0).await.is_ok());
+
+        let read_only =
+            serde_json::to_vec(&json!({"command": "ls -la src && cat src/lib.rs"})).expect("json");
+        assert!(executor.execute("bash_exec", read_only, 0).await.is_ok());
+
+        let changes = source_paths(&context);
+        let paths: Vec<&str> = changes.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths, vec!["src/out.rs", "src/old.rs"]);
+
+        let failing = ContextFileMutationExecutor::new(
+            Arc::new(EchoExecutor { fail: true }),
+            context.clone(),
+        );
+        let write = serde_json::to_vec(&json!({"command": "touch src/never.rs"})).expect("json");
+        assert!(failing.execute("builtin:bash_exec", write, 0).await.is_err());
+        assert_eq!(
+            context.workspace_changes().len(),
+            2,
+            "失败调用不得记录工作区变更"
+        );
+    }
+
+    #[tokio::test]
+    async fn records_scribe_apply_update_path() {
+        let context = Arc::new(TeamContext::new());
+        let executor = ContextFileMutationExecutor::new(
+            Arc::new(EchoExecutor { fail: false }),
+            context.clone(),
+        );
+        let args =
+            serde_json::to_vec(&json!({"path": "docs/guide.md", "content": "x"})).expect("json");
+        assert!(executor.execute("builtin:scribe/apply_update", args, 0).await.is_ok());
+        let changes = source_paths(&context);
+        assert_eq!(
+            changes,
+            vec![(
+                "docs/guide.md".to_string(),
+                Some("tool:file_mutation_sink".to_string())
+            )]
+        );
     }
 
     #[tokio::test]

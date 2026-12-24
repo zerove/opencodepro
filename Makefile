@@ -863,6 +863,18 @@ eval-check:
 eval-ci:
 	./scripts/evals-ci-run.sh
 
+# — M2.4 并行编码场景确定性评测（S1-S5/M1.3/M2.1，聚合指标）—
+# 输出每个场景的实跑结果与聚合 JSON；不伪造模型指标。
+.PHONY: parallel-coding-evals parallel-coding-evals-ci
+PARALLEL_CODING_EVAL_OUT ?= docs/benchmarks/parallel-coding/evals-ci
+parallel-coding-evals:
+	./evals/parallel_coding_scenarios_eval.sh all
+
+parallel-coding-evals-ci:
+	@mkdir -p "$(PARALLEL_CODING_EVAL_OUT)"
+	PARALLEL_CODING_EVAL_JSON_OUT="$(PARALLEL_CODING_EVAL_OUT)/$$(date -u +%Y-%m-%d)-$$(git rev-parse --short HEAD).json" \
+		./evals/parallel_coding_scenarios_eval.sh all
+
 # — ADR-022 SOP 嵌入实验（原型评测，hit@5/mAP@5） —
 # 编码器：none / name_hash / name_hash_dense16；默认 name_hash。
 SOP_CODEC ?= name_hash

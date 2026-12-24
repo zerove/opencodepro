@@ -96,8 +96,8 @@ pub async fn handle_command(sub: &CommandCommands, perms: &CliPermission) -> Res
             }
 
             let output = {
-                // 与 `sisyphus exec` 共用审批/审计口径
-                sisyphus_cli::permission::require_tool_with(perms, "exec", *yes)?;
+                // 与 `sisyphus exec` 共用审批/审计口径（含危险命令护栏）
+                sisyphus_cli::permission::require_command_with(perms, "exec", &rendered, *yes)?;
                 sisyphus_cli::tools::bash::execute(&rendered, None, *timeout_ms).await?
             };
             if output.exit_code != 0 {

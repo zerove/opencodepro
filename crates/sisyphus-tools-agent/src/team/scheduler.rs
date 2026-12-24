@@ -20,6 +20,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
+/// LLM 补救计划单轮任务数上限（预算保护，防止模型输出失控放大执行成本）。
+const MAX_LLM_REMEDIATION_TASKS: usize = 8;
+
 impl TeamOrchestrator {
     /// Execute a plan with optional event streaming.
     ///
@@ -196,7 +199,183 @@ impl TeamOrchestrator {
         Ok(report)
     }
 
-    /// Execute a plan from a checkpoint/resume state with optional periodic checkpoint persistence (S5).
+    /// 执行计划，并在失败后启用 LLM 驱动的诊断 → 补救任务 → 定向重试闭环（M2.1）。
+    ///
+    /// 等价于先执行一次计划，再调用 [`Self::remediate_plan_failures`]（无验证失败信号）。
+    /// 无 planner LLM、补救任务为空或超出预算上限时安全停止（保留当前报告），
+    /// 不会把 LLM 故障放大为执行失败。
+    pub async fn execute_plan_with_llm_remediation(
+        &self,
+        plan: TeamPlan,
+        event_tx: Option<mpsc::Sender<TeamEvent>>,
+        context: Arc<TeamContext>,
+        max_rounds: usize,
+    ) -> Result<TeamReport, TeamError> {
+        let report = self
+            .execute_plan_with_resume(plan.clone(), event_tx.clone(), context.clone(), None)
+            .await?;
+        self.remediate_plan_failures(&plan, report, event_tx, context, max_rounds, None).await
+    }
+
+    /// 从已有报告继续：按失败根因调用 LLM 提出补救任务并执行，随后对原计划中的
+    /// 可重试失败任务做定向重试（M2.1 LLM 驱动 verify-fix 编排层原语）。
+    ///
+    /// ## 流程（每轮，最多 `max_rounds` 轮）
+    ///
+    /// 1. 选出可重试失败任务（[`super::recovery::select_retry_task_ids`]）；
+    ///    若没有失败任务但调用方提供了 `verification_failure`（如 post-edit 验证
+    ///    失败输出），首轮仍会请求 LLM 给出补救任务。
+    /// 2. 调用 planner LLM 产出结构化补救计划（任务 id 加 `llm_fix_r{round}_`
+    ///    前缀避免与原计划冲突；单轮补救任务数上限 [`MAX_LLM_REMEDIATION_TASKS`]）。
+    /// 3. 执行补救任务（进入同一 `TeamContext`，受事件流/冲突检测约束）。
+    /// 4. 若有可重试失败任务，用恢复态重跑原计划中的这些任务（已完成/确定性失败不动）。
+    /// 5. 仍存在可重试失败则进入下一轮；LLM 调用/解析失败或空补救计划时停止。
+    ///
+    /// 最终报告合并补救任务结果与冲突统计，`success` 按全部任务重算，
+    /// `iterations` = 1 + 实际补救轮数，synthesis 追加 `[llm-remediation]` 标注。
+    pub async fn remediate_plan_failures(
+        &self,
+        plan: &TeamPlan,
+        mut report: TeamReport,
+        event_tx: Option<mpsc::Sender<TeamEvent>>,
+        context: Arc<TeamContext>,
+        max_rounds: usize,
+        verification_failure: Option<&str>,
+    ) -> Result<TeamReport, TeamError> {
+        if max_rounds == 0 {
+            return Ok(report);
+        }
+        let Some(llm) = self.planner_llm.clone() else {
+            tracing::info!(
+                goal_id = %plan.goal_id,
+                "llm remediation skipped: no planner LLM configured"
+            );
+            return Ok(report);
+        };
+
+        let mut rounds = 0usize;
+        let mut remediation_results: Vec<TaskResult> = Vec::new();
+        let mut remediation_conflicts = ConflictStats::default();
+
+        while rounds < max_rounds {
+            let failed_ids = super::recovery::select_retry_task_ids(&report.task_results);
+            let verification_only_first =
+                failed_ids.is_empty() && verification_failure.is_some() && rounds == 0;
+            if failed_ids.is_empty() && !verification_only_first {
+                break;
+            }
+
+            let next_round = rounds + 1;
+            let proposal = match self
+                .propose_remediation(
+                    llm.as_ref(),
+                    plan,
+                    &report,
+                    &remediation_results,
+                    &context,
+                    next_round,
+                    verification_failure,
+                )
+                .await
+            {
+                Ok(Some(proposal)) => proposal,
+                Ok(None) => {
+                    tracing::info!(
+                        round = next_round,
+                        "llm remediation proposed no tasks; keeping current report"
+                    );
+                    break;
+                },
+                Err(e) => {
+                    tracing::warn!(
+                        round = next_round,
+                        error = %e,
+                        "llm remediation proposal failed; keeping current report"
+                    );
+                    break;
+                },
+            };
+
+            if proposal.tasks.is_empty() {
+                break;
+            }
+            if proposal.tasks.len() > MAX_LLM_REMEDIATION_TASKS {
+                tracing::warn!(
+                    round = next_round,
+                    tasks = proposal.tasks.len(),
+                    cap = MAX_LLM_REMEDIATION_TASKS,
+                    "llm remediation plan exceeds task cap; skipping"
+                );
+                break;
+            }
+
+            rounds = next_round;
+            tracing::info!(
+                round = rounds,
+                failed = ?failed_ids,
+                remediation_tasks = proposal.tasks.len(),
+                "llm remediation: executing fix tasks then retrying retryable failures"
+            );
+            if let Some(tx) = &event_tx {
+                let _ = tx.try_send(TeamEvent::LlmRemediation {
+                    round: rounds,
+                    failed_task_ids: failed_ids.clone(),
+                    remediation_task_count: proposal.tasks.len(),
+                });
+            }
+
+            let remediation_report =
+                self.execute_plan_internal(proposal, event_tx.clone(), context.clone()).await?;
+            remediation_conflicts.merge(&remediation_report.conflict_stats);
+            remediation_results.extend(remediation_report.task_results);
+
+            if !failed_ids.is_empty() {
+                let resume = TeamResumeState {
+                    completed_results: report.task_results.clone(),
+                    conflict_stats: report.conflict_stats.clone(),
+                    processed_change_count: report.processed_change_count,
+                }
+                .without_retryable_failures();
+                let mut next = self
+                    .execute_plan_with_resume(
+                        plan.clone(),
+                        event_tx.clone(),
+                        context.clone(),
+                        Some(resume),
+                    )
+                    .await?;
+                next.iterations = rounds + 1;
+                report = next;
+            } else {
+                report.iterations = rounds + 1;
+            }
+        }
+
+        if rounds > 0 {
+            report.task_results.extend(remediation_results);
+            report.conflict_stats.merge(&remediation_conflicts);
+            report.workspace_impact_records = context.workspace_impact_records();
+            report.processed_change_count = context.workspace_changes().len();
+            report.success = report.task_results.iter().all(|r| r.success);
+
+            let remediation_task_count =
+                report.task_results.iter().filter(|r| r.task_id.starts_with("llm_fix_")).count();
+            let note = format!(
+                "\n[llm-remediation] diagnosed and executed {remediation_task_count} remediation task(s) in {rounds} round(s)"
+            );
+            report.synthesis = Some(match report.synthesis.take() {
+                Some(mut s) => {
+                    s.push_str(&note);
+                    s
+                },
+                None => note.trim().to_string(),
+            });
+        }
+
+        Ok(report)
+    }
+
+    /// Execute a plan from a checkpoint/resume state (M0.3/S5 最小恢复路径).
     ///
     /// When `checkpoint_path` is provided, a checkpoint snapshot is saved after each scheduling batch
     /// (best-effort; save failures are logged and do not abort execution).

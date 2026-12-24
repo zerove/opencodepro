@@ -1,27 +1,31 @@
-# 已知问题：SSE 重连断点续传未实现（`last_event_id` 只解析不过滤）
+# 已知问题：SSE 重连断点续传（`last_event_id`）— 已解决
 
-**状态**：⚠ 已登记（设计使然，非缺陷；补齐需独立特性）
-**影响面**：客户端断线重连后会收到重复事件，仓库内无任何客户端消费该参数
+**状态**：✅ 已解决（2026-12-24，M1.3）
+**影响面**：原为客户端断线重连后收到重复/全量事件；现已具备基于数字序号的重放与跨重启续传
 **首次定位**：2026-11-17（全仓审查）
-**登记方式**：字段保留 + 本档案，避免后人重复踩坑
+**闭环方式**：带序号的事件重放缓冲 + 进程 boot epoch 编码
 
-## 现象
+## 原现象
 
-`crates/sisyphus-bridge/src/http/sse_handlers.rs` 的 `SseQuery.last_event_id`
-仅从 URL 解析、尚未参与过滤。重连客户端携带 `?last_event_id=<uuid>` 仍会
-收到全部历史回放，无断点续传语义。
+`SseQuery.last_event_id` 仅从 URL 解析、未参与过滤；事件 ID 是每次推送生成的随机 UUID，重连携带的 ID 无可匹配的历史，`?last_event_id=<uuid>` 仍收到全部实时事件，无断点续传语义。
 
-## 根因
+## 解决方式
 
-- 事件 ID 为每次推送生成的随机 UUID，重连携带的 ID 无可匹配的历史；
-- 仓库内无任何客户端消费该参数；
-- 补齐需要引入带序号的全局事件日志，属独立特性，非当前字段的修复。
+- **发布侧数字 ID**：每条 SSE 事件的 `id:` 为 `(boot_epoch << 32) | sequence`（`boot_epoch` 为进程启动 Unix 秒，`sequence` 进程内从 1 单调递增）。
+- **有界重放缓冲**：`SsePublisher` 先记录后广播，维持最近 `sse_replay_capacity` 条事件（默认 256，可通过配置/环境变量 `SISYPHUS_SSE_REPLAY_CAPACITY` 调整）。
+- **断点续传**：`Last-Event-ID` 请求头（优先）或 `?last_event_id=` 携带游标，服务端先补发 ID 严格大于游标且仍在缓冲内的事件，再接续实时流；边界重叠按已发送最大 ID 去重。
+- **跨进程重启**：新进程 `boot_epoch` 通常增大，新进程事件 ID 必然大于旧进程游标，可继续续传；游标大于当前最新 ID（同秒重启高序号、未来 ID、时钟回拨）时保守回退实时流；旧版 UUID 游标按「未声明断点」处理。
+- **可观测性**：`GET /api/events/health` 的 `replay` 对象暴露 `buffered` / `capacity` / `latest_id` / `boot_epoch`。
 
-## 为何保留字段
+## 验证（可复跑）
 
-去掉字段会让传该参数的客户端报 400/422 而非静默忽略，破坏既有 API 契约。
-此处**不是**「为审计保留」，而是「解析已实现、过滤待实现」。
+```bash
+cargo test -j 1 -p sisyphus-bridge --no-default-features --lib sse_replay
+cargo test -j 1 -p sisyphus-bridge --no-default-features --lib test_replay_sends_events_after_last_event_id
+cargo test -j 1 -p sisyphus-bridge --no-default-features --lib test_previous_process_cursor_replays_new_process_events
+cargo test -j 1 -p sisyphus-bridge --no-default-features --lib test_stale_cursor_falls_back_to_live_stream
+```
 
-## 闭环条件
+相关测试位于 `crates/sisyphus-bridge/src/http/sse_replay.rs` 与 `crates/sisyphus-bridge/src/http/sse_handlers/core.rs`；计数与结果以实跑输出为准。
 
-引入全局事件日志后，过滤逻辑上线并补「重连只收新事件」集成测试，本档案方可关闭。
+文档已同步更新：`book/src/sse-events.md`「断线重连与事件重放」。

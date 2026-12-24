@@ -1,11 +1,13 @@
 use super::error::TeamError;
+use super::parse::parse_remediation_response;
 use super::{
-    Reflection, TaskNode, TeamContext, TeamEvent, TeamGoal, TeamPlan, TeamReport, TeamWorkflow,
+    Reflection, TaskNode, TaskResult, TeamContext, TeamEvent, TeamGoal, TeamPlan, TeamReport,
+    TeamWorkflow,
 };
 use crate::agent_registry::AgentRegistry;
 use sisyphus_tools_llm::metis::LlmClient;
 use sisyphus_types::ToolExecutor;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -395,6 +397,124 @@ Rules:
         Ok(reflection)
     }
 
+    /// M2.1（LLM 驱动修复闭环）：根据失败任务/验证失败输出提出补救任务计划。
+    ///
+    /// 提示词包含可重试失败任务详情、验证失败输出（可选）、冲突统计、工作区影响
+    /// 审计记录与近期变更、上下文快照与近期执行日志，要求 LLM 返回结构化 JSON：
+    /// `{"diagnosis": "...", "tasks": [...]}`。空 `tasks` 返回 `Ok(None)`。
+    ///
+    /// 返回的补救计划任务 id 已加 `llm_fix_r{round}_` 前缀，并同步重写 `depends_on`，
+    /// 避免与原计划任务 id 冲突。
+    pub(super) async fn propose_remediation(
+        &self,
+        llm: &dyn LlmClient,
+        plan: &TeamPlan,
+        report: &TeamReport,
+        remediation_results: &[TaskResult],
+        context: &Arc<TeamContext>,
+        round: usize,
+        verification_failure: Option<&str>,
+    ) -> Result<Option<TeamPlan>, TeamError> {
+        let agents = self.registry.list();
+        let agent_descriptions: Vec<String> = agents
+            .iter()
+            .map(|(id, info)| {
+                format!(
+                    "- `{}` ({}): {} — tools: {}",
+                    id,
+                    info.display_name,
+                    info.description,
+                    info.tool_prefixes.join(", ")
+                )
+            })
+            .collect();
+
+        let plan_tasks: Vec<serde_json::Value> = plan
+            .tasks
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "id": t.id,
+                    "agent": t.agent_id,
+                    "tool_id": t.tool_id,
+                    "depends_on": t.depends_on,
+                })
+            })
+            .collect();
+        let failed_results: Vec<&TaskResult> =
+            report.task_results.iter().filter(|r| !r.success).collect();
+        let remediation_failures: Vec<&TaskResult> =
+            remediation_results.iter().filter(|r| !r.success).collect();
+        let context_snapshot = context.snapshot();
+        let recent_changes = context.workspace_changes();
+        let impact_records = context.workspace_impact_records();
+        let execution_log = context.execution_log();
+
+        let system_prompt = format!(
+            "You are a failure-diagnosis and remediation planner for a multi-agent coding team.\n\n\
+             Available agents:\n{}\n\n\
+             Rules:\n\
+             1. Diagnose the root cause of the failed tasks and/or verification failure.\n\
+             2. Propose the smallest set of concrete remediation tasks that fix the cause.\n\
+             3. Use only agents and tool ids from the available agent list above.\n\
+             4. Do not repeat tasks that already succeeded.\n\
+             5. depends_on must only reference other remediation task ids in the same response.\n\
+             6. If no concrete remediation is possible, return an empty \"tasks\" array.\n\
+             7. Respond ONLY with a JSON object in this exact shape (no markdown, no explanation):\n\
+             {{\n\
+               \"diagnosis\": \"concise root-cause diagnosis\",\n\
+               \"tasks\": [\n\
+                 {{\n\
+                   \"id\": \"fix-id\",\n\
+                   \"agent\": \"agent-name\",\n\
+                   \"tool_id\": \"agent/tool\",\n\
+                   \"args\": {{}},\n\
+                   \"depends_on\": [],\n\
+                   \"read_keys\": [],\n\
+                   \"write_keys\": []\n\
+                 }}\n\
+               ]\n\
+             }}",
+            agent_descriptions.join("\n"),
+        );
+
+        let user_prompt = format!(
+            "GOAL ID: {}\nREMEDIATION ROUND: {}\n\n\
+             ORIGINAL PLAN TASKS:\n{}\n\n\
+             FAILED TASKS:\n{}\n\n\
+             FAILED REMEDIATION TASKS (previous rounds):\n{}\n\n\
+             VERIFICATION FAILURE OUTPUT:\n{}\n\n\
+             CONFLICT STATS:\n{}\n\n\
+             WORKSPACE IMPACT RECORDS (auditable):\n{}\n\n\
+             RECENT WORKSPACE CHANGES:\n{}\n\n\
+             SHARED CONTEXT SNAPSHOT:\n{}\n\n\
+             EXECUTION LOG (last 5):\n{}",
+            plan.goal_id,
+            round,
+            serde_json::to_string_pretty(&plan_tasks).unwrap_or_default(),
+            serde_json::to_string_pretty(&failed_results).unwrap_or_default(),
+            serde_json::to_string_pretty(&remediation_failures).unwrap_or_default(),
+            verification_failure.unwrap_or("None"),
+            serde_json::to_string_pretty(&report.conflict_stats).unwrap_or_default(),
+            serde_json::to_string_pretty(&impact_records).unwrap_or_default(),
+            serde_json::to_string_pretty(&recent_changes.iter().rev().take(20).collect::<Vec<_>>())
+                .unwrap_or_default(),
+            serde_json::to_string_pretty(&context_snapshot).unwrap_or_default(),
+            serde_json::to_string_pretty(&execution_log.iter().rev().take(5).collect::<Vec<_>>())
+                .unwrap_or_default(),
+        );
+
+        let response = llm
+            .chat(&system_prompt, &user_prompt, true)
+            .await
+            .map_err(|e| TeamError::LlmFailed(e.to_string()))?;
+
+        let goal_id = format!("{}_llm_remediation_r{}", plan.goal_id, round);
+        let parsed =
+            parse_remediation_response(&response, &goal_id).map_err(TeamError::InvalidPlan)?;
+        Ok(parsed.map(|p| namespace_remediation_plan(p, round)))
+    }
+
     /// Replan based on reflection results.
     async fn replan(
         &self,
@@ -715,6 +835,21 @@ Rules:
             processed_change_count: context.workspace_changes().len(),
         })
     }
+}
+
+/// 给补救任务 id 加轮次前缀并同步重写计划内依赖，避免与原计划任务 id 冲突。
+fn namespace_remediation_plan(mut plan: TeamPlan, round: usize) -> TeamPlan {
+    let prefix = format!("llm_fix_r{round}_");
+    let id_map: HashMap<String, String> =
+        plan.tasks.iter().map(|t| (t.id.clone(), format!("{prefix}{}", t.id))).collect();
+    for task in &mut plan.tasks {
+        if let Some(new_id) = id_map.get(&task.id) {
+            task.id = new_id.clone();
+        }
+        task.depends_on =
+            task.depends_on.iter().filter_map(|dep| id_map.get(dep).cloned()).collect();
+    }
+    plan
 }
 
 #[cfg(test)]

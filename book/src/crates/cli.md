@@ -464,6 +464,14 @@ stdin **已 EOF**（`< /dev/null`、CI 里没有 tty）时判为「无法确认�
 自动化场景（脚本 / CI）必须显式 `--yes`，否则模型无法执行命令 —— 这是刻意的
 fail-safe：静默执行模型提出的任意命令是自动化入口最危险的行为。
 
+#### 危险命令护栏（M2.2）
+
+即使工具被 allow 规则放行或显式 `--yes`，灾难性 shell 命令仍会被内容护栏直接拒绝
+（`rm -rf /`、写块设备、`mkfs`、fork bomb、`curl ... | sh`、`chmod -R 777 /`、关机重启等）。
+命中时审计记录 `resolved=guardrail-denied`、`source=rule:guardrail:<pattern>`；
+静态匹配不展开变量/通配符，普通命令（如 `rm -rf /tmp/build`）不受影响。
+详见 [安全 → 危险命令护栏](../security.md#危险命令护栏m22)。
+
 > 权限闸（哪些命令允许执行）与 `--verify-cmd` 客观闸门（目标是否达成）是正交的
 > 两件事；被拒绝的步骤会在报告里显示 `denied by user: builtin:bash_exec`。
 

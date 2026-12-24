@@ -214,6 +214,16 @@ pub enum TeamEvent {
         /// 本轮将重新调度的任务 id。
         task_ids: Vec<String>,
     },
+    /// M2.1（LLM 驱动修复闭环）：一轮失败诊断后，即将执行 LLM 生成的补救
+    /// 任务，并对原计划中可重试的失败任务做定向重试。
+    LlmRemediation {
+        /// 补救轮次（从 1 开始）。
+        round: usize,
+        /// 本轮诊断时可重试的失败任务 id（仅验证失败、无任务失败时为空）。
+        failed_task_ids: Vec<String>,
+        /// LLM 生成的补救任务数量。
+        remediation_task_count: usize,
+    },
     /// All tasks complete, synthesis starting.
     Synthesizing { completed: usize, failed: usize },
     /// Reflection phase started.

@@ -11,6 +11,7 @@
 //!   降低 planner 未声明 `write_keys` 时的同文件静默覆盖风险。
 
 use super::TaskNode;
+use sisyphus_tools_core::mutation_paths::extract_patch_write_paths;
 
 /// 冲突类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,11 +86,12 @@ fn push_unique(keys: &mut Vec<String>, key: &str) {
 ///
 /// 仅在存在较强写意图信号时启用（避免把纯读取路径误判为写冲突）。
 fn infer_write_keys(task: &TaskNode) -> Vec<String> {
+    // shell 命令字符串（重定向/rm/mv/sed -i 等）直接推断，不依赖
+    // `looks_like_write_operation`（`bash_exec` 的工具名本身不含写意图词）。
+    let mut out = infer_shell_write_keys(task);
     if !looks_like_write_operation(task) {
-        return Vec::new();
+        return out;
     }
-
-    let mut out = Vec::new();
 
     // 单值路径键（写目标常见命名）
     for key in [
@@ -127,6 +129,34 @@ fn infer_write_keys(task: &TaskNode) -> Vec<String> {
         }
     }
 
+    // unified diff 头（--- a/x / +++ b/x 等）与嵌套 path 字段
+    let tool_lower = task.tool_id.to_ascii_lowercase();
+    if tool_lower.contains("patch")
+        || tool_lower.contains("apply")
+        || task.args.get("patch").is_some()
+        || task.args.get("diff").is_some()
+    {
+        for path in extract_patch_write_paths(&task.args) {
+            push_unique(&mut out, &path);
+        }
+    }
+
+    out
+}
+
+/// 从 bash/shell 类任务的 `command`/`cmd` 参数推断写路径（M1.2）。
+fn infer_shell_write_keys(task: &TaskNode) -> Vec<String> {
+    let tool = task.tool_id.to_ascii_lowercase();
+    let name = tool.strip_prefix("builtin:").unwrap_or(&tool);
+    if !matches!(name, "bash_exec" | "bash" | "shell" | "exec" | "sh") {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for path in
+        sisyphus_tools_core::mutation_paths::extract_shell_write_paths_from_value(&task.args)
+    {
+        push_unique(&mut out, &path);
+    }
     out
 }
 
@@ -529,6 +559,55 @@ mod tests {
         assert_eq!(conflicts.len(), 1);
         assert_eq!(conflicts[0].kind, ConflictKind::ReadWrite);
         assert_eq!(conflicts[0].key, "src/lib.rs");
+    }
+
+    #[test]
+    fn infers_write_keys_from_shell_redirection_and_file_commands() {
+        let t = coding_task(
+            "t1",
+            "builtin:bash_exec",
+            json!({"command": "echo hi > src/lib.rs && rm -f src/old.rs"}),
+        );
+        let keys = write_keys_of(&t);
+        assert!(keys.iter().any(|k| k == "src/lib.rs"), "keys={keys:?}");
+        assert!(keys.iter().any(|k| k == "src/old.rs"), "keys={keys:?}");
+    }
+
+    #[test]
+    fn detects_conflict_between_shell_write_and_file_edit() {
+        let shell = coding_task(
+            "t1",
+            "builtin:bash_exec",
+            json!({"command": "echo x > src/lib.rs"}),
+        );
+        let writer = coding_task("t2", "file_edit", json!({"path": "src/lib.rs"}));
+        let conflicts = detect_conflicts(&[&shell, &writer]);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].kind, ConflictKind::WriteWrite);
+        assert_eq!(conflicts[0].key, "src/lib.rs");
+    }
+
+    #[test]
+    fn infers_write_keys_from_unified_diff_headers_in_patch_tool() {
+        let t = coding_task(
+            "t1",
+            "apply_patch",
+            json!({"patch": "--- a/src/old.rs\n+++ b/src/new.rs\n@@ -1 +1 @@\n-a\n+b"}),
+        );
+        let keys = write_keys_of(&t);
+        assert!(keys.iter().any(|k| k == "src/old.rs"), "keys={keys:?}");
+        assert!(keys.iter().any(|k| k == "src/new.rs"), "keys={keys:?}");
+    }
+
+    #[test]
+    fn read_only_shell_command_has_no_inferred_write_keys() {
+        let t = coding_task(
+            "t1",
+            "builtin:bash_exec",
+            json!({"command": "ls -la src && cat src/lib.rs"}),
+        );
+        let keys = write_keys_of(&t);
+        assert!(keys.is_empty(), "read-only shell command: {keys:?}");
     }
 
     #[test]

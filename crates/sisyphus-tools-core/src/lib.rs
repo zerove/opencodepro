@@ -13,6 +13,7 @@ pub type PermissionRules = Vec<(String, Permission)>;
 
 pub mod feedback;
 pub mod hook;
+pub mod mutation_paths;
 pub mod process;
 pub mod wisdom;
 

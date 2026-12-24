@@ -248,7 +248,8 @@ async fn metrics_text(state: &RestApiState) -> String {
 /// SSE 端点健康检查
 ///
 /// 附带重放缓冲指标：`buffered`/`capacity` 反映断线窗口占用，
-/// `latest_id` 是当前最新全局序号（客户端可据此判断断点是否已被淘汰）。
+/// `latest_id` 是当前最新全局序号（高 32 位 boot epoch + 低 32 位进程内序号），
+/// `boot_epoch` 是本进程的 epoch（重启后变化，客户端可据此判断断点是否跨进程）。
 pub async fn sse_health_handler(State(state): State<RestApiState>) -> impl IntoResponse {
     let replay = state.sse_broadcaster.replay();
     (
@@ -260,6 +261,7 @@ pub async fn sse_health_handler(State(state): State<RestApiState>) -> impl IntoR
                 "buffered": replay.len(),
                 "capacity": replay.capacity(),
                 "latest_id": replay.latest_id(),
+                "boot_epoch": replay.boot_epoch(),
             }
         })),
     )
@@ -275,14 +277,16 @@ mod tests {
     #[tokio::test]
     async fn test_sse_health_reports_replay_stats() {
         let state = make_test_state(None).await;
-        state.sse_broadcaster.publish(custom_with_goal("x", "goal-health"));
+        let epoch = state.sse_broadcaster.boot_epoch();
+        let published = state.sse_broadcaster.publish(custom_with_goal("x", "goal-health"));
 
         let resp = sse_health_handler(State(state)).await.into_response();
         assert_eq!(resp.status(), StatusCode::OK);
         let body = axum::body::to_bytes(resp.into_body(), 16384).await.expect("读取响应体");
         let json: serde_json::Value = serde_json::from_slice(&body).expect("JSON 响应");
         assert_eq!(json["replay"]["buffered"], 1);
-        assert_eq!(json["replay"]["latest_id"], 1);
+        assert_eq!(json["replay"]["latest_id"], published.id);
+        assert_eq!(json["replay"]["boot_epoch"], epoch);
         assert!(
             json["replay"]["capacity"].as_u64().unwrap_or(0) > 0,
             "容量应为正数：{json}"

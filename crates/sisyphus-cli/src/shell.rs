@@ -13,6 +13,20 @@ pub async fn exec(
     timeout_ms: u64,
     perms: &CliPermission,
 ) -> Result<crate::tools::BashOutput> {
+    // M2.2 命令内容护栏：灾难性命令即使在审批前也直接拒绝并审计。
+    if let Some(hit) = crate::tools::permissions::detect_dangerous_shell_command(command) {
+        let decision = crate::permission::PermissionDecision {
+            decision: crate::permission::Decision::Deny,
+            source: crate::permission::DecisionSource::Rule(format!("guardrail:{}", hit.pattern)),
+        };
+        perms.record_decision("exec", &decision, "guardrail-denied");
+        anyhow::bail!(
+            "Permission denied: dangerous shell command blocked by guardrail ({}: {})",
+            hit.pattern,
+            hit.reason
+        );
+    }
+
     // 权限检查
     let decision = perms.evaluate("exec");
     match decision.decision {

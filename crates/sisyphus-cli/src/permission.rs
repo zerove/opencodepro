@@ -322,6 +322,35 @@ pub fn require_tool(perms: &CliPermission, tool: &str) -> Result<()> {
     require_tool_with(perms, tool, false)
 }
 
+/// shell 工具命令内容护栏（M2.2）：灾难性命令一律拒绝，优先于工具级
+/// allow 规则与 `--yes`。通过后委托 [`require_tool_with`] 做工具级判定。
+///
+/// 审计口径：命中护栏时记录 `decision=deny`、`source=rule:guardrail:<pattern>`、
+/// `resolved=guardrail-denied`。
+pub fn require_command_with(
+    perms: &CliPermission,
+    tool: &str,
+    command: &str,
+    auto_approve: bool,
+) -> Result<()> {
+    if crate::tools::permissions::is_shell_tool_name(tool) {
+        if let Some(hit) = crate::tools::permissions::detect_dangerous_shell_command(command) {
+            let decision = PermissionDecision {
+                decision: Decision::Deny,
+                source: DecisionSource::Rule(format!("guardrail:{}", hit.pattern)),
+            };
+            perms.record_decision(tool, &decision, "guardrail-denied");
+            anyhow::bail!(
+                "Permission denied: dangerous shell command blocked by guardrail ({}: {}); \
+                 run it manually outside Sisyphus if intended",
+                hit.pattern,
+                hit.reason
+            );
+        }
+    }
+    require_tool_with(perms, tool, auto_approve)
+}
+
 /// 同 [`require_tool`]，但可显式自动放行 `Ask` 判定（`--yes`）。
 ///
 /// 非交互场景（脚本 / CI）没有人工确认的渠道：要么显式 `--yes`，要么 fail-safe
@@ -631,6 +660,42 @@ mod tests {
         let entries = read_audit(&audit, 10).expect("读取审计");
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].resolved, "allowed");
+    }
+
+    #[test]
+    fn require_command_blocks_dangerous_shell_even_when_tool_allowed() {
+        let dir = TempDir::new().expect("tmpdir");
+        let audit = dir.path().join("permissions.jsonl");
+        let perm = rules(&[("exec", "allow")]).with_audit_path(audit.clone());
+
+        let err = require_command_with(&perm, "exec", "rm -rf /", true)
+            .expect_err("危险命令护栏必须优先于 allow 规则与 --yes");
+        assert!(
+            err.to_string().contains("guardrail"),
+            "错误应说明命中护栏: {err}"
+        );
+        let entries = read_audit(&audit, 10).expect("读取审计");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].resolved, "guardrail-denied");
+        assert_eq!(entries[0].source, "rule:guardrail:rm-rf-root");
+        assert_eq!(entries[0].decision, "deny");
+    }
+
+    #[test]
+    fn require_command_allows_normal_shell_and_non_shell_commands() {
+        let dir = TempDir::new().expect("tmpdir");
+        let audit = dir.path().join("permissions.jsonl");
+        let perm = rules(&[("exec", "allow")]).with_audit_path(audit.clone());
+
+        require_command_with(&perm, "exec", "cargo check --all-targets", false)
+            .expect("普通命令应放行");
+        require_command_with(&perm, "exec", "rm -rf /tmp/build", false)
+            .expect("非根目录递归删除不应被误伤");
+        // 非 shell 工具不看命令文本。
+        require_command_with(&perm, "file_write", "rm -rf /", false)
+            .expect("非 shell 工具不做命令内容护栏");
+        let entries = read_audit(&audit, 10).expect("读取审计");
+        assert!(entries.iter().all(|e| e.resolved == "allowed"));
     }
 
     #[test]

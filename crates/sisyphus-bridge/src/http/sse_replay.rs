@@ -18,11 +18,16 @@
 //! 是**发布侧**的全局序号：同一条事件对所有订阅者、以及重连后的补发，
 //! 都必须使用同一个 ID。
 //!
-//! ## 重启语义
-//! 序号在进程内从 1 开始单调递增。服务重启后序号归零：若客户端携带的
-//! `Last-Event-ID` 大于当前最新序号（来自上个进程），历史不可用，连接从
-//! 实时流继续，避免把新事件永久跳过。若客户端携带的是旧版本产生的 UUID，
-//! 解析失败按「未提供」处理（与旧行为一致：只接收实时事件）。
+//! ## 跨进程序号（boot epoch，M1.3 深化）
+//! 事件 ID 是 u64：高 32 位是进程 boot epoch（Unix 秒，进程启动时固化），
+//! 低 32 位是进程内单调序号（从 1 开始）。服务重启后 epoch 通常增大，新进程
+//! 事件的 ID 严格大于上个进程的事件 ID —— 客户端携带上个进程的
+//! `Last-Event-ID` 重连时，新进程缓冲中的事件都在游标之后，可继续续传。
+//!
+//! 若进程在同一秒内重启（epoch 相同，旧游标可能大于当前最新 ID）或时钟回拨
+//! 产生未来游标，沿用保守语义：跳过重放、从实时流继续，避免把新事件永久跳过。
+//! 若客户端携带的是旧版本产生的 UUID，解析失败按「未提供」处理（与旧行为
+//! 一致：只接收实时事件）。低 32 位序号耗尽后进位到高位仍保持全局单调唯一。
 
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -31,6 +36,38 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
 
 use crate::http::sse_handlers::SseEvent;
+
+/// boot epoch 在 u64 ID 中的位移（高 32 位）。
+pub const SSE_BOOT_EPOCH_SHIFT: u32 = 32;
+
+/// 进程内序号的位掩码（低 32 位）。
+pub const SSE_SEQUENCE_MASK: u64 = 0xFFFF_FFFF;
+
+/// 当前进程的 boot epoch（Unix 秒，截断为 u32；2106 年前有效）。
+pub fn current_boot_epoch() -> u32 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    u32::try_from(secs).unwrap_or(u32::MAX)
+}
+
+/// 把 boot epoch 与进程内序号组合成全局事件 ID。
+pub fn compose_sse_id(boot_epoch: u32, sequence: u64) -> u64 {
+    (u64::from(boot_epoch) << SSE_BOOT_EPOCH_SHIFT) | (sequence & SSE_SEQUENCE_MASK)
+}
+
+/// 从全局事件 ID 提取 boot epoch（高 32 位）。
+#[cfg(test)]
+pub fn sse_id_boot_epoch(id: u64) -> u32 {
+    u32::try_from(id >> SSE_BOOT_EPOCH_SHIFT).unwrap_or(u32::MAX)
+}
+
+/// 从全局事件 ID 提取进程内序号（低 32 位）。
+#[cfg(test)]
+pub fn sse_id_sequence(id: u64) -> u64 {
+    id & SSE_SEQUENCE_MASK
+}
 
 /// 默认重放缓冲容量（条）。
 ///
@@ -45,7 +82,7 @@ pub const SSE_REPLAY_CAPACITY: usize = 256;
 /// 无需逐个改写成 `.event`；需要所有权时用 [`PublishedSseEvent::into_event`]。
 #[derive(Debug, Clone)]
 pub struct PublishedSseEvent {
-    /// 发布侧全局单调 ID（从 1 开始，只在当前进程内有效）。
+    /// 发布侧全局单调 ID：高 32 位 boot epoch + 低 32 位进程内序号。
     pub id: u64,
     /// 原始 SSE 事件（类型、payload、维度均未改动）。
     pub event: SseEvent,
@@ -90,19 +127,34 @@ struct ReplayInner {
 #[derive(Debug)]
 pub struct SseReplayBuffer {
     capacity: usize,
+    boot_epoch: u32,
     inner: Mutex<ReplayInner>,
 }
 
 impl SseReplayBuffer {
     /// 创建容量为 `capacity` 的缓冲（至少保留 1 条，`0` 归一化为 `1`）。
+    ///
+    /// boot epoch 取当前 Unix 秒；测试或需要固定 epoch 时用
+    /// [`SseReplayBuffer::with_boot_epoch`]。
     pub fn new(capacity: usize) -> Self {
+        Self::with_boot_epoch(capacity, current_boot_epoch())
+    }
+
+    /// 用指定的 boot epoch 创建缓冲（跨重启续传测试/固定 ID 空间）。
+    pub fn with_boot_epoch(capacity: usize, boot_epoch: u32) -> Self {
         Self {
             capacity: capacity.max(1),
+            boot_epoch,
             inner: Mutex::new(ReplayInner {
-                next_id: 1,
+                next_id: compose_sse_id(boot_epoch, 1),
                 entries: VecDeque::new(),
             }),
         }
+    }
+
+    /// 当前缓冲的 boot epoch（ID 高 32 位）。
+    pub fn boot_epoch(&self) -> u32 {
+        self.boot_epoch
     }
 
     /// 锁中毒（持锁线程 panic）不是数据损坏：内部只是「序号 + 队列」，
@@ -142,7 +194,9 @@ impl SseReplayBuffer {
 
     /// 当前最新序号（从未发布过事件时为 0）。
     pub fn latest_id(&self) -> u64 {
-        self.lock().next_id.saturating_sub(1)
+        // 容量至少为 1，发布过事件后 entries 必非空；未发布过事件时为 0
+        // （保持既有 API 约定，也避免把 epoch 基数误报为「已发布」）。
+        self.lock().entries.back().map(|entry| entry.id).unwrap_or(0)
     }
 
     /// 缓冲内事件条数。
@@ -184,6 +238,27 @@ impl SsePublisher {
     pub fn new(channel_capacity: usize, replay_capacity: usize) -> Self {
         let (tx, _rx) = broadcast::channel(channel_capacity.max(1));
         Self::with_parts(tx, Arc::new(SseReplayBuffer::new(replay_capacity)))
+    }
+
+    /// 用指定的 boot epoch 创建发布器（保留 ID 空间/跨重启测试）。
+    pub fn with_boot_epoch(
+        channel_capacity: usize,
+        replay_capacity: usize,
+        boot_epoch: u32,
+    ) -> Self {
+        let (tx, _rx) = broadcast::channel(channel_capacity.max(1));
+        Self::with_parts(
+            tx,
+            Arc::new(SseReplayBuffer::with_boot_epoch(
+                replay_capacity,
+                boot_epoch,
+            )),
+        )
+    }
+
+    /// 当前发布器的 boot epoch（ID 高 32 位）。
+    pub fn boot_epoch(&self) -> u32 {
+        self.replay.boot_epoch()
     }
 
     /// 用已有的通道/缓冲组装（测试或需要共享 buffer 时使用）。
@@ -237,6 +312,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// 固定测试 epoch（避免依赖当前 Unix 秒，断言可重复）。
+    const TEST_EPOCH: u32 = 7;
+
     fn custom(event_type: &str) -> SseEvent {
         SseEvent::Custom {
             event_type: event_type.to_string(),
@@ -245,64 +323,118 @@ mod tests {
         }
     }
 
+    fn test_buffer(capacity: usize) -> SseReplayBuffer {
+        SseReplayBuffer::with_boot_epoch(capacity, TEST_EPOCH)
+    }
+
+    fn test_id(sequence: u64) -> u64 {
+        compose_sse_id(TEST_EPOCH, sequence)
+    }
+
     #[test]
     fn record_assigns_monotonic_ids_starting_at_one() {
-        let buffer = SseReplayBuffer::new(8);
+        let buffer = test_buffer(8);
         assert_eq!(buffer.latest_id(), 0, "未发布时最新 ID 为 0");
-        assert_eq!(buffer.record(custom("a")).id, 1);
-        assert_eq!(buffer.record(custom("b")).id, 2);
-        assert_eq!(buffer.latest_id(), 2);
+        assert_eq!(buffer.record(custom("a")).id, test_id(1));
+        assert_eq!(buffer.record(custom("b")).id, test_id(2));
+        assert_eq!(buffer.latest_id(), test_id(2));
         assert_eq!(buffer.len(), 2);
     }
 
     #[test]
     fn since_returns_only_events_after_the_cursor() {
-        let buffer = SseReplayBuffer::new(8);
+        let buffer = test_buffer(8);
         for name in ["a", "b", "c"] {
             buffer.record(custom(name));
         }
-        let ids: Vec<u64> = buffer.since(Some(1)).iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![2, 3], "严格大于游标，按发布顺序");
-        assert_eq!(buffer.since(Some(3)).len(), 0);
+        let ids: Vec<u64> = buffer.since(Some(test_id(1))).iter().map(|e| e.id).collect();
+        assert_eq!(
+            ids,
+            vec![test_id(2), test_id(3)],
+            "严格大于游标，按发布顺序"
+        );
+        assert_eq!(buffer.since(Some(test_id(3))).len(), 0);
         // 新连接不带断点：不重播历史，避免每个新客户端都收到旧事件
         assert!(buffer.since(None).is_empty());
     }
 
     #[test]
     fn bounded_buffer_evicts_oldest_but_keeps_ids_monotonic() {
-        let buffer = SseReplayBuffer::new(2);
+        let buffer = test_buffer(2);
         for name in ["a", "b", "c"] {
             buffer.record(custom(name));
         }
         assert_eq!(buffer.len(), 2, "容量上限生效");
         assert_eq!(buffer.capacity(), 2);
         let ids: Vec<u64> = buffer.since(Some(0)).iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![2, 3], "淘汰最旧事件，但新事件 ID 继续递增");
+        assert_eq!(
+            ids,
+            vec![test_id(2), test_id(3)],
+            "淘汰最旧事件，但新事件 ID 继续递增"
+        );
     }
 
     #[test]
     fn zero_capacity_still_keeps_latest_event() {
-        let buffer = SseReplayBuffer::new(0);
+        let buffer = test_buffer(0);
         assert_eq!(buffer.capacity(), 1, "容量 0 归一化为 1");
         buffer.record(custom("a"));
         assert_eq!(buffer.len(), 1);
     }
 
+    #[test]
+    fn id_encodes_boot_epoch_in_high_bits_and_sequence_in_low_bits() {
+        assert_eq!(sse_id_boot_epoch(test_id(1)), TEST_EPOCH);
+        assert_eq!(sse_id_sequence(test_id(1)), 1);
+        assert_eq!(sse_id_sequence(test_id(42)), 42);
+        // 后一进程（epoch 更大）的首条事件严格大于前一进程的任意序号
+        assert!(
+            compose_sse_id(TEST_EPOCH + 1, 1) > compose_sse_id(TEST_EPOCH, SSE_SEQUENCE_MASK),
+            "跨进程 ID 必须保持全局递增"
+        );
+        assert!(current_boot_epoch() > 0, "当前 Unix 秒 epoch 应为正数");
+    }
+
+    #[test]
+    fn restart_with_newer_epoch_replays_new_process_events() {
+        // 上一个进程：epoch 7 发布了 3 条，客户端记住 seq=3。
+        let old = test_buffer(8);
+        for name in ["old-1", "old-2", "old-3"] {
+            old.record(custom(name));
+        }
+        let old_cursor = old.record(custom("old-4")).id;
+
+        // 重启后的新进程：epoch 8，发布 2 条。
+        let new = SseReplayBuffer::with_boot_epoch(8, TEST_EPOCH + 1);
+        assert_eq!(new.latest_id(), 0, "新进程未发布前 latest_id 仍为 0");
+        let first = new.record(custom("new-1")).id;
+        let second = new.record(custom("new-2")).id;
+        assert!(first > old_cursor, "新进程首条 ID 必须大于旧进程游标");
+        assert!(second > first);
+
+        // 旧游标在新进程缓冲中重放：两条新事件都在游标之后（跨重启续传）。
+        let replayed = new.since(Some(old_cursor));
+        assert_eq!(replayed.len(), 2, "重启后携带旧进程游标应能补发新进程事件");
+        assert_eq!(replayed[0].id, first);
+        assert_eq!(replayed[1].id, second);
+    }
+
     #[tokio::test]
     async fn publish_records_and_broadcasts_the_same_id() {
-        let publisher = SsePublisher::new(16, 16);
+        let publisher = SsePublisher::with_boot_epoch(16, 16, TEST_EPOCH);
         let mut rx = publisher.subscribe();
 
         let outcome = publisher.publish(custom("x"));
-        assert_eq!(outcome.id, 1);
+        assert_eq!(outcome.id, test_id(1));
         assert_eq!(outcome.receivers, 1);
 
         let got = rx.recv().await.expect("订阅者应收到事件");
-        assert_eq!(got.id, 1, "广播侧必须携带与重放缓冲一致的 ID");
+        assert_eq!(got.id, test_id(1), "广播侧必须携带与重放缓冲一致的 ID");
         assert_eq!(got.event_type(), "x");
         let replayed = publisher.replay_since(Some(0));
         assert_eq!(replayed.len(), 1);
         assert_eq!(replayed[0].id, got.id);
+        assert_eq!(publisher.boot_epoch(), TEST_EPOCH);
     }
 
     #[tokio::test]

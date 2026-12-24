@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "kind": "parallel-coding-eval-aggregate",
+  "collected_at": "2026-12-24T01:54:44Z",
+  "commit": "426222617457c684fa78bcd06d3aff0eb5b451ea",
+  "git_dirty_files": 47,
+  "scenarios": [
+    {
+      "id": "S1",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 1802
+    },
+    {
+      "id": "S2",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 530
+    },
+    {
+      "id": "S3",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 586
+    },
+    {
+      "id": "S4",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 2374
+    },
+    {
+      "id": "S5",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 2988
+    },
+    {
+      "id": "M1.3",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 7882
+    },
+    {
+      "id": "M2.1",
+      "status": "PASS",
+      "exit_code": 0,
+      "duration_ms": 3560
+    }
+  ],
+  "summary": {
+    "total": 7,
+    "passed": 7,
+    "failed": 0,
+    "pass_rate": 1.0,
+    "duration_ms": 19746
+  }
+}

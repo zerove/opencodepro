@@ -3,11 +3,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// Parse an LLM decomposition response into a validated `TeamPlan`.
-pub(crate) fn parse_decomposition_response(
+/// 解析 LLM 返回的任务列表 JSON（分解响应或 M2.1 补救任务响应）。
+///
+/// `allow_empty` 为 `true` 时，空 `tasks` 返回 `Ok(None)`（补救场景下
+/// "没有可执行的补救任务" 是合法结论）；为 `false` 时空列表报错（目标分解
+/// 必须产出至少一个任务）。
+fn parse_plan_response(
     json_str: &str,
     goal_id: &str,
-) -> Result<TeamPlan, String> {
+    allow_empty: bool,
+) -> Result<Option<TeamPlan>, String> {
     #[derive(Deserialize)]
     struct RawTask {
         #[serde(default)]
@@ -20,6 +25,10 @@ pub(crate) fn parse_decomposition_response(
         args: Option<Value>,
         #[serde(default)]
         depends_on: Vec<String>,
+        #[serde(default)]
+        read_keys: Vec<String>,
+        #[serde(default)]
+        write_keys: Vec<String>,
     }
 
     #[derive(Deserialize)]
@@ -32,6 +41,9 @@ pub(crate) fn parse_decomposition_response(
         .map_err(|e| format!("Failed to parse LLM decomposition response as JSON: {e}"))?;
 
     if raw.tasks.is_empty() {
+        if allow_empty {
+            return Ok(None);
+        }
         return Err("LLM returned empty task list".to_string());
     }
 
@@ -62,8 +74,8 @@ pub(crate) fn parse_decomposition_response(
             tool_id: rt.tool_id,
             args: rt.args.unwrap_or(Value::Object(serde_json::Map::new())),
             depends_on: rt.depends_on,
-            read_keys: Vec::new(),
-            write_keys: Vec::new(),
+            read_keys: rt.read_keys,
+            write_keys: rt.write_keys,
         });
     }
 
@@ -71,10 +83,27 @@ pub(crate) fn parse_decomposition_response(
         return Err(format!("Circular dependency detected: {cycle}"));
     }
 
-    Ok(TeamPlan {
+    Ok(Some(TeamPlan {
         goal_id: goal_id.to_string(),
         tasks,
-    })
+    }))
+}
+
+/// Parse an LLM decomposition response into a validated `TeamPlan`.
+pub(crate) fn parse_decomposition_response(
+    json_str: &str,
+    goal_id: &str,
+) -> Result<TeamPlan, String> {
+    parse_plan_response(json_str, goal_id, false)?
+        .ok_or_else(|| "LLM returned empty task list".to_string())
+}
+
+/// 解析 M2.1 LLM 补救/诊断响应：空 `tasks` 视为「无补救任务」（返回 `Ok(None)`）。
+pub(crate) fn parse_remediation_response(
+    json_str: &str,
+    goal_id: &str,
+) -> Result<Option<TeamPlan>, String> {
+    parse_plan_response(json_str, goal_id, true)
 }
 
 /// Detect a cycle in the task dependency graph.
@@ -316,5 +345,51 @@ mod tests {
     fn test_detect_cycle_no_refs() {
         let tasks: Vec<TaskNode> = vec![];
         assert!(detect_cycle(&tasks).is_ok());
+    }
+
+    #[test]
+    fn test_parse_preserves_optional_read_write_keys() {
+        let json = r#"{
+            "tasks": [{
+                "id": "fix",
+                "agent": "mock",
+                "tool_id": "mock/fix",
+                "args": {},
+                "depends_on": [],
+                "read_keys": ["src/lib.rs"],
+                "write_keys": ["src/lib.rs"]
+            }]
+        }"#;
+        let plan = parse_decomposition_response(json, "g1").unwrap();
+        assert_eq!(plan.tasks[0].read_keys, vec!["src/lib.rs".to_string()]);
+        assert_eq!(plan.tasks[0].write_keys, vec!["src/lib.rs".to_string()]);
+    }
+
+    #[test]
+    fn test_parse_remediation_allows_empty_tasks() {
+        assert!(
+            parse_remediation_response(r#"{"diagnosis":"no fix needed","tasks":[]}"#, "g1")
+                .expect("空 tasks 合法")
+                .is_none(),
+            "补救响应空任务列表应视为没有补救任务"
+        );
+        let plan = parse_remediation_response(
+            r#"{"tasks":[{"id":"fix","agent":"mock","tool_id":"mock/fix","args":{},"depends_on":[]}]}"#,
+            "g1",
+        )
+        .expect("解析应成功")
+        .expect("应有补救任务");
+        assert_eq!(plan.tasks.len(), 1);
+        assert_eq!(plan.tasks[0].id, "fix");
+    }
+
+    #[test]
+    fn test_parse_remediation_rejects_cycles() {
+        let json = r#"{"tasks":[
+            {"id":"a","agent":"x","tool_id":"t","args":{},"depends_on":["b"]},
+            {"id":"b","agent":"x","tool_id":"t","args":{},"depends_on":["a"]}
+        ]}"#;
+        let err = parse_remediation_response(json, "g1").expect_err("环应被拒绝");
+        assert!(err.contains("Circular"), "err={err}");
     }
 }

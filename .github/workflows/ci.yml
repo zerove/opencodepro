@@ -291,6 +291,31 @@ jobs:
           path: docs/benchmarks/evals-ci/
           retention-days: 30
 
+  # ── M2.4: 并行编码场景确定性评测（聚合指标）─────────────────────
+  # S1-S5/M1.3/M2.1 确定性测试（mock/本地，不依赖外部 LLM）；结果与耗时
+  # 聚合写入 JSON 并作为 artifact 归档。
+  parallel-coding-evals:
+    timeout-minutes: 30
+    name: Parallel Coding Evals
+    runs-on: ubuntu-latest
+    needs: fmt
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-protoc
+      - name: Run parallel coding scenario evals
+        run: |
+          mkdir -p docs/benchmarks/parallel-coding/evals-ci
+          OUT="docs/benchmarks/parallel-coding/evals-ci/$(date -u +%Y-%m-%d)-$(git rev-parse --short HEAD).json"
+          PARALLEL_CODING_EVAL_JSON_OUT="$OUT" ./evals/parallel_coding_scenarios_eval.sh all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parallel-coding-evals-report
+          path: docs/benchmarks/parallel-coding/evals-ci/
+          retention-days: 30
+
   lint-sandbox:
     timeout-minutes: 25
     name: Lint Sandbox

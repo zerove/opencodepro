@@ -140,6 +140,8 @@ pub(crate) async fn execute_goal_handler(
 /// - `impact_retry_rounds > 0` 时启用工作区影响自动定向重跑（M1.2）；
 /// - `recovery_retry_rounds > 0` 时启用按失败根因的自动定向重跑（M2.1，优先于
 ///   `impact_retry_rounds`）；
+/// - `llm_remediation_rounds > 0` 时启用 LLM 驱动诊断 → 补救任务 → 定向重试闭环
+///   （M2.1，优先于 `recovery_retry_rounds` / `impact_retry_rounds`）；
 /// - 返回最终 `TeamReport` 与订阅维度建议。
 #[instrument(
     name = "http.team_execute",
@@ -198,6 +200,7 @@ pub(crate) async fn team_execute_handler(
 
     let impact_retry_rounds = req.impact_retry_rounds.unwrap_or(0);
     let recovery_retry_rounds = req.recovery_retry_rounds.unwrap_or(0);
+    let llm_remediation_rounds = req.llm_remediation_rounds.unwrap_or(0);
     // 与 CLI 口径对齐：显式策略非法返回 400；缺省在启用工作区影响重跑时取
     // FailAffectedPending（否则重跑没有可重试的影响类失败），其余取 RecordAffected。
     let impact_policy = match req.impact_policy.as_deref() {
@@ -234,7 +237,16 @@ pub(crate) async fn team_execute_handler(
     // 成功后的路径记录进本次请求自己的 TeamContext；共享 orchestrator 不被修改，
     // 并发请求各自绑定自己的上下文，互不串扰。
     let orchestrator = state.bridge.team_orchestrator.with_file_mutation_context(context.clone());
-    let result = if recovery_retry_rounds > 0 {
+    let result = if llm_remediation_rounds > 0 {
+        orchestrator
+            .execute_plan_with_llm_remediation(
+                req.plan,
+                Some(event_tx),
+                context,
+                llm_remediation_rounds,
+            )
+            .await
+    } else if recovery_retry_rounds > 0 {
         orchestrator
             .execute_plan_with_recovery_retry(
                 req.plan,

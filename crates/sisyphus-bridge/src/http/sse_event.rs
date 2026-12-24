@@ -392,6 +392,19 @@ impl SseEvent {
                     json!({ "goal_id": goal, "round": round, "task_ids": task_ids }),
                 )
             },
+            sisyphus_tools_agent::team::TeamEvent::LlmRemediation {
+                round,
+                failed_task_ids,
+                remediation_task_count,
+            } => Self::custom(
+                "team_llm_remediation".into(),
+                json!({
+                    "goal_id": goal,
+                    "round": round,
+                    "failed_task_ids": failed_task_ids,
+                    "remediation_task_count": remediation_task_count,
+                }),
+            ),
             sisyphus_tools_agent::team::TeamEvent::Synthesizing { completed, failed } => {
                 Self::team_synthesizing(goal, *completed, *failed)
             },

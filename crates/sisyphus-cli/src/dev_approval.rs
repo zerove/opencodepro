@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use crate::permission::{CliPermission, Decision};
+use crate::permission::{CliPermission, Decision, PermissionDecision};
 
 /// CLI 侧 dev 审批器。
 pub struct CliDevApprover {
@@ -54,13 +54,19 @@ impl CliDevApprover {
         &self.perms
     }
 
+    /// 从动作 JSON 提取 shell 命令文本（兼容顶层与 `params` 嵌套）。
+    fn command_of(action: &serde_json::Value) -> Option<String> {
+        let top = action.get("command").or_else(|| action.get("cmd")).and_then(|v| v.as_str());
+        let nested = action
+            .get("params")
+            .and_then(|p| p.get("command").or_else(|| p.get("cmd")))
+            .and_then(|v| v.as_str());
+        top.or(nested).map(str::to_string)
+    }
+
     /// 一步动作的可读描述（用于提示与审计）。
     fn detail_of(action: &serde_json::Value) -> String {
-        let raw = action
-            .get("command")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| action.to_string());
+        let raw = Self::command_of(action).unwrap_or_else(|| action.to_string());
         if raw.chars().count() > 300 {
             let truncated: String = raw.chars().take(300).collect();
             format!("{truncated}…")
@@ -73,6 +79,28 @@ impl CliDevApprover {
 #[async_trait::async_trait]
 impl crate::tools::developer::DevApprover for CliDevApprover {
     async fn approve(&self, tool_id: &str, action: &serde_json::Value) -> Result<bool, String> {
+        // M2.2 命令内容护栏：灾难性 shell 命令即使 allow 规则 / --yes 也拒绝。
+        if let Some(command) = Self::command_of(action) {
+            if crate::tools::permissions::is_shell_tool_name(tool_id) {
+                if let Some(hit) =
+                    crate::tools::permissions::detect_dangerous_shell_command(&command)
+                {
+                    let decision = PermissionDecision {
+                        decision: crate::permission::Decision::Deny,
+                        source: crate::permission::DecisionSource::Rule(format!(
+                            "guardrail:{}",
+                            hit.pattern
+                        )),
+                    };
+                    self.perms.record_decision(tool_id, &decision, "guardrail-denied");
+                    eprintln!(
+                        "🚫 已拒绝（危险命令护栏 {}: {}）：{tool_id}",
+                        hit.pattern, hit.reason
+                    );
+                    return Ok(false);
+                }
+            }
+        }
         let decision = self.perms.evaluate(tool_id);
         match decision.decision {
             Decision::Allow => {
@@ -231,6 +259,47 @@ mod tests {
         assert!(allowed, "allow 规则应直接放行");
         let content = std::fs::read_to_string(&audit).expect("审计文件");
         assert!(content.contains("allowed"), "审计应记录放行: {content}");
+    }
+
+    #[tokio::test]
+    async fn dangerous_shell_command_blocked_even_with_allow_rule_and_auto_approve() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audit = dir.path().join("audit.jsonl");
+        let perms = Arc::new(perms_with(&[("builtin:bash_exec", "allow")], audit.clone()));
+        let approver = CliDevApprover::new(perms, true, false);
+
+        let allowed = approver
+            .approve("builtin:bash_exec", &action_with_command("rm -rf /"))
+            .await
+            .expect("审批不应出错");
+
+        assert!(!allowed, "危险命令护栏必须优先于 allow 规则与 --yes");
+        let content = std::fs::read_to_string(&audit).expect("审计文件");
+        assert!(
+            content.contains("guardrail-denied"),
+            "审计应记录护栏拒绝: {content}"
+        );
+        assert!(
+            content.contains("guardrail:rm-rf-root"),
+            "审计应记录命中的模式: {content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn allow_rule_still_passes_safe_shell_command() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let audit = dir.path().join("audit.jsonl");
+        let perms = Arc::new(perms_with(&[("builtin:bash_exec", "allow")], audit.clone()));
+        let approver = CliDevApprover::new(perms, false, false);
+
+        let allowed = approver
+            .approve(
+                "builtin:bash_exec",
+                &action_with_command("rm -rf /tmp/build"),
+            )
+            .await
+            .expect("审批不应出错");
+        assert!(allowed, "普通命令不应被护栏误伤");
     }
 
     #[test]

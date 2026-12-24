@@ -59,10 +59,11 @@ fn normalize_dimension(raw: Option<&String>) -> Option<String> {
 
 /// 解析断线重连游标：`Last-Event-ID` header 优先于 `?last_event_id=`。
 ///
-/// 只接受发布侧分配的数字序号：
+/// 只接受发布侧分配的 u64 序号（高 32 位 boot epoch + 低 32 位进程内序号）：
 /// - 旧版本客户端可能回传随机 UUID —— 解析失败按「未声明断点」处理，
 ///   连接从实时流开始（与旧行为一致，不会 400）；
-/// - `0` 是合法游标（表示「补发缓冲内全部事件」），有效序号从 1 开始。
+/// - `0` 是合法游标（表示「补发缓冲内全部事件」），有效序号从 1 开始；
+/// - 上一个进程的游标（epoch 更小）天然小于新进程全部事件 ID，可续传。
 fn resolve_last_event_id(headers: &HeaderMap, query: Option<&String>) -> Option<u64> {
     let raw = headers
         .get("last-event-id")
@@ -173,8 +174,10 @@ pub async fn sse_handler(
     // 断线重连游标：先订阅、后取重放快照。两者之间的窗口会同时出现在
     // 重放列表与实时流里，由流内的 replayed_through 游标去重。
     let requested_last_id = resolve_last_event_id(&headers, query.last_event_id.as_ref());
-    // 服务重启后序号归零：客户端携带的 ID 若大于当前最新 ID，说明它来自
-    // 上一个进程，历史不可用 —— 退回实时流而不是永久跳过新事件。
+    // ID = (boot epoch << 32) | 进程内序号：服务重启后 epoch 增大，旧进程游标
+    // 必然小于新进程事件 ID，因此跨重启仍可续传。只有游标大于当前最新 ID
+    // （同一秒内重启且序号更大，或未来 ID/时钟回拨）才回退实时流，避免把
+    // 新事件永久跳过。
     let resume_from =
         requested_last_id.filter(|last_id| *last_id <= state.sse_broadcaster.latest_id());
     let replayed = state.sse_broadcaster.replay_since(resume_from);
@@ -928,6 +931,11 @@ mod tests {
         })
     }
 
+    /// 当前 publisher 的 ID 基数（boot epoch 左移 32 位）；事件序号从 1 开始。
+    fn id_base(state: &RestApiState) -> u64 {
+        u64::from(state.sse_broadcaster.boot_epoch()) << 32
+    }
+
     /// 从响应体读取至少 `want_data` 个 `data:` 帧（超过 2 秒视为失败）。
     async fn read_sse_body(body: axum::body::Body, want_data: usize) -> String {
         use futures_util::StreamExt;
@@ -949,28 +957,33 @@ mod tests {
     #[tokio::test]
     async fn test_replay_sends_events_after_last_event_id() {
         let state = make_test_state(None).await;
+        let base = id_base(&state);
         // 无订阅者时发布：事件仍写入重放缓冲，供后续重连补发。
         let ids: Vec<u64> = ["e0", "e1", "e2"]
             .into_iter()
             .map(|name| state.sse_broadcaster.publish(custom_with_goal(name, "goal-replay")).id)
             .collect();
-        assert_eq!(ids, vec![1, 2, 3], "发布侧序号从 1 单调递增");
+        assert_eq!(
+            ids,
+            vec![base + 1, base + 2, base + 3],
+            "发布侧序号在 boot epoch 基数上从 1 单调递增"
+        );
 
         let resp = sse_handler(
             State(state.clone()),
             HeaderMap::new(),
-            replay_query(Some("1"), None),
+            replay_query(Some(&(base + 1).to_string()), None),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
 
         let body = read_sse_body(resp.into_body(), 2).await;
         assert!(
-            body.contains("id: 2"),
+            body.contains(&format!("id: {}", base + 2)),
             "游标之后的事件必须补发，实际帧：{body}"
         );
         assert!(
-            body.contains("id: 3"),
+            body.contains(&format!("id: {}", base + 3)),
             "游标之后的事件必须补发，实际帧：{body}"
         );
         assert!(
@@ -978,7 +991,7 @@ mod tests {
             "补发的事件内容必须保留，实际帧：{body}"
         );
         assert!(
-            !body.contains("id: 1"),
+            !body.contains(&format!("id: {}", base + 1)),
             "游标本身（及更早事件）不得重发，实际帧：{body}"
         );
     }
@@ -987,27 +1000,31 @@ mod tests {
     #[tokio::test]
     async fn test_replay_prefers_header_over_query() {
         let state = make_test_state(None).await;
+        let base = id_base(&state);
         for name in ["e0", "e1", "e2"] {
             state.sse_broadcaster.publish(custom_with_goal(name, "goal-h"));
         }
 
         let mut headers = HeaderMap::new();
-        headers.insert("last-event-id", "2".parse().expect("header value"));
+        headers.insert(
+            "last-event-id",
+            (base + 2).to_string().parse().expect("header value"),
+        );
 
         let resp = sse_handler(State(state), headers, replay_query(Some("0"), None)).await;
         assert_eq!(resp.status(), StatusCode::OK);
 
         let body = read_sse_body(resp.into_body(), 1).await;
         assert!(
-            body.contains("id: 3"),
+            body.contains(&format!("id: {}", base + 3)),
             "header 游标之后的 3 号事件必须补发，实际帧：{body}"
         );
         assert!(
-            !body.contains("id: 2"),
+            !body.contains(&format!("id: {}", base + 2)),
             "query 不应覆盖 header，实际帧：{body}"
         );
         assert!(
-            !body.contains("id: 1"),
+            !body.contains(&format!("id: {}", base + 1)),
             "query 不应覆盖 header，实际帧：{body}"
         );
     }
@@ -1016,6 +1033,7 @@ mod tests {
     #[tokio::test]
     async fn test_no_cursor_replays_nothing_but_live_events_arrive() {
         let state = make_test_state(None).await;
+        let base = id_base(&state);
         state.sse_broadcaster.publish(custom_with_goal("old", "goal-live"));
 
         let resp = sse_handler(
@@ -1031,7 +1049,7 @@ mod tests {
 
         let body = read_sse_body(resp.into_body(), 1).await;
         assert!(
-            body.contains("id: 2"),
+            body.contains(&format!("id: {}", base + 2)),
             "实时事件应带发布序号，实际帧：{body}"
         );
         assert!(
@@ -1070,28 +1088,60 @@ mod tests {
         );
     }
 
-    /// 服务重启后客户端游标大于当前最新 ID：历史不可用，退回实时流，
-    /// 不能因为「id <= 游标」把新进程的事件全部跳过。
+    /// M1.3 跨进程续传：携带上一个进程（epoch 更小）的游标时，新进程缓冲
+    /// 中的事件都在游标之后，必须被补发而不是被当作过期游标跳过。
+    #[tokio::test]
+    async fn test_previous_process_cursor_replays_new_process_events() {
+        let state = make_test_state(None).await;
+        let epoch = state.sse_broadcaster.boot_epoch();
+        assert!(epoch > 0, "系统时钟应给出正的 boot epoch");
+        let previous_process_cursor = (u64::from(epoch - 1) << 32) | 42;
+
+        state.sse_broadcaster.publish(custom_with_goal("fresh-1", "goal-epoch"));
+        state.sse_broadcaster.publish(custom_with_goal("fresh-2", "goal-epoch"));
+
+        let resp = sse_handler(
+            State(state),
+            HeaderMap::new(),
+            replay_query(Some(&previous_process_cursor.to_string()), None),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = read_sse_body(resp.into_body(), 2).await;
+        assert!(
+            body.contains("\"fresh-1\"") && body.contains("\"fresh-2\""),
+            "旧进程游标应能补发新进程事件，实际帧：{body}"
+        );
+    }
+
+    /// 客户端游标大于当前最新 ID（同一秒内重启的旧序号/未来 ID/时钟回拨）：
+    /// 历史不可用，退回实时流，不能因为「id <= 游标」把新进程的事件全部跳过。
     #[tokio::test]
     async fn test_stale_cursor_falls_back_to_live_stream() {
         let state = make_test_state(None).await;
+        let base = id_base(&state);
         state.sse_broadcaster.publish(custom_with_goal("before", "goal-restart"));
 
+        let future_cursor = base + 99;
         let resp = sse_handler(
             State(state.clone()),
             HeaderMap::new(),
-            replay_query(Some("99"), None),
+            replay_query(Some(&future_cursor.to_string()), None),
         )
         .await;
         assert_eq!(resp.status(), StatusCode::OK);
 
-        // 重启语义下新事件的序号仍会从低位继续；必须送达而不是被游标吞掉。
+        // 游标来自未来：退回实时流，后续事件必须送达而不是被游标吞掉。
         state.sse_broadcaster.publish(custom_with_goal("after", "goal-restart"));
 
         let body = read_sse_body(resp.into_body(), 1).await;
         assert!(
             body.contains("\"after\""),
-            "重启后必须退回实时流，实际帧：{body}"
+            "游标大于最新 ID 时必须退回实时流，实际帧：{body}"
+        );
+        assert!(
+            !body.contains("\"before\""),
+            "过期游标不得补发历史，实际帧：{body}"
         );
     }
 
@@ -1102,6 +1152,7 @@ mod tests {
         use tower::ServiceExt as _;
 
         let state = make_test_state(None).await;
+        let base = id_base(&state);
         state.sse_broadcaster.publish(custom_with_goal("first", "goal-route"));
         state.sse_broadcaster.publish(custom_with_goal("second", "goal-route"));
 
@@ -1109,7 +1160,7 @@ mod tests {
             .oneshot(
                 axum::http::Request::builder()
                     .uri("/api/events?heartbeat=0")
-                    .header("last-event-id", "1")
+                    .header("last-event-id", (base + 1).to_string())
                     .body(axum::body::Body::empty())
                     .expect("构造请求"),
             )
@@ -1119,7 +1170,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = read_sse_body(response.into_body(), 1).await;
         assert!(
-            body.contains("id: 2"),
+            body.contains(&format!("id: {}", base + 2)),
             "路由层必须转发 header 触发重放，实际帧：{body}"
         );
         assert!(
@@ -1127,7 +1178,7 @@ mod tests {
             "应补发游标之后的事件，实际帧：{body}"
         );
         assert!(
-            !body.contains("id: 1"),
+            !body.contains(&format!("id: {}", base + 1)),
             "游标之前的事件不得重发，实际帧：{body}"
         );
     }

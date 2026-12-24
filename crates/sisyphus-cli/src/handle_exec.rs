@@ -10,8 +10,8 @@ pub async fn handle_exec(
     yes: bool,
     cli_perms: &sisyphus_cli::permission::CliPermission,
 ) -> Result<()> {
-    // 权限检查（与自定义命令共用同一套审批与审计口径）
-    sisyphus_cli::permission::require_tool_with(cli_perms, "exec", yes)?;
+    // 权限检查（与自定义命令共用同一套审批与审计口径；含危险命令护栏）
+    sisyphus_cli::permission::require_command_with(cli_perms, "exec", command, yes)?;
     let dir_ref = dir.as_deref();
     let output = sisyphus_cli::tools::bash::execute(command, dir_ref, 30000).await?;
     if !output.stdout.is_empty() {

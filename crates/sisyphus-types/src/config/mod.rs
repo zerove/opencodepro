@@ -69,6 +69,10 @@ pub struct Config {
     #[serde(default)]
     pub dev: DevConfig,
 
+    /// Parallel team run defaults (`sisyphus team run`, M3.2).
+    #[serde(default)]
+    pub team: TeamRunConfig,
+
     /// 工具轨显式放行的危险工具（默认拒绝）。
     ///
     /// 空列表（默认）时，`bash_exec` 等危险工具在工具执行轨被拒绝；
@@ -157,6 +161,7 @@ impl Default for Config {
             cluster: ClusterConfig::default(),
             jwt: JwtConfig::default(),
             dev: DevConfig::default(),
+            team: TeamRunConfig::default(),
             tool_allow_dangerous: Vec::new(),
             auth_token: String::new(),
             bridge_address: default_bridge_address(),
@@ -394,6 +399,32 @@ impl Config {
         // dev
         if let Some(v) = env_string("SISYPHUS_DEV_VERIFY_CMD") {
             self.dev.verify_cmd = v.trim().to_string();
+        }
+        // team（M3.2：SISYPHUS_TEAM_* 收敛到 Config.team）
+        if let Some(v) = env_string("SISYPHUS_TEAM_CHECKPOINT_OUT") {
+            self.team.checkpoint_out = v.trim().to_string();
+        }
+        if let Some(v) = env_string("SISYPHUS_TEAM_IMPACT_POLICY") {
+            self.team.impact_policy = v.trim().to_string();
+        }
+        if let Some(v) = env_usize("SISYPHUS_TEAM_INTERRUPT_AFTER_BATCHES") {
+            self.team.interrupt_after_batches = v;
+        }
+        if let Some(v) = env_usize("SISYPHUS_TEAM_IMPACT_RETRY_ROUNDS") {
+            self.team.impact_retry_rounds = v;
+        }
+        if let Some(v) = env_string("SISYPHUS_TEAM_VERIFY_FIX_CMD") {
+            self.team.verify_fix_cmd = v.trim().to_string();
+        }
+        if let Some(v) = env_bool("SISYPHUS_TEAM_VERIFY_RETRY") {
+            self.team.verify_retry = v;
+        }
+        if let Some(v) = env_usize("SISYPHUS_TEAM_VERIFY_FIX_ROUNDS") {
+            // 保持既有 CLI 语义：0 归一化为默认 1 轮。
+            self.team.verify_fix_rounds = if v == 0 { 1 } else { v };
+        }
+        if let Some(v) = env_usize("SISYPHUS_TEAM_LLM_REMEDIATION_ROUNDS") {
+            self.team.llm_remediation_rounds = v;
         }
         if let Some(v) = env_string("SISYPHUS_TOOL_ALLOW_DANGEROUS") {
             self.tool_allow_dangerous =
@@ -640,6 +671,7 @@ impl Config {
         self.chaos.validate()?;
         self.cluster.validate()?;
         self.dev.validate()?;
+        self.team.validate()?;
         Ok(())
     }
 
@@ -965,6 +997,53 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
             assert_eq!(config.cache.batch_size, 250);
             assert_eq!(config.cache.flush_interval_ms, 500);
         }
+    }
+
+    #[test]
+    fn test_apply_env_overrides_team_run_config() {
+        static PAIRS: [(&str, &str); 8] = [
+            ("SISYPHUS_TEAM_CHECKPOINT_OUT", "  .sisyphus/ckpt.json  "),
+            ("SISYPHUS_TEAM_IMPACT_POLICY", "observe"),
+            ("SISYPHUS_TEAM_INTERRUPT_AFTER_BATCHES", "2"),
+            ("SISYPHUS_TEAM_IMPACT_RETRY_ROUNDS", "3"),
+            ("SISYPHUS_TEAM_VERIFY_FIX_CMD", " cargo fmt --all "),
+            ("SISYPHUS_TEAM_VERIFY_RETRY", "yes"),
+            ("SISYPHUS_TEAM_VERIFY_FIX_ROUNDS", "0"),
+            ("SISYPHUS_TEAM_LLM_REMEDIATION_ROUNDS", "4"),
+        ];
+        let _serial = ENV_LOCK.lock().unwrap();
+        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
+        let mut config = Config::default();
+        config.apply_env_overrides();
+        assert_eq!(config.team.checkpoint_out, ".sisyphus/ckpt.json");
+        assert_eq!(config.team.impact_policy, "observe");
+        assert_eq!(config.team.interrupt_after_batches, 2);
+        assert_eq!(config.team.impact_retry_rounds, 3);
+        assert_eq!(config.team.verify_fix_cmd, "cargo fmt --all");
+        assert!(config.team.verify_retry);
+        assert_eq!(config.team.verify_fix_rounds, 1, "0 归一化为 1 轮");
+        assert_eq!(config.team.llm_remediation_rounds, 4);
+        config.validate().expect("合法 team 配置应通过校验");
+    }
+
+    #[test]
+    fn test_team_config_deserializes_with_defaults_and_validates() {
+        let config: Config = toml::from_str("[team]\nimpact_policy = \"observe\"\n")
+            .expect("partial [team] should deserialize");
+        assert_eq!(config.team.impact_policy, "observe");
+        assert_eq!(config.team.verify_fix_rounds, 1);
+        assert!(!config.team.verify_retry);
+        assert_eq!(config.team.llm_remediation_rounds, 0);
+
+        let mut bad = Config::default();
+        bad.team.impact_policy = "not-a-policy".to_string();
+        assert!(bad.validate().is_err());
+        bad.team.impact_policy = "record_affected".to_string();
+        bad.team.llm_remediation_rounds = 101;
+        assert!(bad.validate().is_err());
+        bad.team.llm_remediation_rounds = 100;
+        bad.validate().expect("上界 100 合法");
     }
 
     #[test]

@@ -196,7 +196,8 @@ pub(super) fn schemas_chunk_1() -> serde_json::Value {
                         "event_tx": {"type": "boolean", "description": "Forward team events to SSE; None/true forwards, false disables"},
                         "impact_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic targeted retry rounds for workspace-impact failures (0 disables)"},
                         "impact_policy": {"type": "string", "enum": ["observe", "record_affected", "fail_affected_pending"], "description": "Workspace-impact policy. Defaults to fail_affected_pending when impact_retry_rounds > 0, otherwise record_affected. Invalid values return 400."},
-                        "recovery_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic root-cause-directed retry rounds (retryable: workspace impact, timeout, transient, unknown; deterministic failures are not retried). Takes precedence over impact_retry_rounds when both > 0. (0 disables)"}
+                        "recovery_retry_rounds": {"type": "integer", "minimum": 0, "description": "Automatic root-cause-directed retry rounds (retryable: workspace impact, timeout, transient, unknown; deterministic failures are not retried). Takes precedence over impact_retry_rounds when both > 0. (0 disables)"},
+                        "llm_remediation_rounds": {"type": "integer", "minimum": 0, "description": "LLM-driven diagnosis -> remediation tasks -> targeted retry rounds (M2.1). Requires a configured planner LLM; safely degrades when no LLM is available or the LLM proposes no tasks. Takes precedence over recovery_retry_rounds and impact_retry_rounds when > 0. (0 disables)"}
                     }
                 },
                 "TeamPlan": {

@@ -642,9 +642,18 @@
 ### 10.6 评测（evals-ci）覆盖度技术债（2026-11）
 - [x] **evals-ci 稳定 case 的 Mock 覆盖率提升**（2026-11-21→22）：MockLlmClient 改为按 prompt 启发式返回 metis actionable/non-actionable、librarian 三段式 synthesis、scribe bun 更新；runner/schema 新增 `not_keyword`/`not_regex`（Rust `regex` 无 lookahead，lib-006 从负向 lookahead 改为 `not_regex`）；`scripts/evals-ci-run.sh` 稳定集纳入 not_*。验证：`./scripts/evals-ci-run.sh` → 7/7 pass（artifact `docs/benchmarks/evals-ci/2026-11-22-72b4ed7.json`，score 1.0，已提交到 git）
 
+## 阶段 11：并行编码代理成熟化（2026-12-24）
+
+- [x] **M1.3 跨进程 SSE 序号**：SSE ID = `(boot_epoch << 32) | sequence`；旧进程游标可补发新进程缓冲内事件、未来游标回退实时流；`/api/events/health` 暴露 `boot_epoch` — 证据：`crates/sisyphus-bridge/src/http/sse_handlers/core.rs::test_previous_process_cursor_replays_new_process_events`
+- [x] **M1.2 patch/shell 事件源**：`mutation_paths` 提取 patch/shell 写路径，冲突推断识别 shell 重定向与 diff 头，scoped executor 与 `BuiltinToolExecutor` 写入注入 `TeamContext` — 证据：`crates/sisyphus-tools-executor/src/executor/mod.rs::test_file_mutation_sink_called_on_write_edit`
+- [x] **M2.1 LLM 定向重规划**：`execute_plan_with_llm_remediation`/`remediate_plan_failures` 与 `TeamEvent::LlmRemediation`（SSE `team_llm_remediation`），Bridge `llm_remediation_rounds`、CLI verify-fix 复验失败后重规划 — 证据：`crates/sisyphus-bridge/src/http/sse_handlers/broadcast.rs::test_llm_remediation_event_maps_to_sse_payload`
+- [x] **M2.2 危险 shell 命令护栏**：工具轨与 CLI 轨统一检测灾难性命令（根目录强删/块设备/`mkfs`/fork bomb/下载管道执行等），独立于 allow 与 `--yes`，审计 `guardrail-denied` — 证据：`crates/sisyphus-tools-system/src/permissions.rs::test_detect_dangerous_shell_command_blocks_catastrophic_commands` + `crates/sisyphus-tools-system/src/permissions.rs::test_require_shell_command_guardrail_is_independent_of_auto_approve`
+- [x] **M2.4 并行编码评测聚合指标**：`evals/parallel_coding_scenarios_eval.sh --json-out` 输出每场景状态/耗时与 `summary.pass_rate`，Make 目标与 CI job 归档实跑结果 — 证据：`make parallel-coding-evals`
+- [x] **M3.2 `SISYPHUS_TEAM_*` 配置收敛**：`Config.team`（`TeamRunConfig`）+ `apply_env_overrides()` + `validate()`；CLI 配置文件存在时环境变量仍按优先级覆盖 — 证据：`crates/sisyphus-types/src/config/mod.rs::test_apply_env_overrides_team_run_config` + `crates/sisyphus-cli/src/main.rs::test_resolver_with_valid_file_applies_env_overrides`
+
 ---
 
-**更新日期**: 2026-11-21
+**更新日期**: 2026-12-24
 **当前重点**: 10.1 勾选门禁已落地（`make todo-audit`）；3 节点 Docker Compose 真实实测已完成（`1c1176f2`）；剩余为 mutation/fuzz 扩展
 **前置条件**:
 - 阶段 9.1 经验同步生产链路已打通并有端到端验证 ✅
