@@ -393,18 +393,6 @@ impl VectorExperienceBank {
         //    主键纳入来源节点与该节点的写入计数：仅用秒级 timestamp 会在
         //    同一秒内的两次写入之间撞主键，导致第二条静默丢失。
         let key = experience_store_id(exp.timestamp, &origin, counter);
-        let t1 = std::time::Instant::now();
-        self.store
-            .record_experience(&exp, &key)
-            .await
-            .map_err(|e| TypesError::ExperienceError(format!("store record failed: {e}")))?;
-        let store_ms = t1.elapsed().as_millis() as u64;
-
-        // 落库已改变摘要可达集合 → 立刻失效（不放在函数末尾，理由见
-        // `invalidate_digest_cache`）。
-        self.invalidate_digest_cache();
-
-        // 3. Store the text embedding in the optimized VectorMemoryStore
         let metadata = serde_json::json!({
             "exp_key": key,
             "success": exp.outcome_success,
@@ -412,18 +400,37 @@ impl VectorExperienceBank {
             "project_id": exp.project_id,
             "modality": "text",
         });
-        let t2 = std::time::Instant::now();
-        self.vector_store
-            .store_embedding(&key, text_embedding, metadata)
-            .await
-            .map_err(|e| TypesError::ExperienceError(format!("vector store failed: {e}")))?;
-        let vector_ms = t2.elapsed().as_millis() as u64;
+        let t1 = std::time::Instant::now();
+        let store_fut = async {
+            let started = std::time::Instant::now();
+            self.store
+                .record_experience(&exp, &key)
+                .await
+                .map_err(|e| TypesError::ExperienceError(format!("store record failed: {e}")))?;
+            Ok::<u64, TypesError>(started.elapsed().as_millis() as u64)
+        };
+        let vector_fut = async {
+            let started = std::time::Instant::now();
+            self.vector_store
+                .store_embedding(&key, text_embedding, metadata)
+                .await
+                .map_err(|e| TypesError::ExperienceError(format!("vector store failed: {e}")))?;
+            Ok::<u64, TypesError>(started.elapsed().as_millis() as u64)
+        };
+        let (store_res, vector_res) = tokio::join!(store_fut, vector_fut);
+        let store_ms = store_res?;
+        let vector_ms = vector_res?;
         tracing::debug!(
             embed_ms,
             store_ms,
             vector_ms,
+            total_ms = t1.elapsed().as_millis() as u64,
             "experience_bank.record: embed+store+vector"
         );
+
+        // 落库已改变摘要可达集合 → 立刻失效（不放在函数末尾，理由见
+        // `invalidate_digest_cache`）。
+        self.invalidate_digest_cache();
 
         // 4. If visual embedding is provided, store it in the vector store as well
         if let Some(ref vis_emb) = exp.visual_embedding {
