@@ -647,7 +647,12 @@ impl Executor {
                                 }
                             }
 
-                            tracing::debug!(node = %name, "Node execution completed");
+                            tracing::debug!(
+                                node = %name,
+                                ok = result.is_ok(),
+                                duration_ms = duration,
+                                "Node execution completed"
+                            );
                             (target, name, result)
                         },
                         ));
