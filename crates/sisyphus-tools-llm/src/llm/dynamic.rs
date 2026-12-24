@@ -661,6 +661,15 @@ impl LlmClient for DynamicLlmClient {
                     .await;
             }
 
+            tracing::debug!(
+                model = %model,
+                json_mode,
+                duration_ms = (duration_secs * 1000.0) as u64,
+                response_chars = text.len(),
+                prompt_tokens = response_json["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+                completion_tokens = response_json["usage"]["completion_tokens"].as_u64().unwrap_or(0),
+                "llm.chat completed"
+            );
             Ok(text)
         } else {
             req_guard.mark_errored();
