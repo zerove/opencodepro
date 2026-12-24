@@ -47,6 +47,7 @@ impl MfsStore {
         // Enable WAL mode for better concurrency
         sqlx::query("PRAGMA journal_mode=WAL;").execute(&pool).await?;
         sqlx::query("PRAGMA synchronous=NORMAL;").execute(&pool).await?;
+        sqlx::query("PRAGMA busy_timeout=5000;").execute(&pool).await?;
         sqlx::query("PRAGMA mmap_size=268435456;").execute(&pool).await?;
 
         // Initialize state table

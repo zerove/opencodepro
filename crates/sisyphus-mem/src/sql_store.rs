@@ -128,6 +128,7 @@ impl SqlStore {
             ))
             .execute(&pool)
             .await?;
+            sqlx::query("PRAGMA busy_timeout=5000;").execute(&pool).await?;
         } else if is_postgres && config.enable_vectors {
             // Enable pgvector extension
             sqlx::query("CREATE EXTENSION IF NOT EXISTS vector").execute(&pool).await?;
