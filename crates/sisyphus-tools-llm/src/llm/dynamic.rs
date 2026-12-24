@@ -6,9 +6,38 @@ use async_trait::async_trait;
 use parking_lot::RwLock as ParkingRwLock;
 use serde_json::{json, Value};
 use sisyphus_types::Config;
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
+
+static LLM_CHAT_CALLS: AtomicU64 = AtomicU64::new(0);
+static LLM_CHAT_REPEAT_CALLS: AtomicU64 = AtomicU64::new(0);
+static LLM_CHAT_SEEN: OnceLock<parking_lot::Mutex<VecDeque<String>>> = OnceLock::new();
+const LLM_CHAT_SEEN_CAP: usize = 256;
+
+fn record_llm_chat_call(seen_key: &str) -> (u64, bool, u64) {
+    let total = LLM_CHAT_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
+    let repeated = {
+        let guard = LLM_CHAT_SEEN
+            .get_or_init(|| parking_lot::Mutex::new(VecDeque::with_capacity(LLM_CHAT_SEEN_CAP)));
+        let mut q = guard.lock();
+        let is_repeat = q.iter().any(|k| k == seen_key);
+        if !is_repeat {
+            if q.len() == LLM_CHAT_SEEN_CAP {
+                q.pop_front();
+            }
+            q.push_back(seen_key.to_owned());
+        }
+        is_repeat
+    };
+    let repeats = if repeated {
+        LLM_CHAT_REPEAT_CALLS.fetch_add(1, Ordering::Relaxed) + 1
+    } else {
+        LLM_CHAT_REPEAT_CALLS.load(Ordering::Relaxed)
+    };
+    (total, repeated, repeats)
+}
 
 use crate::circuit_breaker::CircuitBreaker;
 use crate::http_client::{RequestGuard, SharedHttpClient, SharedHttpClientConfig};
@@ -442,6 +471,25 @@ impl LlmClient for DynamicLlmClient {
                 self.get_current_params()
             }
         };
+
+        let prompt_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            system.hash(&mut h);
+            "\n".hash(&mut h);
+            user.hash(&mut h);
+            format!("{:x}", h.finish())
+        };
+        let llm_key = format!("{}|{}|{}|{}", model, endpoint, json_mode, prompt_hash);
+        let (llm_calls, repeated, llm_repeat_calls) = record_llm_chat_call(&llm_key);
+        tracing::debug!(
+            model = %model,
+            json_mode,
+            llm_calls,
+            repeated,
+            llm_repeat_calls,
+            "llm.chat shadow (observe-only)"
+        );
 
         // ── Per-model fast-fail cooling ───────────────────────────────
         // If a recent connection-level failure was recorded for this model,
