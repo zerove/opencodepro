@@ -11,6 +11,91 @@ use tokio::task::JoinSet;
 
 use crate::*;
 
+static PREPARE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PREPARE_REPEAT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PREPARE_SEEN: std::sync::OnceLock<parking_lot::Mutex<std::collections::VecDeque<String>>> =
+    std::sync::OnceLock::new();
+static PREPARE_MODE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PREPARE_MODE_REPEAT_CALLS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static PREPARE_MODE_SEEN: std::sync::OnceLock<
+    parking_lot::Mutex<std::collections::VecDeque<String>>,
+> = std::sync::OnceLock::new();
+static PREPARE_STRICT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PREPARE_STRICT_REPEAT_CALLS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static PREPARE_STRICT_SEEN: std::sync::OnceLock<
+    parking_lot::Mutex<std::collections::VecDeque<String>>,
+> = std::sync::OnceLock::new();
+const PREPARE_SEEN_CAP: usize = 256;
+
+fn record_prepare_seen(
+    seen_key: &str,
+    calls: &std::sync::atomic::AtomicU64,
+    repeat_calls: &std::sync::atomic::AtomicU64,
+    seen: &std::sync::OnceLock<parking_lot::Mutex<std::collections::VecDeque<String>>>,
+) -> (u64, bool, u64) {
+    let total = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let repeated = {
+        let guard = seen.get_or_init(|| {
+            parking_lot::Mutex::new(std::collections::VecDeque::with_capacity(PREPARE_SEEN_CAP))
+        });
+        let mut q = guard.lock();
+        let is_repeat = q.iter().any(|k| k == seen_key);
+        if !is_repeat {
+            if q.len() == PREPARE_SEEN_CAP {
+                q.pop_front();
+            }
+            q.push_back(seen_key.to_owned());
+        }
+        is_repeat
+    };
+    let repeats = if repeated {
+        repeat_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    } else {
+        repeat_calls.load(std::sync::atomic::Ordering::Relaxed)
+    };
+    (total, repeated, repeats)
+}
+
+fn record_prepare_call(seen_key: &str) -> (u64, bool, u64) {
+    record_prepare_seen(
+        seen_key,
+        &PREPARE_CALLS,
+        &PREPARE_REPEAT_CALLS,
+        &PREPARE_SEEN,
+    )
+}
+
+fn record_prepare_mode_call(seen_key: &str) -> (u64, bool, u64) {
+    record_prepare_seen(
+        seen_key,
+        &PREPARE_MODE_CALLS,
+        &PREPARE_MODE_REPEAT_CALLS,
+        &PREPARE_MODE_SEEN,
+    )
+}
+#[cfg(test)]
+mod prepare_cache_observe_tests {
+    use super::record_prepare_seen;
+
+    #[test]
+    fn observe_only_counter_marks_repeats_with_bounded_window() {
+        static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static REPEATS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        static SEEN: std::sync::OnceLock<parking_lot::Mutex<std::collections::VecDeque<String>>> =
+            std::sync::OnceLock::new();
+
+        let (t1, r1, rr1) = record_prepare_seen("k1", &CALLS, &REPEATS, &SEEN);
+        let (t2, r2, rr2) = record_prepare_seen("k1", &CALLS, &REPEATS, &SEEN);
+        let (t3, r3, rr3) = record_prepare_seen("k2", &CALLS, &REPEATS, &SEEN);
+
+        assert_eq!((t1, r1, rr1), (1, false, 0));
+        assert_eq!((t2, r2, rr2), (2, true, 1));
+        assert_eq!((t3, r3, rr3), (3, false, 1));
+    }
+}
+
 impl SisyphusKernel {
     /// Execute goals.
     pub async fn execute_goals(
@@ -55,61 +140,94 @@ impl SisyphusKernel {
         project_id: &str,
         ctx: &ExecutionContext,
     ) -> Result<(Arc<SOPGraph>, String), CoreError> {
-        tracing::debug!("[execute_goal] Analyzing intent for goal: {goal}");
-
-        let mode = IntentGate::analyze(goal, &self.intelligence_manager.llm_client).await;
-
-        tracing::debug!("[execute_goal] Intent analyzed. Mode: {mode:?}");
-
-        tracing::debug!("[execute_goal] Searching for successful experiences...");
-
-        // 开始：经验检索（BEGIN_EXP_RETRIEVAL）
-
-        let mut insights: Option<String> = None;
-
-        // 结束：经验检索（END_EXP_RETRIEVAL）
+        tracing::debug!(
+            "[execute_goal] Analyzing intent and searching for successful experiences for goal: {goal}"
+        );
 
         let context_hash = format!("{:x}", md5::compute(goal));
-
+        let seen_key = format!("{project_id}:{sop_id}:{context_hash}");
+        let (cfg_max_iterations, cfg_convergence_threshold) = {
+            let c = self.strategic_manager.config.read();
+            (c.max_iterations, c.convergence_threshold)
+        };
+        let strict_key =
+            format!("{seen_key}:maxi={cfg_max_iterations}:conv={cfg_convergence_threshold:.6}");
+        let (prepare_calls, repeated_prepare, repeated_prepare_calls) =
+            record_prepare_call(&seen_key);
+        let (strict_prepare_calls, repeated_strict_prepare, repeated_strict_prepare_calls) =
+            record_prepare_seen(
+                &strict_key,
+                &PREPARE_STRICT_CALLS,
+                &PREPARE_STRICT_REPEAT_CALLS,
+                &PREPARE_STRICT_SEEN,
+            );
+        tracing::debug!(
+            prepare_key = %seen_key,
+            prepare_calls,
+            repeated_prepare,
+            repeated_prepare_calls,
+            strict_prepare_key = %strict_key,
+            strict_prepare_calls,
+            repeated_strict_prepare,
+            repeated_strict_prepare_calls,
+            "[execute_goal] Prepare cacheability signal (observe-only)"
+        );
         let query = sisyphus_types::experience::ExperienceQuery {
             query_text: goal.to_string(),
-
             context_hash,
-
             action_id: None,
-
             project_id: Some(project_id.to_string()),
             visual_embedding: None,
-
             limit: 5,
         };
 
-        if let Ok(exps) = self.experience_bank.query_similar(query).await {
-            let best_exp = exps.into_iter().filter(|e| e.outcome_success).min_by(|a, b| {
-                a.deviation_score
-                    .partial_cmp(&b.deviation_score)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+        // 意图分类（LLM）与经验检索（存储/向量）互不依赖，并行以减少准备阶段墙钟时间。
+        // 两者都只读且结果在 synthesize_goal 前汇合，语义与原串行版本一致。
+        let prepare_started = std::time::Instant::now();
+        let intent_fut = IntentGate::analyze(goal, &self.intelligence_manager.llm_client);
+        let exp_fut = async {
+            let mut insights: Option<String> = None;
+            if let Ok(exps) = self.experience_bank.query_similar(query).await {
+                let best_exp = exps.into_iter().filter(|e| e.outcome_success).min_by(|a, b| {
+                    a.deviation_score
+                        .partial_cmp(&b.deviation_score)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
 
-            if let Some(exp) = best_exp {
-                if let Ok(graph) = self.load_sop(&exp.action_id, project_id).await {
-                    insights = Some(format!(
+                if let Some(exp) = best_exp {
+                    if let Ok(graph) = self.load_sop(&exp.action_id, project_id).await {
+                        insights = Some(format!(
+                            "Found highly relevant successful experience (SOP: {}). Nodes: {}. Deviation: {:.4}", 
+                            exp.action_id,
+                            graph.graph.node_indices().count(),
+                            exp.deviation_score
+                        ));
 
-                        "Found highly relevant successful experience (SOP: {}). Nodes: {}. Deviation: {:.4}", 
-
-                        exp.action_id, graph.graph.node_indices().count(), exp.deviation_score
-
-                    ));
-
-                    tracing::debug!(
-                        "[execute_goal] Found and injecting most relevant experience: {}",
-                        exp.action_id
-                    );
+                        tracing::debug!(
+                            "[execute_goal] Found and injecting most relevant experience: {}",
+                            exp.action_id
+                        );
+                    }
                 }
             }
-        }
+            insights
+        };
+
+        let (mode, insights) = tokio::join!(intent_fut, exp_fut);
+        let mode_key = format!("{seen_key}:{mode:?}");
+        let (mode_prepare_calls, repeated_mode_prepare, repeated_mode_prepare_calls) =
+            record_prepare_mode_call(&mode_key);
+        tracing::debug!(
+            elapsed_ms = prepare_started.elapsed().as_millis() as u64,
+            mode_prepare_key = %mode_key,
+            mode_prepare_calls,
+            repeated_mode_prepare,
+            repeated_mode_prepare_calls,
+            "[execute_goal] Intent+experience ready. Mode: {mode:?}"
+        );
 
         tracing::debug!("[execute_goal] Synthesizing SOP...");
+        let synthesis_started = std::time::Instant::now();
 
         let synthesis = self
             .intelligence_manager
@@ -118,12 +236,14 @@ impl SisyphusKernel {
             .map_err(|e| CoreError::Internal(e.to_string()))?;
 
         tracing::debug!(
+            elapsed_ms = synthesis_started.elapsed().as_millis() as u64,
             "[execute_goal] Synthesis complete. Plan: {}",
             synthesis.plan_description
         );
 
         // --- Swarm 审计与逻辑仿真循环 ---
         tracing::debug!("[prepare] Entering refinement loop (Swarm Audit + Logical Simulation)...");
+        let refine_started = std::time::Instant::now();
         let mut current_config = sisyphus_types::SOPGraphConfig::from_graph(&synthesis.graph)
             .map_err(|e| CoreError::Internal(e.to_string()))?;
         let mut simulation_attempts = 0;
@@ -214,7 +334,12 @@ impl SisyphusKernel {
             self.test_executor.clone(),
         )
         .map_err(|e| CoreError::Internal(format!("Final graph build failed: {}", e)))?;
-        tracing::debug!("[prepare] Refinement loop complete. SOP ready for execution.");
+        tracing::debug!(
+            elapsed_ms = refine_started.elapsed().as_millis() as u64,
+            total_prepare_ms = prepare_started.elapsed().as_millis() as u64,
+            attempts = simulation_attempts,
+            "[prepare] Refinement loop complete. SOP ready for execution."
+        );
 
         Ok((graph, synthesis.plan_description))
     }
@@ -229,6 +354,15 @@ impl SisyphusKernel {
         context_json: Option<&str>,
     ) -> Result<(NodeOutput, String), CoreError> {
         let ctx = ExecutionContext::new();
+
+        let has_context_json = context_json.is_some();
+        tracing::debug!(
+            goal_len = goal.len(),
+            sop_id = %sop_id,
+            project_id = %project_id,
+            has_context_json,
+            "[execute_goal] Request received (cache-candidate observe-only)"
+        );
 
         if let Some(ctx_str) = context_json {
             ctx.notepad

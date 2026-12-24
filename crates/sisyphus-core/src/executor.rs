@@ -16,6 +16,16 @@ use tokio::task::JoinSet;
 use crate::{CoreError, ExecutionContext, ExecutionEvent, NodeOutput, SOPGraph};
 use sisyphus_types::{RuntimeSupervisor, SupervisorDecision};
 
+fn default_node_requirements() -> &'static HashMap<crate::resource_registry::ResourceType, u64> {
+    static REQS: std::sync::OnceLock<HashMap<crate::resource_registry::ResourceType, u64>> =
+        std::sync::OnceLock::new();
+    REQS.get_or_init(|| {
+        let mut m = HashMap::new();
+        m.insert(crate::resource_registry::ResourceType::Fuel, 10);
+        m
+    })
+}
+
 /// 将序列化输出直接喂给 `Hasher` 的 `Write` 适配器 — 用于在不分配
 /// 完整 JSON 字符串的情况下生成缓存键。
 struct HashWriter<'a, H: Hasher>(&'a mut H);
@@ -272,10 +282,9 @@ impl Executor {
                     let result = async {
                         let permit = sem.acquire().await.map_err(|e| sisyphus_types::TypesError::NodeExecutionError(format!("Semaphore acquire failed: {e}")))?;
 
-                        // 资源抢占
-                        let mut requirements = HashMap::new();
-                        requirements.insert(crate::resource_registry::ResourceType::Fuel, 10);
-                        if !exec_self.resource_registry.try_acquire(&requirements) {
+                        // 资源抢占（固定需求复用，避免每节点分配 HashMap）
+                        let requirements = default_node_requirements();
+                        if !exec_self.resource_registry.try_acquire(requirements) {
                             return Err(sisyphus_types::TypesError::NodeExecutionError("Insufficient resources".into()));
                         }
 
@@ -303,7 +312,7 @@ impl Executor {
                         ).await;
 
                         // 资源释放
-                        exec_self.resource_registry.release(&requirements);
+                        exec_self.resource_registry.release(requirements);
                         result
                     }.await;
                     let duration = start_time.elapsed().as_millis() as i64;

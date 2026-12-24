@@ -80,23 +80,29 @@ pub const SSE_REPLAY_CAPACITY: usize = 256;
 ///
 /// `Deref<Target = SseEvent>` 让既有订阅侧（方法调用 / `&SseEvent` 参数）
 /// 无需逐个改写成 `.event`；需要所有权时用 [`PublishedSseEvent::into_event`]。
+///
+/// 事件体用 `Arc` 共享：发布时 buffer + broadcast 扇出只克隆 Arc，
+/// 避免在多订阅者场景下重复深拷贝 payload。
 #[derive(Debug, Clone)]
 pub struct PublishedSseEvent {
     /// 发布侧全局单调 ID：高 32 位 boot epoch + 低 32 位进程内序号。
     pub id: u64,
     /// 原始 SSE 事件（类型、payload、维度均未改动）。
-    pub event: SseEvent,
+    pub event: Arc<SseEvent>,
 }
 
 impl PublishedSseEvent {
     /// 构造一条带序号的事件。
     pub fn new(id: u64, event: SseEvent) -> Self {
-        Self { id, event }
+        Self {
+            id,
+            event: Arc::new(event),
+        }
     }
 
     /// 取出原始事件，丢弃序号。
     pub fn into_event(self) -> SseEvent {
-        self.event
+        Arc::try_unwrap(self.event).unwrap_or_else(|arc| (*arc).clone())
     }
 }
 
@@ -172,7 +178,10 @@ impl SseReplayBuffer {
         let id = inner.next_id;
         // saturating_add：u64 溢出在实际运行中不可达，但生产代码不 panic。
         inner.next_id = inner.next_id.saturating_add(1);
-        let published = PublishedSseEvent { id, event };
+        let published = PublishedSseEvent {
+            id,
+            event: Arc::new(event),
+        };
         inner.entries.push_back(published.clone());
         while inner.entries.len() > self.capacity {
             inner.entries.pop_front();
