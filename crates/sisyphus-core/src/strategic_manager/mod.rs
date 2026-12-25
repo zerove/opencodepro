@@ -5,7 +5,7 @@
 //! 持有管理器状态、构建逻辑与支撑类型。
 
 pub mod cognitive_loop;
-pub use cognitive_loop::CognitiveEngine;
+pub use cognitive_loop::{CognitiveEngine, PreparedLogicalSimulation};
 
 use parking_lot::{Mutex, RwLock};
 use std::sync::Arc;

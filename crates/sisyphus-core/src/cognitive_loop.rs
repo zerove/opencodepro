@@ -38,17 +38,52 @@ impl SisyphusKernel {
             .ok()
             .flatten();
 
-        crate::strategic_manager::CognitiveEngine::run(
-            self.strategic_manager.as_ref(),
+        self.execute_with_cognition_resolved(
             sop_graph,
             sop_id,
             goal_text.as_deref(),
             project_id,
             initial_ctx,
             event_tx,
+            stream_tx,
+            None,
+        )
+        .await
+    }
+
+    /// 以已解析好的 `goal_text` 执行认知循环（`None` 时由循环按 `sop_id` 回退），
+    /// 并可选携带 prepare 阶段产生的逻辑仿真结果用于 iteration 0 去重。
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn execute_with_cognition_resolved(
+        &self,
+        sop_graph: Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: Option<&str>,
+        project_id: Option<&str>,
+        initial_ctx: Option<Arc<ExecutionContext>>,
+        event_tx: Option<mpsc::UnboundedSender<ExecutionEvent>>,
+        stream_tx: Option<mpsc::UnboundedSender<sisyphus_types::CognitiveEvent>>,
+        prepared_logic: Option<crate::strategic_manager::PreparedLogicalSimulation>,
+    ) -> Result<
+        (
+            NodeOutput,
+            crate::strategic_manager::CognitiveReport,
+            Option<Arc<SOPGraph>>,
+        ),
+        CoreError,
+    > {
+        crate::strategic_manager::CognitiveEngine::run_with_prepared_simulation(
+            self.strategic_manager.as_ref(),
+            sop_graph,
+            sop_id,
+            goal_text,
+            project_id,
+            initial_ctx,
+            event_tx,
             |sid, event| self.broadcast_event(sid, event),
             stream_tx,
             self.micro_reflector.clone(),
+            prepared_logic,
         )
         .await
     }

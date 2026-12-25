@@ -96,6 +96,19 @@ mod prepare_cache_observe_tests {
     }
 }
 
+/// prepare 阶段的逻辑仿真上下文是否与 iteration 0 的空上下文等价。
+///
+/// `LlmLogicalSimulator` 目前忽略 `ExecutionContext`，但 trait 并未承诺这一点；
+/// 仅在上下文完全为空时才复用 prepare 阶段的仿真结果，避免依赖实现巧合。
+fn execution_context_is_empty(ctx: &ExecutionContext) -> bool {
+    ctx.results.is_empty()
+        && ctx.measurements.is_empty()
+        && ctx.trace.read().map(|trace| trace.is_empty()).unwrap_or(false)
+        && ctx.notepad.read().map(|notepad| notepad.sections.is_empty()).unwrap_or(false)
+        && ctx.modified_files.read().map(|files| files.is_empty()).unwrap_or(false)
+        && ctx.last_node_completed.read().map(|last| last.is_none()).unwrap_or(false)
+}
+
 impl SisyphusKernel {
     /// Execute goals.
     pub async fn execute_goals(
@@ -139,7 +152,14 @@ impl SisyphusKernel {
         sop_id: &str,
         project_id: &str,
         ctx: &ExecutionContext,
-    ) -> Result<(Arc<SOPGraph>, String), CoreError> {
+    ) -> Result<
+        (
+            Arc<SOPGraph>,
+            String,
+            Option<crate::strategic_manager::PreparedLogicalSimulation>,
+        ),
+        CoreError,
+    > {
         tracing::debug!(
             "[execute_goal] Analyzing intent and searching for successful experiences for goal: {goal}"
         );
@@ -253,7 +273,9 @@ impl SisyphusKernel {
         // 并在重试耗尽后阻断执行（此前为静默放行）。
         let mut flaw_feedback: Option<String> = None;
 
-        loop {
+        // 通过仿真门禁的图与其仿真结果一起返回：返回的最终图就是仿真时
+        // 用的那张 Arc，iteration 0 才能用指针相等确认输入完全一致。
+        let (graph, final_sim_result) = loop {
             // 1. Swarm 审计用于高层优化
             let audit_goal = match flaw_feedback.as_deref() {
                 Some(flaws) => format!(
@@ -279,7 +301,7 @@ impl SisyphusKernel {
 
             let sim_result = self
                 .logical_simulator
-                .simulate_logic(sim_graph, ctx, sop_id, Some(goal))
+                .simulate_logic(Arc::clone(&sim_graph), ctx, sop_id, Some(goal))
                 .await
                 .map_err(|e| CoreError::Internal(format!("Logical simulation failed: {}", e)))?;
 
@@ -299,16 +321,14 @@ impl SisyphusKernel {
                 tracing::debug!(
                     "[execute_goal] SOP passed logical simulation. Proceeding to execution."
                 );
-                current_config = evolved_config;
-                break;
+                break (sim_graph, sim_result);
             }
 
             simulation_attempts += 1;
             if simulation_attempts >= max_simulation_attempts {
                 if critical_flaws.is_empty() {
                     tracing::debug!("[execute_goal] Max simulation attempts reached with warnings only. Proceeding with best available.");
-                    current_config = evolved_config;
-                    break;
+                    break (sim_graph, sim_result);
                 }
                 // P1-1 门禁：Critical 缺陷重试耗尽后阻断，不得静默执行。
                 return Err(CoreError::Internal(format!(
@@ -326,22 +346,34 @@ impl SisyphusKernel {
             // 将缺陷描述注入下一轮审计目标，使架构师针对性修复。
             flaw_feedback = Some(critical_flaws.join("\n"));
             current_config = evolved_config;
-        }
+        };
 
-        let graph = sisyphus_types::SOPGraph::from_config(
-            &current_config,
-            self.execution_manager.tool_router.clone(),
-            self.test_executor.clone(),
-        )
-        .map_err(|e| CoreError::Internal(format!("Final graph build failed: {}", e)))?;
+        // prepare 用 `self.logical_simulator`，predict 用
+        // `intelligence_manager.intel.logical_simulator`；两者通常指向同一实例，
+        // 但字段可被单独替换。只有同一实例且上下文为空时，复用才等价。
+        let simulator_is_shared = Arc::ptr_eq(
+            &self.logical_simulator,
+            &self.intelligence_manager.intel.logical_simulator,
+        );
+        let prepared_logic = if simulator_is_shared && execution_context_is_empty(ctx) {
+            Some(crate::strategic_manager::PreparedLogicalSimulation::new(
+                Arc::clone(&graph),
+                sop_id,
+                goal,
+                final_sim_result,
+            ))
+        } else {
+            None
+        };
         tracing::debug!(
             elapsed_ms = refine_started.elapsed().as_millis() as u64,
             total_prepare_ms = prepare_started.elapsed().as_millis() as u64,
             attempts = simulation_attempts,
+            has_prepared_logic_seed = prepared_logic.is_some(),
             "[prepare] Refinement loop complete. SOP ready for execution."
         );
 
-        Ok((graph, synthesis.plan_description))
+        Ok((graph, synthesis.plan_description, prepared_logic))
     }
 
     /// Execute goal.
@@ -371,13 +403,22 @@ impl SisyphusKernel {
                 .write_section("context".into(), ctx_str.into());
         }
 
-        let (graph, plan_desc) =
+        let (graph, plan_desc, prepared_logic) =
             self.prepare_goal_execution(goal, sop_id, project_id, &ctx).await?;
 
         tracing::debug!("[execute_goal] Entering cognitive loop...");
 
         let (res, report_obj, _) = self
-            .execute_with_cognition(graph, sop_id, Some(project_id), None, event_tx, None)
+            .execute_with_cognition_resolved(
+                graph,
+                sop_id,
+                Some(goal),
+                Some(project_id),
+                None,
+                event_tx,
+                None,
+                prepared_logic,
+            )
             .await?;
 
         tracing::debug!("[execute_goal] Cognitive loop completed.");
@@ -411,11 +452,20 @@ impl SisyphusKernel {
 
         // P0-2：与非流式入口共享同一准备管线（意图 → 经验 → 合成 →
         // Swarm 审计 → 逻辑仿真门禁），仅事件交付方式不同。
-        let (graph, plan_desc) =
+        let (graph, plan_desc, prepared_logic) =
             self.prepare_goal_execution(goal, sop_id, project_id, &ctx).await?;
 
         let (res, report_obj, _) = self
-            .execute_with_cognition(graph, sop_id, Some(project_id), None, event_tx, stream_tx)
+            .execute_with_cognition_resolved(
+                graph,
+                sop_id,
+                Some(goal),
+                Some(project_id),
+                None,
+                event_tx,
+                stream_tx,
+                prepared_logic,
+            )
             .await?;
 
         let report_str = format!(
@@ -481,11 +531,20 @@ impl SisyphusKernel {
         let augmented_goal = format!("{}\n\n---\nCurrent project context:\n{}", goal, ctx_string);
         let ctx = ExecutionContext::new();
 
-        let (graph, plan_desc) =
+        let (graph, plan_desc, prepared_logic) =
             self.prepare_goal_execution(&augmented_goal, sop_id, project_id, &ctx).await?;
 
         let (res, report_obj, _) = self
-            .execute_with_cognition(graph, sop_id, Some(project_id), None, event_tx, None)
+            .execute_with_cognition_resolved(
+                graph,
+                sop_id,
+                Some(&augmented_goal),
+                Some(project_id),
+                None,
+                event_tx,
+                None,
+                prepared_logic,
+            )
             .await?;
 
         let report_str = format!(

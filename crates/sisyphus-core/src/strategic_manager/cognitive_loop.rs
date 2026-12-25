@@ -106,6 +106,88 @@ pub trait CognitiveEngine: Send + Sync {
     ) -> Result<(NodeOutput, CognitiveReport, Option<Arc<SOPGraph>>), CoreError>
     where
         F: Fn(&str, ExecutionEvent) + Send + Sync;
+
+    /// 与 [`Self::run`] 相同，但额外携带准备阶段对最终 SOP 图执行过的白盒
+    /// 逻辑仿真结果。实现可在输入完全一致时复用该结果、跳过重复审计；
+    /// 默认实现忽略提示并回退到 [`Self::run`]（语义等价，只是少一次去重）。
+    #[allow(clippy::too_many_arguments)]
+    async fn run_with_prepared_simulation<F>(
+        &self,
+        sop_graph: Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: Option<&str>,
+        project_id: Option<&str>,
+        initial_ctx: Option<Arc<ExecutionContext>>,
+        event_tx: Option<mpsc::UnboundedSender<ExecutionEvent>>,
+        broadcast_fn: F,
+        stream_tx: Option<mpsc::UnboundedSender<CognitiveEvent>>,
+        micro_reflector: Option<Arc<dyn sisyphus_types::MicroReflector>>,
+        _prepared_logic: Option<PreparedLogicalSimulation>,
+    ) -> Result<(NodeOutput, CognitiveReport, Option<Arc<SOPGraph>>), CoreError>
+    where
+        F: Fn(&str, ExecutionEvent) + Send + Sync,
+    {
+        self.run(
+            sop_graph,
+            sop_id,
+            goal_text,
+            project_id,
+            initial_ctx,
+            event_tx,
+            broadcast_fn,
+            stream_tx,
+            micro_reflector,
+        )
+        .await
+    }
+}
+
+/// 准备阶段对最终 SOP 图执行过的白盒逻辑仿真结果。
+///
+/// `prepare_goal_execution` 在返回最终图之前已经调用过
+/// [`LogicalSimulator::simulate_logic`](sisyphus_intel::simulation::LogicalSimulator::simulate_logic)。
+/// 认知循环 iteration 0 的 predict 阶段若面对完全相同的输入（同一张图、
+/// 同一 `sop_id`、同一 `goal_text`，且热启动没有替换图），可直接复用该结果，
+/// 避免对同一输入重复审计；图被替换、经过演进、进入后续迭代或目标文本不
+/// 一致时必须重新仿真。
+#[derive(Clone)]
+pub struct PreparedLogicalSimulation {
+    graph: Arc<SOPGraph>,
+    sop_id: String,
+    goal_text: String,
+    result: sisyphus_intel::simulation::LogicalSimulationResult,
+}
+
+impl PreparedLogicalSimulation {
+    pub(crate) fn new(
+        graph: Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: &str,
+        result: sisyphus_intel::simulation::LogicalSimulationResult,
+    ) -> Self {
+        Self {
+            graph,
+            sop_id: sop_id.to_string(),
+            goal_text: goal_text.to_string(),
+            result,
+        }
+    }
+
+    /// 仅当输入与准备阶段仿真时完全一致才返回 true。
+    pub(crate) fn matches(
+        &self,
+        graph: &Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: Option<&str>,
+    ) -> bool {
+        Arc::ptr_eq(&self.graph, graph)
+            && self.sop_id == sop_id
+            && goal_text == Some(self.goal_text.as_str())
+    }
+
+    pub(crate) fn result(&self) -> &sisyphus_intel::simulation::LogicalSimulationResult {
+        &self.result
+    }
 }
 
 #[async_trait::async_trait]
@@ -139,11 +221,41 @@ impl CognitiveEngine for StrategicManager {
         )
         .await
     }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_with_prepared_simulation<F>(
+        &self,
+        sop_graph: Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: Option<&str>,
+        project_id: Option<&str>,
+        initial_ctx: Option<Arc<ExecutionContext>>,
+        event_tx: Option<mpsc::UnboundedSender<ExecutionEvent>>,
+        broadcast_fn: F,
+        stream_tx: Option<mpsc::UnboundedSender<CognitiveEvent>>,
+        micro_reflector: Option<Arc<dyn sisyphus_types::MicroReflector>>,
+        prepared_logic: Option<PreparedLogicalSimulation>,
+    ) -> Result<(NodeOutput, CognitiveReport, Option<Arc<SOPGraph>>), CoreError>
+    where
+        F: Fn(&str, ExecutionEvent) + Send + Sync,
+    {
+        self.run_cognitive_loop_with_prepared(
+            sop_graph,
+            sop_id,
+            goal_text,
+            project_id,
+            initial_ctx,
+            event_tx,
+            broadcast_fn,
+            stream_tx,
+            micro_reflector,
+            prepared_logic,
+        )
+        .await
+    }
 }
 
 impl StrategicManager {
-    #[allow(clippy::too_many_arguments)]
-    #[instrument(skip_all, fields(sop_id = %sop_id, graph_nodes = sop_graph.graph.node_count()))]
     /// Run the full cognitive loop: predict → execute → reflect → evolve.
     ///
     /// Iterates the SOP graph until all nodes complete or a stop condition fires.
@@ -166,6 +278,7 @@ impl StrategicManager {
     /// # Returns
     /// The final node output, the cognitive report (reflections + evolution),
     /// and an optional updated graph if the evolver produced structural changes.
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_cognitive_loop(
         &self,
         sop_graph: Arc<SOPGraph>,
@@ -177,6 +290,36 @@ impl StrategicManager {
         broadcast_fn: impl Fn(&str, ExecutionEvent),
         stream_tx: Option<mpsc::UnboundedSender<CognitiveEvent>>,
         micro_reflector: Option<Arc<dyn sisyphus_types::MicroReflector>>,
+    ) -> Result<(NodeOutput, CognitiveReport, Option<Arc<SOPGraph>>), CoreError> {
+        self.run_cognitive_loop_with_prepared(
+            sop_graph,
+            sop_id,
+            goal_text,
+            project_id,
+            initial_ctx,
+            event_tx,
+            broadcast_fn,
+            stream_tx,
+            micro_reflector,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[instrument(skip_all, fields(sop_id = %sop_id, graph_nodes = sop_graph.graph.node_count()))]
+    async fn run_cognitive_loop_with_prepared(
+        &self,
+        sop_graph: Arc<SOPGraph>,
+        sop_id: &str,
+        goal_text: Option<&str>,
+        project_id: Option<&str>,
+        initial_ctx: Option<Arc<ExecutionContext>>,
+        event_tx: Option<mpsc::UnboundedSender<ExecutionEvent>>,
+        broadcast_fn: impl Fn(&str, ExecutionEvent),
+        stream_tx: Option<mpsc::UnboundedSender<CognitiveEvent>>,
+        micro_reflector: Option<Arc<dyn sisyphus_types::MicroReflector>>,
+        prepared_logic: Option<PreparedLogicalSimulation>,
     ) -> Result<(NodeOutput, CognitiveReport, Option<Arc<SOPGraph>>), CoreError> {
         let _start_time = std::time::Instant::now();
 
@@ -223,18 +366,23 @@ impl StrategicManager {
                 .unwrap_or_else(|| ("balanced".to_string(), serde_json::json!({})))
         };
 
+        // iteration 0 的预测阶段复用本处复杂度分析结果：两者输入（热启动后的
+        // current_ref、goal_text、project_id）完全一致，且期间没有经验写入或
+        // 图变更。iteration > 0 时图可能已经被演进改写，届时再重新分析。
+        let initial_depth = sisyphus_intel::ComplexityAnalyzer::analyze(
+            self.experience_bank.clone(),
+            &current_ref,
+            goal_text.unwrap_or(sop_id),
+            project_id,
+        )
+        .await;
+
         let (max_iterations, convergence_threshold) = {
             // --- 动态深度调整（P1-4 去重：单一 ComplexityAnalyzer 分析）---
             // 此前这里与 AdaptiveDepthController::initial_budget 内部对同一输入
             // 各做一次 ComplexityAnalyzer::analyze，调参面翻倍；现在只分析一次，
             // 控制器预算经 budget_from_depth 复用本处结果。
-            let depth = sisyphus_intel::ComplexityAnalyzer::analyze(
-                self.experience_bank.clone(),
-                &current_ref,
-                goal_text.unwrap_or(sop_id),
-                project_id,
-            )
-            .await;
+            let depth = initial_depth;
 
             let (mut d_max, d_thresh) = depth.to_config();
 
@@ -362,6 +510,27 @@ impl StrategicManager {
             // `exec_pivot` 只标记**执行阶段**发生的 StrategicPivot，与
             // `pivot_reason` 的预测期赋值（Logical Flaw）严格区分。
             let mut exec_pivot = false;
+            let predict_depth = if iteration == 0 {
+                initial_depth
+            } else {
+                sisyphus_intel::ComplexityAnalyzer::analyze(
+                    self.experience_bank.clone(),
+                    &current_ref,
+                    goal_text.unwrap_or(sop_id),
+                    project_id,
+                )
+                .await
+            };
+            // prepare 阶段刚对同一张图/同一目标做过白盒逻辑仿真；仅当热启动
+            // 没有替换图且处于 iteration 0 时复用，其他情况必须重新仿真。
+            let prepared_logic_for_predict = if iteration == 0 {
+                prepared_logic
+                    .as_ref()
+                    .filter(|prepared| prepared.matches(&current_ref, sop_id, goal_text))
+                    .map(PreparedLogicalSimulation::result)
+            } else {
+                None
+            };
             let (prediction, mut pivot_reason) = {
                 let _stage_guard = stage_cost_guard(sop_id, iteration, "predict");
                 self.predict_phase(
@@ -370,6 +539,8 @@ impl StrategicManager {
                     sop_id,
                     goal_text,
                     project_id,
+                    predict_depth,
+                    prepared_logic_for_predict,
                     iteration,
                     max_iterations,
                     iter_now,
@@ -537,9 +708,14 @@ impl StrategicManager {
 
                         // --- 触发自编程循环 ---
                         let sp_manager = Arc::clone(&self.sp_manager);
+                        // 仅在实际启动自编程时绑定事件通道，并由守卫在任务结束时
+                        // 解除绑定，避免长期持有 sender 克隆导致认知事件流不关闭。
+                        let event_binding =
+                            stream_tx.as_ref().map(|tx| sp_manager.bind_event_sender(tx.clone()));
                         // 自编程循环会发起 LLM 调用（生成工具/技能），需继承执行作用域
                         // 才能从 token 用量上归因到本次执行。
                         sisyphus_types::usage_scope::spawn_in_scope(async move {
+                            let _event_binding = event_binding;
                             if let Err(e) = sp_manager.resolve_gap(gap).await {
                                 error!("Self-programming loop failed: {e}");
                             }
@@ -717,17 +893,9 @@ impl StrategicManager {
                 limit: 5,
             };
 
-            if let Ok(Some(_asset)) = self
-                .sp_manager
-                .knowledge_manager
-                .find_best_asset(goal, self.intelligence_manager.llm_client.clone())
-                .await
-            {
-                // 我们也考虑多模态经验库，以获得更细致的热启动。
-                // （实际上 find_best_asset 是更高层的抽象，多模态检索直接使用 experience_bank）
-            }
-
-            // 直接进行多模态经验检索
+            // 直接进行多模态经验检索（此前这里还会调用一次
+            // `knowledge_manager.find_best_asset` 并丢弃返回值：结果从未被使用，
+            // 却会在知识图谱非空时发起一次无意义的 LLM 请求）。
             if let Ok(exps) = self.experience_bank.query_similar(query).await {
                 if let Some(best_exp) = exps.into_iter().min_by(|a, b| {
                     a.deviation_score
@@ -756,10 +924,8 @@ impl StrategicManager {
                 });
             }
 
-            // 将认知事件流绑定到自编程管理器以便观测
-            if let Some(ref tx) = stream_tx {
-                self.sp_manager.set_event_sender(tx.clone());
-            }
+            // 自编程事件通道在真正触发 resolve_gap 时绑定（见下方 gap 分支）；
+            // 这里不持有 sender 克隆，否则认知事件流在运行结束后永不关闭。
             // -----------------------
         }
         // -----------------------
@@ -777,6 +943,8 @@ impl StrategicManager {
         sop_id: &str,
         goal_text: Option<&str>,
         project_id: Option<&str>,
+        depth: sisyphus_intel::CognitiveDepth,
+        prepared_logic: Option<&sisyphus_intel::simulation::LogicalSimulationResult>,
         iteration: usize,
         max_iterations: usize,
         iter_now: u64,
@@ -790,14 +958,6 @@ impl StrategicManager {
 
         // 1. 预测（Predict）
         tracing::info!(iteration, "phase=predict");
-        let depth = sisyphus_intel::ComplexityAnalyzer::analyze(
-            self.experience_bank.clone(),
-            current_ref,
-            goal_text.unwrap_or(sop_id),
-            project_id,
-        )
-        .await;
-
         let prediction = if !depth.should_simulate() {
             tracing::info!(sop_id, "Skipping simulation phase due to low complexity");
             sisyphus_intel::simulation::SimulationResult {
@@ -862,12 +1022,19 @@ impl StrategicManager {
             ));
             status.last_updated = iter_now;
         }
-        let log_sim_result = self
-            .intelligence_manager
-            .intel
-            .logical_simulator
-            .simulate_logic(Arc::clone(current_ref), ctx, sop_id, goal_text)
-            .await;
+        let log_sim_result = if let Some(prepared) = prepared_logic {
+            tracing::debug!(
+                sop_id,
+                "Reusing prepare-stage logical simulation result for iteration 0"
+            );
+            Ok(prepared.clone())
+        } else {
+            self.intelligence_manager
+                .intel
+                .logical_simulator
+                .simulate_logic(Arc::clone(current_ref), ctx, sop_id, goal_text)
+                .await
+        };
 
         if let Ok(sim_res) = log_sim_result {
             if !sim_res.is_valid {
@@ -1652,6 +1819,42 @@ mod tests {
     use super::*;
     // rustc 1.98 unused_imports: Tbt/TokenBudgetConfig 在该文件测试中未直接使用
     //（之前由 cfg(test) 模块直接引用，但实际只在其他位置用 String 解析）
+
+    fn mock_logic_result() -> sisyphus_intel::simulation::LogicalSimulationResult {
+        sisyphus_intel::simulation::LogicalSimulationResult {
+            is_valid: true,
+            flaws: vec![],
+            predicted_path: vec!["n".into()],
+            confidence: 1.0,
+        }
+    }
+
+    #[test]
+    fn prepared_logic_reused_only_for_identical_inputs() {
+        let graph = Arc::new(SOPGraph::new());
+        let seed = PreparedLogicalSimulation::new(
+            Arc::clone(&graph),
+            "sop-a",
+            "goal-a",
+            mock_logic_result(),
+        );
+
+        assert!(seed.matches(&graph, "sop-a", Some("goal-a")));
+        assert!(
+            !seed.matches(&graph, "sop-b", Some("goal-a")),
+            "sop_id 变化必须重算"
+        );
+        assert!(
+            !seed.matches(&graph, "sop-a", Some("goal-b")),
+            "goal 变化必须重算"
+        );
+        assert!(!seed.matches(&graph, "sop-a", None), "目标缺失时不得复用");
+        let other_graph = Arc::new(SOPGraph::new());
+        assert!(
+            !seed.matches(&other_graph, "sop-a", Some("goal-a")),
+            "热启动/演进替换图后不得复用"
+        );
+    }
 
     #[test]
     fn test_effective_max_respects_user_cap() {

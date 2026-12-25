@@ -85,6 +85,30 @@ impl Consensus for MockConsensus {
     }
 }
 
+struct CountingLogicalSimulator {
+    calls: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl sisyphus_intel::simulation::LogicalSimulator for CountingLogicalSimulator {
+    async fn simulate_logic(
+        &self,
+        _graph: Arc<SOPGraph>,
+        _context: &ExecutionContext,
+        _sop_id: &str,
+        _goal_text: Option<&str>,
+    ) -> Result<sisyphus_intel::simulation::LogicalSimulationResult, sisyphus_types::IntelError>
+    {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(sisyphus_intel::simulation::LogicalSimulationResult {
+            is_valid: true,
+            flaws: vec![],
+            predicted_path: vec!["mock".to_string()],
+            confidence: 1.0,
+        })
+    }
+}
+
 struct MockLogicalSimulator;
 #[async_trait::async_trait]
 impl sisyphus_intel::simulation::LogicalSimulator for MockLogicalSimulator {
@@ -1256,6 +1280,75 @@ async fn test_cognitive_loop_receives_goal_text_not_project_id() {
     );
 }
 
+#[tokio::test]
+async fn test_execute_goal_propagates_request_goal_into_cognitive_loop() {
+    let recorder = Arc::new(RecordingExperienceBank::new());
+    let state_store = Arc::new(
+        sisyphus_mem::MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+            .await
+            .expect("in-memory MfsStore"),
+    );
+    let kernel = build_recording_kernel(state_store, recorder.clone()).await;
+
+    // roadmap 中没有该 (project_id, sop_id) 的 goal 记录：认知循环必须用
+    // 实际请求的目标文本，而不是回退成 sop_id 作为经验上下文。
+    let goal = "explicit request goal 7b41";
+    kernel
+        .execute_goal(goal, "sop-without-roadmap-entry", "proj-7b41", None, None)
+        .await
+        .expect("execute_goal ok");
+
+    let recorded = recorder.last_record.lock().clone().expect("reflection experience recorded");
+    assert_eq!(recorded.context_text, goal, "经验上下文必须是实际目标文本");
+    assert_eq!(
+        recorded.context_hash,
+        format!("{:x}", md5::compute(goal)),
+        "经验哈希必须与实际目标文本一致"
+    );
+    assert_eq!(
+        recorder.last_query.lock().as_deref(),
+        Some(goal),
+        "后续阶段的经验查询必须使用实际目标文本"
+    );
+}
+
+#[tokio::test]
+async fn test_prepare_logical_simulation_reused_for_iteration_zero() {
+    let recorder = Arc::new(RecordingExperienceBank::new());
+    let state_store = Arc::new(
+        sisyphus_mem::MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+            .await
+            .expect("in-memory MfsStore"),
+    );
+    let simulator = Arc::new(CountingLogicalSimulator {
+        calls: AtomicUsize::new(0),
+    });
+    let kernel =
+        build_recording_kernel_with_logical_simulator(state_store, recorder, simulator.clone())
+            .await
+            .with_cognitive_loop_config(sisyphus_types::config::CognitiveLoopConfig {
+                max_iterations: 1,
+                ..Default::default()
+            });
+
+    kernel
+        .execute_goal(
+            "reuse simulation goal",
+            "sop-reuse-1",
+            "proj-reuse",
+            None,
+            None,
+        )
+        .await
+        .expect("execute_goal ok");
+
+    assert_eq!(
+        simulator.calls.load(Ordering::SeqCst),
+        1,
+        "prepare 已对同一张图/同一目标做过逻辑仿真，iteration 0 不应重复调用"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // 仿真门禁回归：Critical 缺陷重试耗尽后必须阻断，不得静默执行（评审 P1-1）
 // ---------------------------------------------------------------------------
@@ -1483,12 +1576,25 @@ async fn build_recording_kernel(
     state_store: Arc<sisyphus_mem::MfsStore>,
     recorder: Arc<dyn sisyphus_types::experience::ExperienceBank>,
 ) -> SisyphusKernel {
+    build_recording_kernel_with_logical_simulator(
+        state_store,
+        recorder,
+        Arc::new(MockLogicalSimulator),
+    )
+    .await
+}
+
+async fn build_recording_kernel_with_logical_simulator(
+    state_store: Arc<sisyphus_mem::MfsStore>,
+    recorder: Arc<dyn sisyphus_types::experience::ExperienceBank>,
+    logical_simulator: Arc<dyn sisyphus_intel::simulation::LogicalSimulator>,
+) -> SisyphusKernel {
     let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.expect("sqlite pool");
     let tool_executor: Arc<dyn ToolExecutor> = Arc::new(MockToolExecutor);
 
     let intel = Arc::new(sisyphus_intel::SisyphusIntel::new(
         Arc::new(sisyphus_intel::MonteCarloSimulator::new(1)),
-        Arc::new(MockLogicalSimulator),
+        logical_simulator,
         Arc::new(sisyphus_intel::StandardReflector),
         Arc::new(sisyphus_intel::StandardEvolver::new()),
     ));

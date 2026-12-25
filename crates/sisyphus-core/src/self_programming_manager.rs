@@ -229,6 +229,21 @@ pub struct SelfProgrammingManager {
     pub event_tx: parking_lot::Mutex<Option<mpsc::UnboundedSender<CognitiveEvent>>>,
 }
 
+/// 在 Drop 时解除 [`SelfProgrammingManager::bind_event_sender`] 绑定的守卫。
+pub struct EventSenderBinding {
+    manager: Arc<SelfProgrammingManager>,
+    tx: mpsc::UnboundedSender<CognitiveEvent>,
+}
+
+impl Drop for EventSenderBinding {
+    fn drop(&mut self) {
+        let mut guard = self.manager.event_tx.lock();
+        if guard.as_ref().is_some_and(|current| current.same_channel(&self.tx)) {
+            *guard = None;
+        }
+    }
+}
+
 impl SelfProgrammingManager {
     /// New.
     pub fn new(
@@ -251,6 +266,22 @@ impl SelfProgrammingManager {
     /// Set event sender.
     pub fn set_event_sender(&self, tx: mpsc::UnboundedSender<CognitiveEvent>) {
         *self.event_tx.lock() = Some(tx);
+    }
+
+    /// 绑定事件通道，直到返回的守卫被释放。
+    ///
+    /// 长期持有 sender 克隆会让接收端在目标结束后仍等不到通道关闭（例如
+    /// gRPC 认知事件流挂起），因此需要通知的生命周期有限时使用本方法，
+    /// 由守卫在任务结束（含 panic 展开）时解除绑定。
+    pub fn bind_event_sender(
+        self: &Arc<Self>,
+        tx: mpsc::UnboundedSender<CognitiveEvent>,
+    ) -> EventSenderBinding {
+        *self.event_tx.lock() = Some(tx.clone());
+        EventSenderBinding {
+            manager: Arc::clone(self),
+            tx,
+        }
     }
 
     /// 覆盖生成产物的落盘目录。
