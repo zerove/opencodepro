@@ -139,7 +139,11 @@ pub fn aggregate(records: &[TaskRecord]) -> QualityMetrics {
     let blocked = records.iter().filter(|r| r.status == TaskStatus::Blocked).count();
 
     let judged = passed + failed;
-    let success_rate = (judged > 0).then(|| passed as f64 / judged as f64);
+    let success_rate = if judged > 0 {
+        Some(passed as f64 / judged as f64)
+    } else {
+        None
+    };
 
     let initially_failed: Vec<&TaskRecord> = records
         .iter()
@@ -149,13 +153,20 @@ pub fn aggregate(records: &[TaskRecord]) -> QualityMetrics {
         .iter()
         .filter(|r| r.final_verify_passed && r.status == TaskStatus::Pass)
         .count();
-    let fix_rate =
-        (!initially_failed.is_empty()).then(|| fixed as f64 / initially_failed.len() as f64);
+    let fix_rate = if !initially_failed.is_empty() {
+        Some(fixed as f64 / initially_failed.len() as f64)
+    } else {
+        None
+    };
 
     let repaired: Vec<&TaskRecord> =
         records.iter().filter(|r| r.fix_attempts > 0 || r.regressed).collect();
     let regressed = repaired.iter().filter(|r| r.regressed).count();
-    let regression_rate = (!repaired.is_empty()).then(|| regressed as f64 / repaired.len() as f64);
+    let regression_rate = if !repaired.is_empty() {
+        Some(regressed as f64 / repaired.len() as f64)
+    } else {
+        None
+    };
 
     let mean_duration_ms = (total > 0).then(|| {
         let sum: u64 = records.iter().map(|r| r.duration_ms).sum();
@@ -214,7 +225,11 @@ pub fn aggregate(records: &[TaskRecord]) -> QualityMetrics {
     }
     for counts in scenario_breakdown.values_mut() {
         let judged = counts.passed + counts.failed;
-        counts.success_rate = (judged > 0).then(|| counts.passed as f64 / judged as f64);
+        counts.success_rate = if judged > 0 {
+            Some(counts.passed as f64 / judged as f64)
+        } else {
+            None
+        };
     }
 
     QualityMetrics {
