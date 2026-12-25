@@ -31,9 +31,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "sisyphus.cluster.ClusterEvent.event",
             "#[allow(clippy::enum_variant_names)]",
         )
-        .compile_protos(
-            &["proto/bridge.proto", "proto/cluster.proto"],
-            &["proto"],
-        )?;
+        .compile_protos(&["proto/bridge.proto", "proto/cluster.proto"], &["proto"])?;
     Ok(())
 }

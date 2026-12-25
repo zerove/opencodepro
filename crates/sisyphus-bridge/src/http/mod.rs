@@ -185,8 +185,14 @@ pub fn build_router(state: RestApiState) -> Router {
         )
         .route("/peer/v1/skills/:id", get(peer_get_skill_handler))
         .route("/api/cognitive/map/:sop_id", get(get_cognitive_map_handler))
-        .route("/api/cognitive/map/:sop_id/stream", get(stream_cognitive_map_handler))
-        .route("/api/cognitive/map/:sop_id/intervene", post(intervene_cognitive_map_handler))
+        .route(
+            "/api/cognitive/map/:sop_id/stream",
+            get(stream_cognitive_map_handler),
+        )
+        .route(
+            "/api/cognitive/map/:sop_id/intervene",
+            post(intervene_cognitive_map_handler),
+        )
         .route("/api/topology", get(topology_handler))
         .route("/api/cognitive/trace", get(cognitive_trace_handler))
         .route(
@@ -211,10 +217,7 @@ pub fn build_router(state: RestApiState) -> Router {
             get(get_current_workspace_handler),
         )
         .route("/api/sops", get(list_sops_handler).post(save_sop_handler))
-        .route(
-            "/api/state",
-            get(get_state_handler),
-        )
+        .route("/api/state", get(get_state_handler))
         .route(
             "/api/state/:key",
             get(get_state_key_handler).put(put_state_key_handler),

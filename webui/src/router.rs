@@ -131,7 +131,10 @@ pub fn app_with_config(
         .route("/chaos", get(chaos_page))
         .route("/cogmap", get(cogmap_page))
         .route("/htmx/dashboard", get(dashboard_htmx))
-        .route("/htmx/roadmap/dashboard/{project_id}", get(roadmap_dashboard_htmx))
+        .route(
+            "/htmx/roadmap/dashboard/{project_id}",
+            get(roadmap_dashboard_htmx),
+        )
         .route("/htmx/sessions", get(sessions_htmx))
         .route("/htmx/session/{id}/detail", get(session_detail_htmx))
         .route("/htmx/dag", get(dag_htmx))
@@ -156,7 +159,10 @@ pub fn app_with_config(
         .route("/api/auth/validate", post(auth_validate))
         .route("/cluster", get(cluster_page))
         .route("/htmx/cluster/status", get(cluster_status_htmx))
-        .route("/htmx/cluster/control-lease", get(cluster_control_lease_htmx))
+        .route(
+            "/htmx/cluster/control-lease",
+            get(cluster_control_lease_htmx),
+        )
         .route("/api/cluster/status", get(api_cluster_status))
         .route(
             "/api/cluster/control/leases/{key}",
