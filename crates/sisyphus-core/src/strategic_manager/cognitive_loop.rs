@@ -1037,22 +1037,20 @@ impl StrategicManager {
         };
 
         if let Ok(sim_res) = log_sim_result {
-            if !sim_res.is_valid {
-                let critical_flaws: Vec<_> = sim_res
-                    .flaws
-                    .iter()
-                    .filter(|f| {
-                        matches!(
-                            f.severity,
-                            sisyphus_intel::simulation::FlawSeverity::Critical
-                        )
-                    })
-                    .collect();
+            let critical_flaws: Vec<_> = sim_res
+                .flaws
+                .iter()
+                .filter(|f| {
+                    matches!(
+                        f.severity,
+                        sisyphus_intel::simulation::FlawSeverity::Critical
+                    )
+                })
+                .collect();
 
-                if !critical_flaws.is_empty() {
-                    let flaw_msg = critical_flaws[0].description.clone();
-                    pivot_reason = Some(format!("Logical Flaw Detected: {}", flaw_msg));
-                }
+            if !critical_flaws.is_empty() {
+                let flaw_msg = critical_flaws[0].description.clone();
+                pivot_reason = Some(format!("Logical Flaw Detected: {}", flaw_msg));
             }
         }
 
