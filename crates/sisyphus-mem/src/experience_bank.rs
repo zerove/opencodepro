@@ -84,11 +84,28 @@ impl std::fmt::Display for LexicalFallbackReason {
     }
 }
 
+/// 嵌入缓存容量（按文本条目数计）。
+const EMBEDDING_CACHE_CAPACITY: usize = 64;
+/// 嵌入缓存生存时间：只用于消除同一请求/短时间内的重复远程嵌入调用。
+const EMBEDDING_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
 /// Vector Experience Bank.
 pub struct VectorExperienceBank {
     store: Arc<MfsStore>,
     vector_store: Arc<crate::vector_memory::VectorMemoryStore>,
     embedding_client: Arc<dyn EmbeddingClient>,
+    /// 文本 → 嵌入向量的短时有界缓存。
+    ///
+    /// 同一文本在一次执行内会被重复请求：prepare 检索、复杂度分析（两次）、
+    /// 反思写入（`record` 为 context_text 生成嵌入）与演进检索。远端 embedding
+    /// 有 HTTP 往返，这 5 次调用此前会原样发出 5 个相同请求。
+    ///
+    /// 等价性前提：`embedding_client` 在 bank 生命周期内固定（桥接启动时构造），
+    /// 同文本 → 同向量（Dummy 为哈希确定性；OpenAI `/embeddings` 对固定
+    /// model+input 确定性）。缓存只替换“对同一文本再次调用嵌入客户端”，
+    /// 不缓存数据库状态——`query_similar` 仍每次重新做向量检索与载入，
+    /// 因此 `record` 之后立刻 `query_similar` 能看到新经验。
+    embedding_cache: parking_lot::Mutex<lru::LruCache<String, (Vec<f32>, std::time::Instant)>>,
     /// 本地写入的单调序号。
     ///
     /// 必需：调用方（如 `execute_and_record`）每次都传入 `vector_clock` 为空、
@@ -144,9 +161,42 @@ impl VectorExperienceBank {
             store,
             vector_store,
             embedding_client,
+            embedding_cache: parking_lot::Mutex::new(lru::LruCache::new(
+                std::num::NonZeroUsize::new(EMBEDDING_CACHE_CAPACITY)
+                    .unwrap_or(std::num::NonZeroUsize::MIN),
+            )),
             local_seq: std::sync::atomic::AtomicU64::new(recovered),
             digest_cache: std::sync::Mutex::new(None),
         })
+    }
+
+    /// 获取文本嵌入，命中未过期缓存时避免重复远程调用。
+    ///
+    /// 错误不缓存（失败后下一次仍会重试并可按原路径降级）。
+    async fn embed_text(&self, text: &str) -> Result<Vec<f32>, TypesError> {
+        {
+            let mut cache = self.embedding_cache.lock();
+            if let Some((vec, stored_at)) = cache.peek(text)
+                && stored_at.elapsed() < EMBEDDING_CACHE_TTL
+            {
+                return Ok(vec.clone());
+            }
+            // 过期条目清掉再走客户端；返回的 guard 到此结束，不跨 await。
+            let _ = cache.pop(text);
+        }
+
+        let embedding = self
+            .embedding_client
+            .embed(text)
+            .await
+            .map_err(|e| TypesError::ExperienceError(format!("embedding failed: {e}")))?;
+
+        let mut cache = self.embedding_cache.lock();
+        cache.put(
+            text.to_string(),
+            (embedding.clone(), std::time::Instant::now()),
+        );
+        Ok(embedding)
     }
 
     #[expect(dead_code)]
@@ -291,11 +341,7 @@ impl VectorExperienceBank {
             // 落库已改变摘要可达集合 → 立刻失效。后续向量索引写入若失败，
             // 也不能把旧摘要留给导出路径（理由见 `invalidate_digest_cache`）。
             self.invalidate_digest_cache();
-            let text_embedding = self
-                .embedding_client
-                .embed(&exp.context_text)
-                .await
-                .map_err(|e| TypesError::ExperienceError(format!("embedding failed: {e}")))?;
+            let text_embedding = self.embed_text(&exp.context_text).await?;
             let metadata = serde_json::json!({
                 "exp_key": key,
                 "success": exp.outcome_success,
@@ -381,11 +427,7 @@ impl VectorExperienceBank {
 
         // 1. Generate text embedding for the context
         let t0 = std::time::Instant::now();
-        let text_embedding = self
-            .embedding_client
-            .embed(&exp.context_text)
-            .await
-            .map_err(|e| TypesError::ExperienceError(format!("embedding failed: {e}")))?;
+        let text_embedding = self.embed_text(&exp.context_text).await?;
         let embed_ms = t0.elapsed().as_millis() as u64;
         exp.embedding = Some(text_embedding.clone());
 
@@ -419,6 +461,9 @@ impl VectorExperienceBank {
         };
         let (store_res, vector_res) = tokio::join!(store_fut, vector_fut);
         let store_ms = store_res?;
+        // 落库已改变摘要可达集合 → 立刻失效。必须放在 `vector_res?` 之前：
+        // 向量索引写入失败时经验行已经在库里，若此时提前返回，摘要会停在旧值。
+        self.invalidate_digest_cache();
         let vector_ms = vector_res?;
         tracing::debug!(
             embed_ms,
@@ -427,10 +472,6 @@ impl VectorExperienceBank {
             total_ms = t1.elapsed().as_millis() as u64,
             "experience_bank.record: embed+store+vector"
         );
-
-        // 落库已改变摘要可达集合 → 立刻失效（不放在函数末尾，理由见
-        // `invalidate_digest_cache`）。
-        self.invalidate_digest_cache();
 
         // 4. If visual embedding is provided, store it in the vector store as well
         if let Some(ref vis_emb) = exp.visual_embedding {
@@ -468,7 +509,7 @@ impl ExperienceBank for VectorExperienceBank {
         let mut all_candidates = Vec::new();
 
         // 1. Text-based Retrieval（嵌入调用失败时词法回退，P2-7）
-        let text_results = match self.embedding_client.embed(&query.query_text).await {
+        let text_results = match self.embed_text(&query.query_text).await {
             Ok(text_query_vec) => {
                 let text_top_k = query.limit * 5;
                 self.vector_store

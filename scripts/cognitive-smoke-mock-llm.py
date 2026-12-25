@@ -14,6 +14,12 @@
     SISYPHUS_LLM_MODEL=mock-tailored \
     SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=true \
       ./target/debug/sisyphus-bridge
+
+也支持 OpenAI 兼容 `/embeddings`（返回确定性 128 维向量），配合
+`SISYPHUS_LLM_EMBEDDING_PROVIDER=openai`、
+`SISYPHUS_LLM_EMBEDDING_ENDPOINT=http://127.0.0.1:11510/v1`、
+`SISYPHUS_LLM_EMBEDDING_MODEL=mock-embed`、`SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=false`
+即可走真实嵌入 HTTP 路径。
 """
 
 import argparse
@@ -62,16 +68,23 @@ def pick_content(payload: dict) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # 关闭 Nagle：HTTP/1.1 keep-alive 下，若 headers 与 body 分两次 write，
+    # 客户端会为第二个小包等待 delayed ACK（实测每次 LLM 调用多出 ~43ms，
+    # 10 次调用即 ~430ms 的测量伪影）。同时把响应合并为单次写出。
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):  # noqa: N802 - 静默访问日志
         pass
 
     def _send_json(self, body: bytes) -> None:
-        self.send_response(200)
-        self.send_header("content-type", "application/json")
-        self.send_header("content-length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        head = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n".encode()
+            + b"Connection: keep-alive\r\n\r\n"
+        )
+        self.wfile.write(head + body)
+        self.wfile.flush()
 
     def do_POST(self):  # noqa: N802
         length = int(self.headers.get("content-length") or 0)
@@ -80,6 +93,32 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
         except json.JSONDecodeError:
             payload = {}
+
+        # OpenAI 兼容 embeddings 端点：供 SISYPHUS_LLM_EMBEDDING_PROVIDER=openai
+        # 的成功路径 smoke 使用（例如验证嵌入缓存/复用行为）。
+        if self.path.rstrip("/").endswith("embeddings"):
+            text = payload.get("input", "")
+            if isinstance(text, list):
+                text = "\n".join(str(x) for x in text)
+            text = str(text)
+            vec = [((len(text) + i) % 17) / 17.0 for i in range(128)]
+            body = json.dumps(
+                {
+                    "object": "list",
+                    "data": [
+                        {
+                            "object": "embedding",
+                            "index": 0,
+                            "embedding": vec,
+                        }
+                    ],
+                    "model": payload.get("model", "mock-embed"),
+                    "usage": {"prompt_tokens": 1, "total_tokens": 1},
+                }
+            ).encode("utf-8")
+            self._send_json(body)
+            return
+
         content = pick_content(payload)
         body = json.dumps(
             {
