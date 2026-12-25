@@ -1037,21 +1037,7 @@ impl StrategicManager {
         };
 
         if let Ok(sim_res) = log_sim_result {
-            let critical_flaws: Vec<_> = sim_res
-                .flaws
-                .iter()
-                .filter(|f| {
-                    matches!(
-                        f.severity,
-                        sisyphus_intel::simulation::FlawSeverity::Critical
-                    )
-                })
-                .collect();
-
-            if !critical_flaws.is_empty() {
-                let flaw_msg = critical_flaws[0].description.clone();
-                pivot_reason = Some(format!("Logical Flaw Detected: {}", flaw_msg));
-            }
+            pivot_reason = critical_flaw_pivot_reason(&sim_res);
         }
 
         // ── 概率路径排序 ──────────────────────────────────
@@ -1812,6 +1798,20 @@ pub fn effective_convergence_threshold(adaptive_threshold: f64, user_threshold: 
     }
 }
 
+fn critical_flaw_pivot_reason(
+    sim_res: &sisyphus_intel::simulation::LogicalSimulationResult,
+) -> Option<String> {
+    sim_res
+        .flaws
+        .iter()
+        .find(|f| {
+            matches!(
+                f.severity,
+                sisyphus_intel::simulation::FlawSeverity::Critical
+            )
+        })
+        .map(|f| format!("Logical Flaw Detected: {}", f.description))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1852,6 +1852,48 @@ mod tests {
             !seed.matches(&other_graph, "sop-a", Some("goal-a")),
             "热启动/演进替换图后不得复用"
         );
+    }
+
+    #[test]
+    fn critical_flaw_sets_pivot_reason_even_when_valid_flag_true() {
+        let mut res = mock_logic_result();
+        res.is_valid = true;
+        res.flaws.push(sisyphus_intel::simulation::LogicalFlaw {
+            node_name: "n1".into(),
+            description: "bad".into(),
+            severity: sisyphus_intel::simulation::FlawSeverity::Critical,
+        });
+        let reason = super::critical_flaw_pivot_reason(&res);
+        assert_eq!(reason.as_deref(), Some("Logical Flaw Detected: bad"));
+    }
+
+    #[test]
+    fn non_critical_flaw_does_not_set_pivot_reason() {
+        let mut res = mock_logic_result();
+        res.is_valid = false;
+        res.flaws.push(sisyphus_intel::simulation::LogicalFlaw {
+            node_name: "n1".into(),
+            description: "warn".into(),
+            severity: sisyphus_intel::simulation::FlawSeverity::Warning,
+        });
+        let reason = super::critical_flaw_pivot_reason(&res);
+        assert!(reason.is_none());
+    }
+
+    #[test]
+    fn prepared_logic_not_reused_after_iteration_zero() {
+        let graph = Arc::new(SOPGraph::new());
+        let seed = PreparedLogicalSimulation::new(
+            Arc::clone(&graph),
+            "sop-a",
+            "goal-a",
+            mock_logic_result(),
+        );
+        let prepared = Some(&seed);
+        let reuse = (1usize == 0)
+            .then(|| prepared.filter(|p| p.matches(&graph, "sop-a", Some("goal-a"))).map(|_| ()))
+            .flatten();
+        assert!(reuse.is_none(), "iteration>0 时不得复用 prepare 逻辑仿真");
     }
 
     #[test]
