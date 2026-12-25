@@ -2385,6 +2385,145 @@ async fn test_all_pivoted_with_real_reflector_is_error() {
     );
 }
 
+#[tokio::test]
+async fn test_predict_failure_short_circuits_before_logical_sim() {
+    struct FailingSimulator;
+    #[async_trait::async_trait]
+    impl sisyphus_intel::Simulator for FailingSimulator {
+        async fn simulate(
+            &self,
+            _graph: Arc<SOPGraph>,
+            _context: &ExecutionContext,
+            _project_id: &str,
+            _sop_id: &str,
+            _goal: Option<&str>,
+        ) -> Result<sisyphus_intel::SimulationResult, sisyphus_types::IntelError> {
+            Err(sisyphus_types::IntelError::Internal("sim boom".into()))
+        }
+    }
+
+    let logical = Arc::new(CountingLogicalSimulator {
+        calls: AtomicUsize::new(0),
+    });
+
+    let intel = Arc::new(sisyphus_intel::SisyphusIntel::new(
+        Arc::new(FailingSimulator),
+        logical.clone(),
+        Arc::new(MockReflector),
+        Arc::new(MockEvolver),
+    ));
+
+    let llm: Arc<dyn sisyphus_types::LlmClient> = Arc::new(sisyphus_tools_llm::DummyLlmClient);
+    let synthesizer: Arc<dyn sisyphus_intel::FlowSynthesizer> = Arc::new(
+        sisyphus_intel::GoalDrivenSynthesizer::new(Arc::new(MockToolExecutor)),
+    );
+
+    let intelligence_manager = Arc::new(IntelligenceManager::new(
+        intel,
+        synthesizer,
+        llm.clone(),
+        Arc::new(sisyphus_tools_llm_tools::expert_reviewer::DefaultExpertReviewer),
+    ));
+
+    let state_store = Arc::new(
+        sisyphus_mem::MfsStore::new("sqlite::memory:", &sisyphus_types::CacheConfig::default())
+            .await
+            .expect("in-memory MfsStore"),
+    );
+    let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.expect("sqlite pool");
+    let sop_store =
+        Arc::new(sisyphus_mem::SopSqlStore::new(pool.clone()).await.expect("sop store"));
+    let knowledge = Arc::new(sisyphus_knowledge::AssetManager::new(
+        std::path::PathBuf::from(".omo/test_knowledge_predict_short_circuit"),
+    ));
+    let intervention = Arc::new(crate::intervention_manager::InterventionManager::new());
+    let internalization = Arc::new(crate::internalization_manager::InternalizationManager::new(
+        llm.clone(),
+        knowledge.clone(),
+    ));
+    let execution_manager = Arc::new(ExecutionManager::new(
+        state_store.clone(),
+        sop_store,
+        Arc::new(MockToolExecutor),
+        Arc::new(MockTestExecutor),
+        intervention.clone(),
+        internalization.clone(),
+        None,
+    ));
+
+    let config = CognitiveLoopConfig {
+        max_iterations: 1,
+        convergence_threshold: 0.01,
+        llm_stage_timeout_secs: 30,
+        adaptive_depth: sisyphus_types::config::AdaptiveDepthConfig::default(),
+        anomaly_detector: sisyphus_types::config::AnomalyDetectorConfig::default(),
+        token_budget: sisyphus_types::config::TokenBudgetConfig::default(),
+    };
+
+    let benchmark = Arc::new(parking_lot::Mutex::new(
+        sisyphus_types::ContinuousBenchmark::new(".omo/test_bench_predict_short_circuit"),
+    ));
+    let meta_learner = Arc::new(parking_lot::Mutex::new(sisyphus_types::MetaLearner::new(
+        ".omo/test_meta_predict_short_circuit",
+    )));
+    let roadmap = Arc::new(sisyphus_roadmap::RoadmapManager::new(
+        state_store.clone(),
+        Arc::new({
+            let store =
+                sisyphus_mem::RoadmapSqlStore::new(pool.clone()).await.expect("roadmap store");
+            store.init_schema().await.expect("init roadmap schema");
+            store
+        }),
+        Arc::new(sisyphus_roadmap::proposal_manager::ProposalManager::new(
+            state_store.clone(),
+        )),
+    ));
+
+    let manager = StrategicManager::new(
+        intelligence_manager,
+        execution_manager,
+        config,
+        Arc::new(crate::AgentChannel::new()),
+        benchmark,
+        meta_learner,
+        Arc::new(MockExperienceBank),
+        knowledge,
+        roadmap,
+        intervention,
+        internalization,
+        None,
+        Arc::new(sisyphus_tools_executor::executor::test_cmds::TestExecutor::new()),
+    );
+
+    let err = match manager
+        .run_cognitive_loop(
+            Arc::new(SOPGraph::default()),
+            "predict-short-circuit",
+            None,
+            None,
+            None,
+            None,
+            |_id, _e| {},
+            None,
+            None,
+        )
+        .await
+    {
+        Ok(_) => panic!("simulate failure should propagate"),
+        Err(e) => e,
+    };
+
+    assert!(
+        err.to_string().contains("sim boom"),
+        "unexpected error: {err}"
+    );
+    assert_eq!(
+        logical.calls.load(Ordering::SeqCst),
+        0,
+        "logical simulator must not run when MonteCarlo simulate fails (sequential short-circuit contract)"
+    );
+}
+
 /// 构造使用生产 `StandardReflector` 的 manager（不注入任何脚本化偏差）。
 ///
 /// 与 `setup_manager_with_reflector` 的唯一区别是 reflector 实例；其余
