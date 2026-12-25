@@ -26,7 +26,8 @@ import argparse
 import json
 import re
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 
 
 def pick_content(payload: dict) -> str:
@@ -81,7 +82,7 @@ class Handler(BaseHTTPRequestHandler):
             b"HTTP/1.1 200 OK\r\n"
             b"Content-Type: application/json\r\n"
             + f"Content-Length: {len(body)}\r\n".encode()
-            + b"Connection: keep-alive\r\n\r\n"
+            + b"Connection: close\r\n\r\n"
         )
         self.wfile.write(head + body)
         self.wfile.flush()
@@ -146,8 +147,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(b'{"status":"ok"}')
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=11510)
     args = parser.parse_args()
-    HTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    Server(("127.0.0.1", args.port), Handler).serve_forever()
