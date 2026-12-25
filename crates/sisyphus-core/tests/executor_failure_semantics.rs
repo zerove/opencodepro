@@ -124,8 +124,8 @@ async fn single_node_failure(streaming: bool) {
         exec.execute(Arc::new(graph), start, tools.clone()).await
     };
     assert_tool_failure(result.expect_err("失败工具不得返回成功上下文"), "failed");
-    // 默认测量执行失败后会回退普通执行，既有重试次数不变。
-    assert_eq!(tools.calls.load(Ordering::SeqCst), 2);
+    // 失败原样传播：默认 execute_measured 委托 execute 一次，不得二次重试。
+    assert_eq!(tools.calls.load(Ordering::SeqCst), 1);
     if streaming {
         let mut failed = 0;
         while let Some(event) = rx.recv().await {
@@ -222,20 +222,22 @@ async fn successor_failure_is_not_hidden_by_successful_root() {
 }
 
 #[tokio::test]
-async fn retry_and_measurement_fallback_can_recover() {
-    for failures in [1, 2] {
+async fn retry_recovers_within_attempt_budget() {
+    // max_retries = failures ⇒ failures+1 次尝试，恰好最后一次成功；
+    // 每次失败只消耗一次工具调用（不再有测量回退的“隐形额外尝试”）。
+    for failures in [1usize, 2] {
         let dir = tempfile::tempdir().expect("临时目录");
         let tools = Tools::new(failures);
         let mut graph = SOPGraph::new();
         let start = graph.add_node(Arc::new(RetrySOPNode {
             name: "retry".into(),
             child: node("child", tools.clone()),
-            max_retries: 1,
+            max_retries: failures as u32,
         }));
         let ctx = executor(&dir)
             .execute(Arc::new(graph), start, tools.clone())
             .await
-            .expect("测量回退或节点重试成功仍应成功");
+            .expect("节点重试成功");
         assert_eq!(
             ctx.get_result("retry").expect("重试输出").as_str(),
             Some("ok")
@@ -261,7 +263,7 @@ async fn exhausted_retry_is_an_error() {
             if node_name == "retry"
                 && matches!(*source, TypesError::NodeExecutionError(_))
     ));
-    assert_eq!(tools.calls.load(Ordering::SeqCst), 4);
+    assert_eq!(tools.calls.load(Ordering::SeqCst), 2);
 }
 
 async fn branch_recovery(recovery_fails: bool) {

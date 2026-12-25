@@ -52,18 +52,16 @@ pub struct WasmSOPNode {
 impl SOPNode for WasmSOPNode {
     async fn execute(&self, ctx: &ExecutionContext) -> Result<NodeOutput, TypesError> {
         let args = self.args.clone();
-        // P2-9 燃料真相管道：优先走带测量的路径。
+        // P2-9 燃料真相管道：统一走带测量的路径。
+        //
+        // `ToolExecutor::execute_measured` 的默认实现直接委托 `execute`（返回
+        // `measurement = None`），所有覆写实现也只在真实执行失败时返回 Err
+        // ——没有任何实现用 Err 表示“没有测量能力”。因此 Err 就是工具失败，
+        // 必须原样传播：旧实现在这里用空 args 二次调用 `execute`，既对失败的
+        // 工具重复执行一次，又丢弃原始参数并用第二次错误掩盖根因（实测
+        // `web_fetch` 的外部网络错误被改写成 `missing or non-string arg 'url'`）。
         let (result, measurement) =
-            match self.executor.execute_measured(&self.tool_id, args, self.fuel_limit).await {
-                Ok((data, Some(m))) => (data, Some(m)),
-                Ok((data, None)) => (data, None),
-                // 测量路径失败时回退普通执行，保持行为兼容。
-                Err(_) => {
-                    let data =
-                        self.executor.execute(&self.tool_id, Vec::new(), self.fuel_limit).await?;
-                    (data, None)
-                },
-            };
+            self.executor.execute_measured(&self.tool_id, args, self.fuel_limit).await?;
         if let Some(m) = measurement {
             ctx.record_measurement(&self.name, m);
         }
@@ -566,7 +564,6 @@ mod fuel_truth_tests {
     /// 提供真实测量的执行器（模拟 sandboxd / in-process WASM 路径）。
     struct MeasuringExecutor {
         fuel: u64,
-        fail_measured: bool,
     }
     #[async_trait]
     impl ToolExecutor for MeasuringExecutor {
@@ -584,21 +581,14 @@ mod fuel_truth_tests {
             _args: Vec<u8>,
             _fuel_limit: u64,
         ) -> Result<(Vec<u8>, Option<ExecutionMeasurement>), TypesError> {
-            if self.fail_measured {
-                Err(TypesError::ToolExecutionError {
-                    tool_id: "t".into(),
-                    details: "measured path down".into(),
-                })
-            } else {
-                Ok((
-                    b"measured".to_vec(),
-                    Some(ExecutionMeasurement {
-                        fuel_consumed: self.fuel,
-                        duration_ms: 7,
-                        peak_memory_bytes: None,
-                    }),
-                ))
-            }
+            Ok((
+                b"measured".to_vec(),
+                Some(ExecutionMeasurement {
+                    fuel_consumed: self.fuel,
+                    duration_ms: 7,
+                    peak_memory_bytes: None,
+                }),
+            ))
         }
     }
 
@@ -615,10 +605,7 @@ mod fuel_truth_tests {
     /// 有测量能力时必须写入 ctx，且输出走测量路径。
     #[tokio::test]
     async fn test_measured_path_records_measurement() {
-        let node = wasm_node(Arc::new(MeasuringExecutor {
-            fuel: 4321,
-            fail_measured: false,
-        }));
+        let node = wasm_node(Arc::new(MeasuringExecutor { fuel: 4321 }));
         let ctx = ExecutionContext::new();
         let out = node.execute(&ctx).await.expect("execute must succeed");
         assert_eq!(out.0.as_str(), Some("measured"));
@@ -655,16 +642,63 @@ mod fuel_truth_tests {
         );
     }
 
-    /// 测量路径失败时回退普通执行，保证兼容。
+    /// 测量路径失败时必须原样传播，不得用空 args 二次调用 `execute`。
+    struct FailingMeasuredExecutor {
+        execute_calls: std::sync::atomic::AtomicUsize,
+    }
+    #[async_trait]
+    impl ToolExecutor for FailingMeasuredExecutor {
+        async fn execute(
+            &self,
+            _tool_id: &str,
+            _args: Vec<u8>,
+            _fuel_limit: u64,
+        ) -> Result<Vec<u8>, TypesError> {
+            self.execute_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(b"should not be called".to_vec())
+        }
+        async fn execute_measured(
+            &self,
+            tool_id: &str,
+            args: Vec<u8>,
+            _fuel_limit: u64,
+        ) -> Result<(Vec<u8>, Option<ExecutionMeasurement>), TypesError> {
+            Err(TypesError::ToolExecutionError {
+                tool_id: tool_id.into(),
+                details: format!("boom args={}", String::from_utf8_lossy(&args)),
+            })
+        }
+    }
+
+    /// 回归：失败的工具不得被二次执行，且原始错误与实参必须保留。
+    ///
+    /// 旧实现在 `execute_measured` 返回 Err 后以 `Vec::new()` 再调 `execute`，
+    /// 实测把 `web_fetch` 的网络错误掩盖成 `missing or non-string arg 'url'`。
     #[tokio::test]
-    async fn test_fallback_on_measured_failure() {
-        let node = wasm_node(Arc::new(MeasuringExecutor {
-            fuel: 1,
-            fail_measured: true,
-        }));
+    async fn test_measured_failure_propagates_without_second_execute() {
+        let executor = Arc::new(FailingMeasuredExecutor {
+            execute_calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let executor_dyn: Arc<dyn ToolExecutor> = executor.clone();
+        let mut node = wasm_node(executor_dyn);
+        node.args = br#"{"url":"https://example.invalid"}"#.to_vec();
         let ctx = ExecutionContext::new();
-        let out = node.execute(&ctx).await.expect("fallback must succeed");
-        assert_eq!(out.0.as_str(), Some("plain"));
+
+        let err = node.execute(&ctx).await.expect_err("measured failure must propagate");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("boom"),
+            "original error must be preserved: {msg}"
+        );
+        assert!(
+            msg.contains("example.invalid"),
+            "original args must reach execute_measured: {msg}"
+        );
+        assert_eq!(
+            executor.execute_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "must not retry the failed tool via execute()"
+        );
         assert!(ctx.get_measurement("burn_node").is_none());
     }
 }
