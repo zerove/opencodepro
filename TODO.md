@@ -167,7 +167,7 @@
 - [ ] **CI 监控**: nightly 滚动可能引入新 clippy lint, 定期检查 — clippy 无警告，全量测试通过
 
 ### 阶段 4.1: rustc 1.98 升级后 CI 修复 (2026-08-31)
-- [ ] **clippy 7 处 -D warnings 编译错误** (rustc 1.98 新增 lint)
+- [x] **clippy 7 处 -D warnings 编译错误** (rustc 1.98 新增 lint) （证据：`make ci-quick`）
     - sisyphus-types: `AssetKind::SOP` / `AssetContent::SOP` → `#[allow(clippy::upper_case_acronyms)]`（业务术语）
     - sisyphus-bridge-api/build.rs: `type_attribute("sisyphus.bridge.BridgeEvent.event", ...)` 给生成的 oneof Event 注入 allow（protobuf 字段名后缀 Update 不可改）
     - sisyphus-tools-llm: `RetryPolicy`/`TlsRoots` 改 `#[derive(Default)]`；`format!()` 改 `.to_string()`（useless_format）
@@ -176,8 +176,8 @@
     - sisyphus-intel: `CognitiveDepth::to_config` 改 `self`（Copy + to_ 前缀约定）
     - evals: `total` → `_total`；`%4 == 0` 改 `is_multiple_of`
     - config.example.toml: 删除 line 144-149 重复 `[cognitive_loop]` 段
-- [ ] **rustfmt 1.98 链式格式变更**: `cargo fmt --all` 应用，376 文件风格统一，行为不变
-- [ ] **token_budget 端到端补齐**:
+- [x] **rustfmt 1.98 链式格式变更**: `cargo fmt --all` 应用，376 文件风格统一，行为不变 （证据：`make ci-quick`）
+- [x] **token_budget 端到端补齐**: （证据：`make ci-quick`）
     - `TokenBudgetConfig::validate()` (reserve_ratio ∈ [0,1]，cap=0 拒绝，None 允许)
     - `CognitiveLoopConfig::validate()` 接入 token_budget
     - env override: `SISYPHUS_COGNITIVE_LOOP_TOKEN_BUDGET_CAP` (空字符串清空), `_RESERVE_RATIO`
