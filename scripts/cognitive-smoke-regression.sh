@@ -21,9 +21,9 @@ mkdir -p "$OUT"
 CONFIG="${SISYPHUS_CONFIG:-/tmp/opencode/smoke-config.toml}"
 if [ ! -f "$CONFIG" ]; then
   mkdir -p "$(dirname "$CONFIG")"
-  cat > "$CONFIG" <<'TOML'
-bridge_address = "[::1]:15061"
-bridge_api_url = "http://[::1]:18091"
+  cat > "$CONFIG" <<TOML
+bridge_address = "http://[::1]:${GRPC_PORT}"
+http_address = "http://[::1]:${HTTP_PORT}"
 max_iterations = 5
 convergence_threshold = 0.01
 llm_stage_timeout_secs = 30
@@ -38,6 +38,8 @@ MOCK_PID=$!
 cd "$OUT"
 env \
   SISYPHUS_CONFIG="$CONFIG" \
+  SISYPHUS_BRIDGE_ADDRESS="http://[::1]:${GRPC_PORT}" \
+  SISYPHUS_HTTP_ADDRESS="http://[::1]:${HTTP_PORT}" \
   SISYPHUS_LLM_API_KEY=mock \
   SISYPHUS_LLM_ENDPOINT="http://127.0.0.1:${MOCK_PORT}/v1/chat/completions" \
   SISYPHUS_LLM_MODEL=mock-tailored \
