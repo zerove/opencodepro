@@ -8,18 +8,14 @@
 不用于评估模型质量，也不替代真实 LLM workload。
 
 用法：
-    scripts/cognitive-smoke-mock-llm.py --port 11510
+    scripts/cognitive-smoke-mock-llm.py --port 11510 --log /tmp/opencode/mock_requests.jsonl
     SISYPHUS_LLM_API_KEY=mock \
     SISYPHUS_LLM_ENDPOINT=http://127.0.0.1:11510/v1/chat/completions \
     SISYPHUS_LLM_MODEL=mock-tailored \
     SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=true \
       ./target/debug/sisyphus-bridge
 
-也支持 OpenAI 兼容 `/embeddings`（返回确定性 128 维向量），配合
-`SISYPHUS_LLM_EMBEDDING_PROVIDER=openai`、
-`SISYPHUS_LLM_EMBEDDING_ENDPOINT=http://127.0.0.1:11510/v1`、
-`SISYPHUS_LLM_EMBEDDING_MODEL=mock-embed`、`SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY=false`
-即可走真实嵌入 HTTP 路径。
+也支持 OpenAI 兼容 `/embeddings`（返回确定性 128 维向量）。
 """
 
 import argparse
@@ -28,6 +24,8 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+DELAY_MS = 0
+LOG_PATH = None
 
 
 def pick_content(payload: dict) -> str:
@@ -69,9 +67,7 @@ def pick_content(payload: dict) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    # 关闭 Nagle：HTTP/1.1 keep-alive 下，若 headers 与 body 分两次 write，
-    # 客户端会为第二个小包等待 delayed ACK（实测每次 LLM 调用多出 ~43ms，
-    # 10 次调用即 ~430ms 的测量伪影）。同时把响应合并为单次写出。
+    # 关闭 Nagle：合并头与 body 单次写出，减少本地 smoke 的测量伪影。
     disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):  # noqa: N802 - 静默访问日志
@@ -87,7 +83,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(head + body)
         self.wfile.flush()
 
+    def _record(self, record: dict) -> None:
+        if not LOG_PATH:
+            return
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
     def do_POST(self):  # noqa: N802
+        started = time.time()
         length = int(self.headers.get("content-length") or 0)
         raw = self.rfile.read(length) if length else b""
         try:
@@ -95,8 +98,6 @@ class Handler(BaseHTTPRequestHandler):
         except json.JSONDecodeError:
             payload = {}
 
-        # OpenAI 兼容 embeddings 端点：供 SISYPHUS_LLM_EMBEDDING_PROVIDER=openai
-        # 的成功路径 smoke 使用（例如验证嵌入缓存/复用行为）。
         if self.path.rstrip("/").endswith("embeddings"):
             text = payload.get("input", "")
             if isinstance(text, list):
@@ -107,26 +108,34 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "object": "list",
                     "data": [
-                        {
-                            "object": "embedding",
-                            "index": 0,
-                            "embedding": vec,
-                        }
+                        {"object": "embedding", "index": 0, "embedding": vec}
                     ],
                     "model": payload.get("model", "mock-embed"),
                     "usage": {"prompt_tokens": 1, "total_tokens": 1},
                 }
             ).encode("utf-8")
+            self._record(
+                {
+                    "kind": "embed",
+                    "path": self.path,
+                    "input": text,
+                    "ts": started,
+                    "elapsed_ms": int((time.time() - started) * 1000),
+                }
+            )
             self._send_json(body)
             return
 
+        messages = payload.get("messages") or []
+        prompt = "\n".join(str(m.get("content", "")) for m in messages)
         content = pick_content(payload)
+        if DELAY_MS > 0:
+            time.sleep(DELAY_MS / 1000.0)
         body = json.dumps(
             {
-                "id": "mock-cognitive-smoke-1",
+                "id": "mock-chatcmpl",
                 "object": "chat.completion",
-                "created": int(time.time()),
-                "model": "mock-tailored",
+                "model": payload.get("model", "mock"),
                 "choices": [
                     {
                         "index": 0,
@@ -141,6 +150,15 @@ class Handler(BaseHTTPRequestHandler):
                 },
             }
         ).encode("utf-8")
+        self._record(
+            {
+                "kind": "chat",
+                "path": self.path,
+                "prompt": prompt,
+                "ts": started,
+                "elapsed_ms": int((time.time() - started) * 1000),
+            }
+        )
         self._send_json(body)
 
     def do_GET(self):  # noqa: N802
@@ -155,5 +173,9 @@ class Server(ThreadingHTTPServer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=11510)
+    parser.add_argument("--delay-ms", type=int, default=0)
+    parser.add_argument("--log", default=None, help="append JSONL request records")
     args = parser.parse_args()
+    DELAY_MS = args.delay_ms
+    LOG_PATH = args.log
     Server(("127.0.0.1", args.port), Handler).serve_forever()

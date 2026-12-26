@@ -91,7 +91,7 @@ HEAVY_PACKAGES = sisyphus-sandbox sisyphus-sandboxd sisyphus-tests
 .PHONY: check-bridge build-bridge test-bridge check-bridge-160
 .PHONY: check-bridge-nosandbox test-bridge-nosandbox
 .PHONY: check-sandbox build-sandboxd test-sandbox check-sandboxd test-sandboxd test-tests check-tests test-heavy test-bridge-heavy
-.PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record
+.PHONY: test-bridge-full test-bridge-dedicated test-cli-handlers smoke-bridge-record smoke-cognitive-regression
 .PHONY: test-ci
 .PHONY: perf-analyze
 .PHONY: perf-regression perf-regression-bridge perf-tui long-run-stability cognitive-stage-baseline cognitive-stage-snapshot cognitive-stage-snapshot-summary
@@ -529,6 +529,11 @@ test-bridge-full: $(BRIDGE_DEPS)
 # 与仓库 CI 策略一致：不进 `cargo test --workspace`（bridge 重型 crate 默认排除）。
 smoke-bridge-record:
 	CARGO_BUILD_JOBS=1 scripts/bridge-record-smoke.sh
+
+# 认知 smoke 回归守护（mock LLM，检查调用数/回退信号；不宣称生产性能）
+smoke-cognitive-regression:
+	CARGO_BUILD_JOBS=1 cargo build -p sisyphus-bridge
+	OUT=/tmp/opencode/cognitive-smoke-regression scripts/cognitive-smoke-regression.sh target/debug/sisyphus-bridge
 
 # — bridge dedicated-runner tests（#[ignore = "requires dedicated runner"] 用例）—
 #
