@@ -469,9 +469,9 @@ async fn test_checkpoint_save_and_load() {
         verification_output: None,
     };
 
-    dev.save_checkpoint("test", "ctx", &[1], std::slice::from_ref(&step_result), &[]);
+    dev.save_checkpoint("test", "ctx", &[1], std::slice::from_ref(&step_result), &[]).await;
 
-    let loaded = dev.load_checkpoint().unwrap();
+    let loaded = dev.load_checkpoint().await.unwrap();
     assert_eq!(loaded.goal, "test");
     assert_eq!(loaded.completed_step_ids, vec![1]);
     assert_eq!(loaded.step_results[0].step_id, 1);
@@ -549,7 +549,8 @@ async fn test_develop_resume_ignores_checkpoint_for_other_goal() {
         &[1],
         std::slice::from_ref(&stale),
         &[],
-    );
+    )
+    .await;
 
     let resumed = dev.develop("T2.1 Slice1 Goal", "ctx", false, true).await.unwrap();
     assert_eq!(resumed.overall_status, DevOverallStatus::Success);
@@ -579,7 +580,7 @@ async fn test_develop_resume_drops_steps_absent_from_new_plan() {
         output: "phantom".to_string(),
         verification_output: None,
     };
-    dev.save_checkpoint("T2.1 Slice1 Goal", "ctx", &[1, 99], &[done, phantom], &[]);
+    dev.save_checkpoint("T2.1 Slice1 Goal", "ctx", &[1, 99], &[done, phantom], &[]).await;
 
     let resumed = dev.develop("T2.1 Slice1 Goal", "ctx", false, true).await.unwrap();
     assert_eq!(

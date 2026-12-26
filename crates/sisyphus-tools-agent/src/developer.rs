@@ -708,7 +708,7 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     /// 原子写：同目录临时文件写满并 sync 后 rename 到目标路径，避免读到半截 JSON。
     /// 失败不改签名（多处 best-effort 调用点），改用 `tracing::warn!` 带 dir 与
     /// error 让失败可见，但不把检查点故障升级为开发流程失败。
-    fn save_checkpoint(
+    async fn save_checkpoint(
         &self,
         goal: &str,
         project_context: &str,
@@ -716,7 +716,7 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
         results: &[StepResult],
         artifacts: &[String],
     ) {
-        let Some(ref dir) = self.checkpoint_dir else {
+        let Some(dir) = self.checkpoint_dir.clone() else {
             return;
         };
         let cp = DevCheckpoint {
@@ -738,13 +738,23 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 return;
             },
         };
-        if let Err(e) = Self::write_checkpoint_atomic(dir, &json) {
-            tracing::warn!(
+        let dir_for_log = dir.clone();
+        let write =
+            tokio::task::spawn_blocking(move || Self::write_checkpoint_atomic(&dir, &json)).await;
+        match write {
+            Ok(Ok(())) => {},
+            Ok(Err(e)) => tracing::warn!(
                 target: "dev",
-                dir = %dir.display(),
+                dir = %dir_for_log.display(),
                 error = %e,
                 "checkpoint 保存失败"
-            );
+            ),
+            Err(e) => tracing::warn!(
+                target: "dev",
+                dir = %dir_for_log.display(),
+                error = %e,
+                "checkpoint 保存任务失败"
+            ),
         }
     }
 
@@ -779,19 +789,36 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     ///
     /// 文件不存在仍静默返回 `None`；文件存在但读失败或 JSON 解析失败时
     /// `tracing::warn!` 带完整 path 与 error 后回 `None`（恢复路径将整轮重计划）。
-    pub fn load_checkpoint(&self) -> Option<DevCheckpoint> {
+    pub async fn load_checkpoint(&self) -> Option<DevCheckpoint> {
         let path = self.checkpoint_dir.as_ref()?.join("dev_checkpoint.json");
-        if !path.exists() {
-            return None;
-        }
-        let content = match std::fs::read_to_string(&path) {
-            Ok(content) => content,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(e) => {
+        let path_for_io = path.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            if !path_for_io.exists() {
+                return Ok::<Option<String>, std::io::Error>(None);
+            }
+            match std::fs::read_to_string(&path_for_io) {
+                Ok(content) => Ok(Some(content)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e),
+            }
+        })
+        .await;
+        let content = match read {
+            Ok(Ok(Some(content))) => content,
+            Ok(Ok(None)) => return None,
+            Ok(Err(e)) => {
                 tracing::warn!(
                     path = %path.display(),
                     error = %e,
                     "failed to read developer checkpoint; falling back to fresh plan"
+                );
+                return None;
+            },
+            Err(e) => {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %e,
+                    "checkpoint read task failed; falling back to fresh plan"
                 );
                 return None;
             },
@@ -812,20 +839,30 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     /// Clear checkpoint (call after successful completion).
     ///
     /// `NotFound` 静默；其它删除错误同样 `tracing::warn!` 带完整 path 与 error。
-    pub fn clear_checkpoint(&self) {
-        if let Some(ref dir) = self.checkpoint_dir {
-            let path = dir.join("dev_checkpoint.json");
-            match std::fs::remove_file(&path) {
-                Ok(()) => {},
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
-                Err(e) => {
-                    tracing::warn!(
-                        path = %path.display(),
-                        error = %e,
-                        "failed to clear developer checkpoint"
-                    );
-                },
-            }
+    pub async fn clear_checkpoint(&self) {
+        let Some(dir) = self.checkpoint_dir.clone() else {
+            return;
+        };
+        let path = dir.join("dev_checkpoint.json");
+        let path_for_log = path.clone();
+        let res = tokio::task::spawn_blocking(move || std::fs::remove_file(&path)).await;
+        match res {
+            Ok(Ok(())) => {},
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    path = %path_for_log.display(),
+                    error = %e,
+                    "failed to clear developer checkpoint"
+                );
+            },
+            Err(e) => {
+                tracing::warn!(
+                    path = %path_for_log.display(),
+                    error = %e,
+                    "checkpoint clear task failed"
+                );
+            },
         }
     }
 
@@ -856,6 +893,7 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
         let (plan, existing_results, mut artifacts) = if resume {
             let reusable = self
                 .load_checkpoint()
+                .await
                 .filter(|cp| cp.goal == goal && cp.project_context == project_context);
             if let Some(cp) = reusable {
                 let plan = self.plan(goal, project_context).await?;
@@ -919,7 +957,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                         &step_results.iter().map(|r| r.step_id).collect::<Vec<_>>(),
                         &step_results,
                         &artifacts,
-                    );
+                    )
+                    .await;
                     continue;
                 }
                 let step = (*step).clone();
@@ -945,7 +984,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                             &step_results.iter().map(|r| r.step_id).collect::<Vec<_>>(),
                             &step_results,
                             &artifacts,
-                        );
+                        )
+                        .await;
                     }
                 }
             }
@@ -960,7 +1000,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                         &step_results.iter().map(|r| r.step_id).collect::<Vec<_>>(),
                         &step_results,
                         &artifacts,
-                    );
+                    )
+                    .await;
                 }
             }
         } else {
@@ -983,7 +1024,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                         &step_results.iter().map(|r| r.step_id).collect::<Vec<_>>(),
                         &step_results,
                         &artifacts,
-                    );
+                    )
+                    .await;
                     continue;
                 }
                 let result = self.run_step_with_fix(step).await;
@@ -995,7 +1037,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                     &step_results.iter().map(|r| r.step_id).collect::<Vec<_>>(),
                     &step_results,
                     &artifacts,
-                );
+                )
+                .await;
             }
         }
 
@@ -1031,7 +1074,7 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
 
         // Clear checkpoint on success
         if report.overall_status == DevOverallStatus::Success {
-            self.clear_checkpoint();
+            self.clear_checkpoint().await;
         }
 
         Ok(report)
@@ -1741,8 +1784,8 @@ mod checkpoint_atomic_tests {
         }
     }
 
-    #[test]
-    fn checkpoint_atomic_roundtrip_overwrite_no_tmp_residue() {
+    #[tokio::test]
+    async fn checkpoint_atomic_roundtrip_overwrite_no_tmp_residue() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         // checkpoint_dir 指向尚不存在的 nested 子目录，验证保留 create_dir_all 行为。
         let checkpoint_dir = dir.path().join("nested");
@@ -1753,8 +1796,8 @@ mod checkpoint_atomic_tests {
             output: "ok".to_string(),
             verification_output: Some("verified".to_string()),
         }];
-        dev.save_checkpoint("goal-1", "ctx-1", &[1], &results, &["a.txt".to_string()]);
-        let loaded = dev.load_checkpoint().expect("往返应能 load 回检查点");
+        dev.save_checkpoint("goal-1", "ctx-1", &[1], &results, &["a.txt".to_string()]).await;
+        let loaded = dev.load_checkpoint().await.expect("往返应能 load 回检查点");
         assert_checkpoint_eq(
             &loaded,
             &DevCheckpoint {
@@ -1768,8 +1811,8 @@ mod checkpoint_atomic_tests {
         assert_no_tmp_residue(&checkpoint_dir);
 
         // 覆盖：第二次 save 应整文件替换，load 回读到新内容且无残留。
-        dev.save_checkpoint("goal-2", "ctx-2", &[1, 2], &results, &["b.txt".to_string()]);
-        let loaded2 = dev.load_checkpoint().expect("覆盖后应能 load 回检查点");
+        dev.save_checkpoint("goal-2", "ctx-2", &[1, 2], &results, &["b.txt".to_string()]).await;
+        let loaded2 = dev.load_checkpoint().await.expect("覆盖后应能 load 回检查点");
         assert_eq!(loaded2.goal, "goal-2");
         assert_eq!(loaded2.project_context, "ctx-2");
         assert_eq!(loaded2.completed_step_ids, vec![1, 2]);
@@ -1784,8 +1827,8 @@ mod checkpoint_atomic_tests {
         );
     }
 
-    #[test]
-    fn checkpoint_atomic_parent_is_file_no_panic_no_residue() {
+    #[tokio::test]
+    async fn checkpoint_atomic_parent_is_file_no_panic_no_residue() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         let blocker = dir.path().join("blocker");
         std::fs::write(&blocker, "not-a-dir").expect("写阻挡普通文件");
@@ -1797,8 +1840,8 @@ mod checkpoint_atomic_tests {
         );
         let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(&blocker);
         // 不 panic：save_checkpoint 内部 warn 后返回。
-        dev.save_checkpoint("goal", "ctx", &[1], &[], &[]);
-        assert!(dev.load_checkpoint().is_none());
+        dev.save_checkpoint("goal", "ctx", &[1], &[], &[]).await;
+        assert!(dev.load_checkpoint().await.is_none());
         assert_eq!(
             std::fs::read_to_string(&blocker).expect("阻挡文件应原样保留"),
             "not-a-dir"
@@ -1806,23 +1849,23 @@ mod checkpoint_atomic_tests {
         assert_no_tmp_residue(dir.path());
     }
 
-    #[test]
-    fn checkpoint_load_missing_file_returns_none() {
+    #[tokio::test]
+    async fn checkpoint_load_missing_file_returns_none() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
-        assert!(dev.load_checkpoint().is_none(), "缺失文件应回 None");
+        assert!(dev.load_checkpoint().await.is_none(), "缺失文件应回 None");
         // 清理缺失文件为 NotFound 静默分支：不 panic、不新建文件。
-        dev.clear_checkpoint();
+        dev.clear_checkpoint().await;
         assert!(!dir.path().join("dev_checkpoint.json").exists());
     }
 
-    #[test]
-    fn checkpoint_load_corrupt_json_returns_none_and_preserves_file() {
+    #[tokio::test]
+    async fn checkpoint_load_corrupt_json_returns_none_and_preserves_file() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         let path = dir.path().join("dev_checkpoint.json");
         std::fs::write(&path, "{ this is not json").expect("写损坏检查点");
         let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
-        assert!(dev.load_checkpoint().is_none(), "损坏 JSON 应回 None");
+        assert!(dev.load_checkpoint().await.is_none(), "损坏 JSON 应回 None");
         assert_eq!(
             std::fs::read_to_string(&path).expect("损坏文件应仍可读"),
             "{ this is not json",
@@ -1830,25 +1873,25 @@ mod checkpoint_atomic_tests {
         );
     }
 
-    #[test]
-    fn checkpoint_load_directory_path_returns_none_no_panic() {
+    #[tokio::test]
+    async fn checkpoint_load_directory_path_returns_none_no_panic() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         // dev_checkpoint.json 本身是目录：存在但 read_to_string 读失败（IsADirectory）。
         std::fs::create_dir(dir.path().join("dev_checkpoint.json")).expect("建目录占位");
         let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
         assert!(
-            dev.load_checkpoint().is_none(),
+            dev.load_checkpoint().await.is_none(),
             "目录路径读失败应回 None 且不 panic"
         );
     }
 
-    #[test]
-    fn checkpoint_clear_removes_existing_file() {
+    #[tokio::test]
+    async fn checkpoint_clear_removes_existing_file() {
         let dir = tempfile::tempdir().expect("创建唯一临时目录");
         let path = dir.path().join("dev_checkpoint.json");
         std::fs::write(&path, "{}").expect("写检查点占位");
         let dev = Developer::new(Arc::new(DummyLlmClient)).with_checkpoint(dir.path());
-        dev.clear_checkpoint();
+        dev.clear_checkpoint().await;
         assert!(!path.exists(), "clear 应删除已有检查点文件");
     }
     // 注：clear_checkpoint 的非 NotFound 删除错误分支（warn）难以直测：
