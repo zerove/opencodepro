@@ -1,5 +1,7 @@
 # Sisyphus 优化演进任务列表
 
+> 状态注记（2026-12-26）：Phase 1/2 条目全部完成，无活跃项；后续工作见 `TODO.md` 与 `docs/plans/parallel-coding-agent-maturity-roadmap.md`。
+
 ## Phase 1: 基础设施与审计
 - [x] #01: 建立性能监测基准线（快照见 `docs/benchmarks/perf-baseline-2026-12-10.md` 与采样 `docs/benchmarks/perf-baseline-cli-2026-12-10.json`；无测试：基线由 `cargo bench -p sisyphus-core --bench lightweight_benches` 与 `scripts/single-node-bench-sample.sh cli` 实跑固化，门禁阈值仍用 `docs/benchmarks/perf-regression-baseline-2026-11-10.json`，高负载样本不作回归判定）
 - [x] #02: 审计脚本逻辑迁移至 Rust 原生实现（`sisyphus-audit`，含 `todo` / `todo-semantic` / `orphans` / `ignored` / `bump-version` / `llm-spawns` / `test-paths` / `version` / `doc-counts` / `links` / `workflows` / `dockerfile` / `docker-release` / `test-global-state`；无测试：切换已由 `sisyphus-audit` 各子命令 `--self-check` 与 `make audit-*` 实跑覆盖，旧 Python 脚本已删除）

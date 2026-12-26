@@ -117,8 +117,13 @@ Function to test:
         file_path: &str,
         fn_name: &str,
     ) -> ToolResult<GeneratedTest> {
-        let content =
-            std::fs::read_to_string(file_path).map_err(sisyphus_tools_core::ToolError::Io)?;
+        let path = file_path.to_string();
+        let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+            .await
+            .map_err(|e| {
+                sisyphus_tools_core::ToolError::Generic(format!("blocking task failed: {e}"))
+            })?
+            .map_err(sisyphus_tools_core::ToolError::Io)?;
 
         // Try LLM generation if available
         if self.llm_client.is_some() {
@@ -189,8 +194,13 @@ Function to test:
 
     /// Generate tests for all public functions in a source file.
     pub async fn generate_for_module(&self, file_path: &str) -> ToolResult<Vec<GeneratedTest>> {
-        let content =
-            std::fs::read_to_string(file_path).map_err(sisyphus_tools_core::ToolError::Io)?;
+        let path = file_path.to_string();
+        let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+            .await
+            .map_err(|e| {
+                sisyphus_tools_core::ToolError::Generic(format!("blocking task failed: {e}"))
+            })?
+            .map_err(sisyphus_tools_core::ToolError::Io)?;
 
         let mut tests = Vec::new();
         let mut current_fn: Option<String> = None;

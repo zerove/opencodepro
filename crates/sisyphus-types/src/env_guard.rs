@@ -41,8 +41,31 @@
 //! 仍会互相影响——守卫只是把残留的窗口从「永久」缩短到「作用域内」。
 //! 能显式传参就显式传参；退而求其次，变量名要带测试专用前缀
 //! （如 `SISYPHUS_TEST_...`），绝不用生产配置的真实变量名。
+//!
+//! # 串行化环境变量测试
+//!
+//! 同一测试二进制内的所有环境变量读写测试都应先调用 [`lock_test_env`]
+//! 获取同一把进程级锁，再创建 [`EnvVarGuard`]。只靠守卫的自动恢复并不够：
+//! 测试 A 设值后、尚未断言完时，测试 B 并发读取就会拿到 A 的值；反过来
+//! 断言失败时，锁若因 panic 中毒（`.lock().unwrap()`），还会让后续所有
+//! 持锁测试级联 panic，把一次失败放大成一整片假红。
+//!
+//! [`lock_test_env`] 在锁中毒时会取回内部数据继续（不把 panic 传染给
+//! 下一个测试），因此可以直接替代测试模块里手写的
+//! `static ENV_LOCK: Mutex<()>`。
 
 use std::ffi::OsString;
+use std::sync::{Mutex, MutexGuard};
+
+/// 获取串行化环境变量测试的进程级互斥锁。
+///
+/// 所有会读写 `SISYPHUS_*` 环境变量的测试（包括调用
+/// `Config::apply_env_overrides` 的测试）都应先获取本守卫。锁因前一个测试
+/// panic 而中毒时会恢复内部数据并继续，避免级联失败。
+pub fn lock_test_env() -> MutexGuard<'static, ()> {
+    static ENV_TEST_LOCK: Mutex<()> = Mutex::new(());
+    ENV_TEST_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// 环境变量作用域守卫：创建时设值，销毁时恢复原值。
 ///
@@ -196,6 +219,19 @@ impl MultiEnvVarGuard {
 mod tests {
     use super::*;
 
+    /// 锁中毒后 [`lock_test_env`] 必须能恢复，否则一次断言失败会让后续
+    /// 所有持锁测试级联 panic（Flaky Scan 现场一次列出 5 个失败用例）。
+    #[test]
+    fn lock_test_env_recovers_from_poison() {
+        let panicked = std::panic::catch_unwind(|| {
+            let _guard = lock_test_env();
+            panic!("故意 poison 全局环境变量测试锁");
+        });
+        assert!(panicked.is_err(), "catch_unwind 应捕获到 panic");
+        // 若这里仍是 `.lock().unwrap()`，本行会再次 panic。
+        let _guard = lock_test_env();
+    }
+
     /// 建立「该变量**原本就有值**」的前置状态。
     ///
     /// 用守卫而非裸 `set_var` + 手动 `remove_var`：后者的清理语句位于
@@ -209,6 +245,7 @@ mod tests {
 
     #[test]
     fn restores_previous_value_on_drop() {
+        let _env_lock = lock_test_env();
         const KEY: &str = "SISYPHUS_TEST_GUARD_RESTORE";
         let _seed = seeded(KEY, "original");
 
@@ -223,6 +260,7 @@ mod tests {
 
     #[test]
     fn unset_restores_absent_to_absent() {
+        let _env_lock = lock_test_env();
         const KEY: &str = "SISYPHUS_TEST_GUARD_ABSENT";
         let _seed = seeded(KEY, "temporary");
         // SAFETY: 同上。
@@ -238,6 +276,7 @@ mod tests {
 
     #[test]
     fn unset_helper_restores_previous() {
+        let _env_lock = lock_test_env();
         const KEY: &str = "SISYPHUS_TEST_GUARD_UNSET";
         let _seed = seeded(KEY, "present");
 
@@ -251,6 +290,7 @@ mod tests {
 
     #[test]
     fn multi_guard_restores_all() {
+        let _env_lock = lock_test_env();
         const A: &str = "SISYPHUS_TEST_MULTI_A";
         const B: &str = "SISYPHUS_TEST_MULTI_B";
         static PAIRS: [(&str, &str); 2] = [(A, "va"), (B, "vb")];
@@ -278,6 +318,7 @@ mod tests {
     /// 用 `catch_unwind` 显式触发展开并验证变量确实被恢复。
     #[test]
     fn restores_after_panic_unwind() {
+        let _env_lock = lock_test_env();
         const KEY: &str = "SISYPHUS_TEST_GUARD_PANIC";
         let _seed = seeded(KEY, "original");
 
@@ -299,6 +340,7 @@ mod tests {
     /// panic 时若变量**原本不存在**，恢复后也不应凭空出现。
     #[test]
     fn absent_stays_absent_after_panic() {
+        let _env_lock = lock_test_env();
         const KEY: &str = "SISYPHUS_TEST_GUARD_PANIC_ABSENT";
         // 先确保起始状态为「不存在」，且该前置状态本身也可恢复。
         let _seed = seeded(KEY, "temporary");

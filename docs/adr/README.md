@@ -6,14 +6,14 @@
 | # | 标题 | 状态 | 日期 |
 |---|------|------|------|
 | [0005](./0005-cognitive-loop-v2.md) | Cognitive Loop v2 — 自适应深度、分支评估与异常检测 | Amended（ParallelBranchPredictor 已移除） | 2026-08-26 修订 |
-| [002](./002-phase-3b-agent-team-architecture.md) | Phase 3b 多代理团队架构 | Proposed | 2026-06-25 |
+| [002](./002-phase-3b-agent-team-architecture.md) | Phase 3b 多代理团队架构 | Implemented（团队调度/代理注册表/`ListAgents` 已落地；2026-12-26 状态同步） | 2026-06-25 |
 | [003](./003-modular-restructure.md) | 单体到模块化重构 | Accepted | 2026-07-01 |
 | [004](./004-workspace-isolation.md) | 多租户工作区隔离 | Accepted | — |
 | [005](./005-sandboxd-daemon-architecture.md) | Sandboxd 守护进程架构 | Accepted | 2026-07-30 |
 | [006](./006-configuration-system.md) | 配置系统 | Accepted | 2026-07-30 |
 | [007](./007-production-grade-standards.md) | 最终产品开发标准 | Accepted | 2026-08-28 |
 | [008](./008-shared-http-client.md) | 生产级共享 HTTP 客户端 | Accepted | 2026-08-28 |
-| [009](./009-distributed-v2-architecture.md) | 分布式 v2 架构（peer 协议 + Experience CRDT + 共识） | Implemented（含 2026-10-02 更正） | 2026-09-05 |
+| [009](./009-distributed-v2-architecture.md) | 分布式 v2 架构（peer 协议 + Experience CRDT + 共识） | Implemented（Phase B Accepted 2026-09-05；含 2026-10-02 更正） | 2026-09-05 |
 | [010](./010-experience-anti-entropy.md) | 跨节点经验的反熵补偿（重连补齐） | Implemented | 2026-10-02 |
 | [011](./011-lagged-catchup-and-digest-holes.md) | 广播 Lagged 的闭合与摘要空洞表达 | Implemented | 2026-10-02 |
 | [012](./012-keyset-pagination-cursor.md) | 反熵分页改用主键游标 | Accepted | 2026-10-02 |
@@ -22,6 +22,7 @@
 | [015](./015-reverse-anti-entropy-pull.md) | 反向反熵拉取（服务端流建立后主动拉 dialer） | Implemented（2026-11-05） | 2026-11-05 |
 | [016](./016-federated-experience-aggregation.md) | 联邦经验聚合（入站经验质量门槛） | Implemented（2026-11-05） | 2026-11-05 |
 | [017](./017-strategy-weights-consensus.md) | 集群策略权重同步（每节点快照 + generation 取新） | Implemented（2026-11-06） | 2026-11-06 |
+| [018](./018-multi-instance-coordination-and-experience-aggregation.md) | 多实例协调与经验聚合范围（v0.4.x 收口） | Accepted（2026-11-08；2026-12-26 状态同步） | 2026-11-08 |
 | [019](./019-cluster-consensus-control-plane.md) | ClusterConsensus 控制面（强一致决策）准入条件 | Superseded（2026-12-16 减法删除分布式控制面） | 2026-11-08 |
 | [020](./020-cluster-control-plane-rest-scheduler-integration.md) | Cluster control plane — REST 写入 / scheduler lease integration | Superseded（2026-12-16 减法删除分布式控制面；原 REST 写入=否 / 调度器 B=不接入） | 2026-11-10 |
 | [021](./021-quality-gate-degradation-audit.md) | 质量门禁退化审计（静态证据 + 语义退化检查，绝不静默放行） | Accepted | 2026-11-14 |

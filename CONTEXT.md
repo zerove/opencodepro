@@ -44,7 +44,7 @@ Sisyphus 是一个**认知计算引擎 (Cognitive Computation Engine)**，实现
 | REST 路由 | `crates/sisyphus-bridge/src/http/` (mod.rs 注册, handlers*.rs 实现) |
 | 战略定义 | `docs/ROADMAP.md` |
 | 决策记录 | `docs/adr/`（编号至 022-cognitive-loop-v3-problem-statement，份数以目录实跑为准） |
-| 演进计划 | `docs/EVOLUTION_PLAN.md` |
+| 活跃路线图 | `docs/plans/parallel-coding-agent-maturity-roadmap.md`（并行编码代理成熟化主线）；历史：`docs/EVOLUTION_PLAN.md`、`docs/ROADMAP.md`（历史快照） |
 
 ## 🧪 常用命令
 

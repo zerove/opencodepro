@@ -151,3 +151,11 @@
 - [x] **M3.2 配置与可发现性（`SISYPHUS_TEAM_*` 收敛）**：`sisyphus-types` 新增 `TeamRunConfig`（`Config.team`，`#[serde(default)]`），8 个 `SISYPHUS_TEAM_*` 环境变量经 `Config::apply_env_overrides()` 统一解析（`verify_fix_rounds=0` 归一化为 1），`Config::validate()` 校验 `impact_policy` 合法值与各轮次上限 100；CLI `delegate.rs` 改为读取 `Config.team`（显式 `--checkpoint` 优先，保留 env 兜底）；同步 `config.example.toml` 与 `book/src/configuration.md`。测试：`crates/sisyphus-types/src/config/mod.rs::test_apply_env_overrides_team_run_config`、`test_team_config_deserializes_with_defaults_and_validates`。证据：`docs/benchmarks/parallel-coding/2026-12-24-m32-team-config/`（`exit_code=0`）。
 
 > 后续工作按 Phase M0→M4 推进；每项完成需附可复现验证证据并在对应计划/TODO 中登记。
+
+
+## 6. 状态快照（2026-12-26）
+
+- **已落地（主路径 + 证据归档）**：M0.1–M0.3（场景集/字段映射/模板脚本与 S1–S4 归档）、M1.1（编码感知冲突推断）、M1.2（工作区协调原语最小闭环 + patch/shell 事件源 + Bridge 请求级注入）、M1.3（团队事件 SSE 广播 + 断线重放 + 跨进程 boot epoch）、M1.4（`team/recovery.rs` 失败恢复决策表）、M2.1（verify-fix + 根因定向重试 + LLM 定向重规划）、M2.2（危险命令护栏最小落地）、M2.4（`parallel-coding-evals` 确定性评测聚合）、M3.2（`TeamRunConfig`/`SISYPHUS_TEAM_*` 收口）。
+- **部分/待深化**：M1.2 外部进程/编辑器 FS 事件源与子计划重生成；M1.3 更丰富 TUI 交互/筛选；M2.1 更深自动闭环与跨轮次预算保护；M2.2 沙箱/工作树隔离默认化与审批交互；M3.1 CLI/TUI 并行视图（TUI Dashboard 冲突/影响展示已落地，完整视图待补）；M2.3 上下文与记忆；M3.3 协议与扩展、M3.4 模板化；M4 全部。
+- **环境阻塞（不伪造）**：M2.4 的真实模型 L2/L3 端到端成功率/修复率尚未采集（缺凭据/环境）；现有证据均为确定性命令与 Mock 场景。
+- 每项证据目录见正文（`docs/benchmarks/parallel-coding/` 下按日期归档）；下一步按 M2.3 → M3.1/M3.3/M3.4 → M4 推进。

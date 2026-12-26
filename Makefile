@@ -153,9 +153,11 @@ ci-parity:
 	cargo clippy --workspace --exclude sisyphus-sandbox --exclude sisyphus-sandboxd --exclude sisyphus-tests --exclude sisyphus-bridge -- -A clippy::double-must-use -D warnings
 	@echo "━━━ 1b/5 p3 schema 契约 smoke（只读） ━━━"
 	$(MAKE) p3-schema-smoke
-	@echo "━━━ 2/5 deny + machete ━━━"
+	@echo "━━━ 2/5 deny + machete + structural audit ━━━"
 	cargo deny check
 	cargo machete crates webui evals
+	cargo build -q -p sisyphus-tools-audit --bin sisyphus-audit
+	$(MAKE) audit AUDIT_BIN=./target/debug/sisyphus-audit
 	@echo "━━━ 3/5 no-panic 扫描 ━━━"
 	cargo run -p eval-runner --bin no-panic-check -- --baseline .sisyphus/quality/panic-baseline.json crates/ webui/
 	@echo "━━━ 4/5 bridge (no sandbox) ━━━"
@@ -261,7 +263,7 @@ scan-flaky:
 		--exclude sisyphus-bridge --exclude sisyphus-sandboxd --exclude sisyphus-sandbox
 	python3 scripts/scan_flaky.py --rounds $(or $(ROUNDS),16)
 
-# bridge 集成测试单独扫描：`--no-default-features` 的 8 个测试文件与 ci.yml
+# bridge 集成测试单独扫描：`--no-default-features` 的 19 个测试文件与 ci.yml
 # 的 "Bridge Integration Tests (no sandbox)" 保持同一清单；构建（含产物定位）
 # 由脚本内部完成，无需先手动 cargo test --no-run。
 #
@@ -779,7 +781,8 @@ check-sandbox:
 	cargo check -p sisyphus-sandbox
 
 test-sandbox:
-	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-sandbox --lib
+	# lib + tests/wasm_test.rs（真实 wasmtime 执行/燃料/故障分类契约）。
+	CARGO_BUILD_JOBS=1 cargo test -p sisyphus-sandbox
 
 # — sisyphus-sandboxd (wasmtime via sandbox, heavy, isolated daemon) —
 

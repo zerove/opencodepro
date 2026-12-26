@@ -180,6 +180,9 @@ jobs:
 
   # ── HTTP client performance regression check (ADR-006 §J) ─────────
   # 跑 shared_http bench，与 `.sisyphus/eval-history/` 上次基线对比。
+  # `.sisyphus/eval-history/` 在 .gitignore 中，checkout 拿不到历史 jsonl：
+  # 基线由 actions/cache 在上一次 nightly 运行之间传递（首次运行无基线，
+  # bench 只做绝对阈值检查并写入首份 jsonl）。
   # 失败条件 (任一即 fail):
   #   - 共享模式加速比 < 1.5x (连接复用失效)
   #   - 相对上次基线 < 0.8x (性能回归 20%+)
@@ -189,17 +192,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # 拉取历史 jsonl 当基线；fetch-depth 0 保留全部 commit
-          fetch-depth: 0
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-protoc
       - uses: Swatinem/rust-cache@v2
+      - name: Restore eval-history baseline from cache
+        id: cache-eval-history
+        uses: actions/cache/restore@v4
+        with:
+          path: .sisyphus/eval-history
+          key: http-client-bench-history-${{ github.run_id }}
+          restore-keys: |
+            http-client-bench-history-
       - name: Run benchmark
         run: cargo run --release -p eval-runner --bin http-client-bench
         env:
           # 让 server 在 CI 安静运行（少 1-2s 启动时间）
           RUST_LOG: warn
+      - name: Save eval-history baseline to cache
+        if: always() && hashFiles('.sisyphus/eval-history/http-client-bench-*.jsonl') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .sisyphus/eval-history
+          key: http-client-bench-history-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -272,6 +286,12 @@ jobs:
         run: cargo build -p sisyphus-cli
       - name: Check CLI metrics against baseline
         run: ./scripts/perf-regression-check.sh cli
+      # bridge 模式此前没有 workflow 调用（只覆盖了 CLI）。用 --no-default-features
+      # 避免在门禁 job 里编 wasmtime；/health 与 /api/sops 的只读路径不依赖 sandbox。
+      - name: Build bridge (debug, no sandbox)
+        run: cargo build -p sisyphus-bridge --no-default-features
+      - name: Check bridge metrics against baseline
+        run: BRIDGE_BIN=./target/debug/sisyphus-bridge ./scripts/perf-regression-check.sh bridge
 
   # ── ADR-007 §1 panic 检查 (Rust 实现, 纯 workspace 工具) ─────────
   # 跑 no-panic-check binary 对比 baseline, 新增 panic 即 fail。

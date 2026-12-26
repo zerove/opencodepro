@@ -147,6 +147,14 @@ Bridge 启动时生成 `sisyphus-sandboxd` 作为受管子进程，优雅关闭�
 | [012](https://github.com/zerove/opencodepro/blob/master/docs/adr/012-keyset-pagination-cursor.md) | 反熵分页改用主键游标 | 已接受 |
 | [013](https://github.com/zerove/opencodepro/blob/master/docs/adr/013-reuse-catchup-receiver-across-reconnect.md) | 补齐信号跨重连复用接收器 | 已实施 |
 | [014](https://github.com/zerove/opencodepro/blob/master/docs/adr/014-break-core-tools-dependency.md) | 解除 core 对 tools-\* 的反向依赖 | 已接受 |
+| [015](https://github.com/zerove/opencodepro/blob/master/docs/adr/015-reverse-anti-entropy-pull.md) | 反向反熵拉取（服务端流建立后主动拉 dialer） | 已实施 |
+| [016](https://github.com/zerove/opencodepro/blob/master/docs/adr/016-federated-experience-aggregation.md) | 联邦经验聚合（入站经验质量门槛） | 已实施 |
+| [017](https://github.com/zerove/opencodepro/blob/master/docs/adr/017-strategy-weights-consensus.md) | 集群策略权重同步（快照 + generation） | 已实施 |
+| [018](https://github.com/zerove/opencodepro/blob/master/docs/adr/018-multi-instance-coordination-and-experience-aggregation.md) | 多实例协调与经验聚合范围（v0.4.x 收口） | 已接受 |
+| [019](https://github.com/zerove/opencodepro/blob/master/docs/adr/019-cluster-consensus-control-plane.md) | ClusterConsensus 控制面准入条件 | 已取代（2026-12-16 减法删除分布式控制面） |
+| [020](https://github.com/zerove/opencodepro/blob/master/docs/adr/020-cluster-control-plane-rest-scheduler-integration.md) | Cluster control plane — REST 写入 / scheduler lease 集成 | 已取代（同上） |
+| [021](https://github.com/zerove/opencodepro/blob/master/docs/adr/021-quality-gate-degradation-audit.md) | 质量门禁退化审计 | 已接受 |
+| [022](https://github.com/zerove/opencodepro/blob/master/docs/adr/022-cognitive-loop-v3-problem-statement.md) | 认知循环 v3 问题陈述与分阶段决策 | 已接受（分阶段决策） |
 
 > 编号说明：`0005` 与 `005` 是两份**不同**决策，历史上出现过四位补零写法。
 > 为避免已发布链接失效，不重命名；新 ADR 从 `015` 起按三位编号。

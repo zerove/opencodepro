@@ -36,6 +36,8 @@ cargo clippy -p sisyphus-tests -- -A clippy::double-must-use -D warnings
 
 CI 红灯面一键复现（`.github/workflows/ci.yml` 的 fmt/审计/桥接/契约/冒烟合集，详见 `Makefile`）：`make ci-parity`。`make ci-quick` 与旧版 `make ci-bridge` 不含 machete、no-panic、bridge no-sandbox clippy 与 smoke，不得作为完成证据。
 
+测试覆盖口径补充：`sisyphus-tests` 的完整跨 crate 集成测试（`crates/sisyphus-tests/tests/` 下 11 个文件）因 wasmtime 重型依赖只在 `nightly.yml` 的 `integration-tests` job 全量运行，PR CI 的 `test-integration` 仅跑 `--lib`；`sisyphus-sandbox` 的集成测试 `tests/wasm_test.rs` 随 PR CI `test-sandbox` job（`cargo test -p sisyphus-sandbox`）运行；`sisyphus-bridge` 的 no-sandbox 集成测试清单（19 个文件）与 `scripts/scan_flaky.py` 的 `BRIDGE_INTEGRATION_TESTS` 必须同步（`skill_market_rest_test` 由 full-features job 覆盖）。
+
 ## 2. 数值门禁（唯一来源，禁止双写）
 
 | 项 | 当前值 | 唯一来源 | 守则 |
@@ -48,6 +50,8 @@ CI 红灯面一键复现（`.github/workflows/ci.yml` 的 fmt/审计/桥接/契�
 | 格式化 | `cargo fmt --all --check`（nightly rustfmt） | rust-toolchain 锁定 | 浮动 nightly 会造成本地绿 CI 红，禁止改回浮动 channel |
 
 覆盖率：本仓 CI 未设行覆盖率阈值（无 tarpaulin/coverage job，`mutants.out` 为变异测试产物非覆盖率），故不虚构百分比；以测试标记数、矩阵用例与 deny/machete 门禁为可验替代。引入覆盖率工具时在本节登记后才生效。
+
+性能门禁口径：自动回归门禁是 nightly 的 `perf-regression` job（`scripts/perf-regression-check.sh cli` 与 `bridge`，阈值唯一来源 `docs/benchmarks/perf-regression-baseline-2026-11-10.json`）与 `http-client-bench`（共享 client 加速比 <1.5x 或相对上次基线 <0.8x 判失败；`.sisyphus/eval-history` 不入库，历史 jsonl 经 actions/cache 在 nightly 间传递）。`bench-core` 的 critcmp >5% 回归只输出 `::warning::`，不阻塞合并，属观察项而非门禁；`mutants.out` 仅为手动变异测试工件。
 
 ## 3. 接口与错误模型契约（设计者与实现者共用）
 

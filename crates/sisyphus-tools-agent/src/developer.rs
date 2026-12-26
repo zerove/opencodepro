@@ -24,6 +24,16 @@ use types::EditRequest;
 use async_trait::async_trait;
 use serde_json::Value;
 
+/// 在阻塞线程池执行同步文件 I/O 或子进程，避免占用 tokio 工作线程。
+async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    // usage-scope: no-llm:file-io/command helper offloads blocking work, no LLM usage
+    tokio::task::spawn_blocking(f).await.map_err(|e| format!("blocking task failed: {e}"))
+}
+
 /// 审批闸点（T2.1 MVP）：工具执行前询问用户是否放行。
 ///
 /// MVP 阶段由 TUI 侧注入（审批待确认态 → `approve` 放行/拒绝）；
@@ -248,102 +258,120 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     pub async fn execute_step(&self, step: &DevStep) -> Result<StepResult, String> {
         let output = match &step.action {
             DevAction::CreateFile { path, content } => {
-                // 覆盖已有文件不是错误（弱模型经常用 CreateFile 表达「整文件重写」，
-                // 精确 Edit 对它们太难），但必须**如实标注**：静默覆盖会毁掉用户
-                // 仓库里的文件（实测模型把 Cargo.toml 覆盖成了 hello_world 项目）。
-                let existed = std::path::Path::new(path).is_file();
-                let previous_len = if existed {
-                    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
-                } else {
-                    0
-                };
-                // 整文件重写最常见的副作用：顺手把不相关的公开函数删掉
-                // （实测 s3 里 `pub fn add` 被删，而闸门只测新函数所以照样 PASS）。
-                // 这里把**遗漏的公开 API 补回去**，并如实报告补了什么。
-                let before = if existed {
-                    match std::fs::read_to_string(path) {
-                        Ok(content) => Some(content),
-                        Err(e) => {
-                            tracing::warn!(
-                                target: "dev",
-                                path = %path,
-                                error = %e,
-                                "覆盖前读取原文件失败，将按无原文继续覆盖（遗漏公开 API 的补回防线失效）"
-                            );
-                            None
-                        },
-                    }
-                } else {
-                    None
-                };
-                let (merged, restored) = match before.as_deref() {
-                    Some(original) => merge_missing_public_apis(original, content),
-                    None => (content.clone(), Vec::new()),
-                };
-                sisyphus_tools_system::file::write(Path::new(path), &merged)
-                    .map_err(|e| e.to_string())?;
-                let base = if existed {
-                    format!("Overwrote existing file: {path} (was {previous_len} bytes)")
-                } else {
-                    format!("Created file: {path}")
-                };
-                if restored.is_empty() {
-                    base
-                } else {
-                    format!(
-                        "{base}\n   （已补回 {} 处被遗漏的既有公开 API：{}）",
-                        restored.len(),
-                        restored.join(", ")
-                    )
-                }
+                let path = path.clone();
+                let content = content.clone();
+                run_blocking(move || -> Result<String, String> {
+                    // 覆盖已有文件不是错误（弱模型经常用 CreateFile 表达「整文件重写」，
+                    // 精确 Edit 对它们太难），但必须**如实标注**：静默覆盖会毁掉用户
+                    // 仓库里的文件（实测模型把 Cargo.toml 覆盖成了 hello_world 项目）。
+                    let existed = std::path::Path::new(&path).is_file();
+                    let previous_len = if existed {
+                        std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    // 整文件重写最常见的副作用：顺手把不相关的公开函数删掉
+                    // （实测 s3 里 `pub fn add` 被删，而闸门只测新函数所以照样 PASS）。
+                    // 这里把**遗漏的公开 API 补回去**，并如实报告补了什么。
+                    let before = if existed {
+                        match std::fs::read_to_string(&path) {
+                            Ok(content) => Some(content),
+                            Err(e) => {
+                                tracing::warn!(
+                                    target: "dev",
+                                    path = %path,
+                                    error = %e,
+                                    "覆盖前读取原文件失败，将按无原文继续覆盖（遗漏公开 API 的补回防线失效）"
+                                );
+                                None
+                            },
+                        }
+                    } else {
+                        None
+                    };
+                    let (merged, restored) = match before.as_deref() {
+                        Some(original) => merge_missing_public_apis(original, &content),
+                        None => (content.clone(), Vec::new()),
+                    };
+                    sisyphus_tools_system::file::write(std::path::Path::new(&path), &merged)
+                        .map_err(|e| e.to_string())?;
+                    let base = if existed {
+                        format!("Overwrote existing file: {path} (was {previous_len} bytes)")
+                    } else {
+                        format!("Created file: {path}")
+                    };
+                    Ok(if restored.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}\n   （已补回 {} 处被遗漏的既有公开 API：{}）",
+                            restored.len(),
+                            restored.join(", ")
+                        )
+                    })
+                })
+                .await??
             },
             DevAction::EditFile {
                 path,
                 old_string,
                 new_string,
             } => {
-                let before = match std::fs::read_to_string(path) {
-                    Ok(content) => Some(content),
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "dev",
-                            path = %path,
-                            error = %e,
-                            "编辑前读取原文件失败，将按无原文继续编辑（遗漏公开 API 的补回防线失效）"
-                        );
-                        None
-                    },
-                };
-                sisyphus_tools_system::file::edit(Path::new(path), old_string, new_string)
-                    .map_err(|e| e.to_string())?;
-                let after = match std::fs::read_to_string(path) {
-                    Ok(content) => content,
-                    Err(e) => {
-                        tracing::warn!(
-                            target: "dev",
-                            path = %path,
-                            error = %e,
-                            "编辑后读取文件失败，将按空文继续合并"
-                        );
-                        String::new()
-                    },
-                };
-                // 编辑若删掉了既有公开 API → 补回去（与整文件重写同一条防线）。
-                let (merged, restored) = match before.as_deref() {
-                    Some(original) => merge_missing_public_apis(original, &after),
-                    None => (after.clone(), Vec::new()),
-                };
-                if !restored.is_empty() {
-                    sisyphus_tools_system::file::write(Path::new(path), &merged)
-                        .map_err(|e| e.to_string())?;
-                    format!(
-                        "Edited file: {path}\n   （已补回 {} 处被遗漏的既有公开 API：{}）",
-                        restored.len(),
-                        restored.join(", ")
+                let path = path.clone();
+                let old_string = old_string.clone();
+                let new_string = new_string.clone();
+                run_blocking(move || -> Result<String, String> {
+                    let before = match std::fs::read_to_string(&path) {
+                        Ok(content) => Some(content),
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "dev",
+                                path = %path,
+                                error = %e,
+                                "编辑前读取原文件失败，将按无原文继续编辑（遗漏公开 API 的补回防线失效）"
+                            );
+                            None
+                        },
+                    };
+                    sisyphus_tools_system::file::edit(
+                        std::path::Path::new(&path),
+                        &old_string,
+                        &new_string,
                     )
-                } else {
-                    format!("Edited file: {path}")
-                }
+                    .map_err(|e| e.to_string())?;
+                    let after = match std::fs::read_to_string(&path) {
+                        Ok(content) => content,
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "dev",
+                                path = %path,
+                                error = %e,
+                                "编辑后读取文件失败，将按空文继续合并"
+                            );
+                            String::new()
+                        },
+                    };
+                    // 编辑若删掉了既有公开 API → 补回去（与整文件重写同一条防线）。
+                    let (merged, restored) = match before.as_deref() {
+                        Some(original) => merge_missing_public_apis(original, &after),
+                        None => (after.clone(), Vec::new()),
+                    };
+                    if !restored.is_empty() {
+                        sisyphus_tools_system::file::write(
+                            std::path::Path::new(&path),
+                            &merged,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok(format!(
+                            "Edited file: {path}\n   （已补回 {} 处被遗漏的既有公开 API：{}）",
+                            restored.len(),
+                            restored.join(", ")
+                        ))
+                    } else {
+                        Ok(format!("Edited file: {path}"))
+                    }
+                })
+                .await??
             },
             DevAction::RunCommand { command, dir } => {
                 let mut opts = sisyphus_tools_core::process::CommandOpts::default();
@@ -351,7 +379,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                     opts = opts.with_workdir(d);
                 }
                 let output =
-                    sisyphus_tools_core::process::run_command_blocking("sh", ["-c", command], opts)
+                    sisyphus_tools_core::process::run_command("sh", ["-c", command.as_str()], opts)
+                        .await
                         .map_err(|e| e.to_string())?;
                 if output.exit_code == 0 {
                     output.stdout.clone()
@@ -365,7 +394,12 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 }
             },
             DevAction::ReadFile { path } => {
-                sisyphus_tools_system::file::read(Path::new(path)).map_err(|e| e.to_string())?
+                let path = path.clone();
+                run_blocking(move || {
+                    sisyphus_tools_system::file::read(std::path::Path::new(&path))
+                        .map_err(|e| e.to_string())
+                })
+                .await??
             },
             DevAction::ComplexChange { description } => {
                 let system_prompt = "You are a code editor. Decompose a complex change request into a JSON array of granular edits. Each edit must be { \"path\": \"...\", \"old_string\": \"...\", \"new_string\": \"...\" }. Return ONLY the JSON array.";
@@ -381,27 +415,30 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
                 }
                 // 编辑失败不能吞成 warning + Success：上层会把「没改成」当成
                 // 已完成并跳过修复（与「成功标准由模型自选」是同一类缺陷）。
-                let mut summary = Vec::new();
-                let mut failures = Vec::new();
-                for edit in edits {
-                    match sisyphus_tools_system::file::edit(
-                        Path::new(&edit.path),
-                        &edit.old_string,
-                        &edit.new_string,
-                    ) {
-                        Ok(()) => summary.push(format!("Applied edit to {}", edit.path)),
-                        Err(e) => failures.push(format!("{}: {e}", edit.path)),
+                run_blocking(move || -> Result<String, String> {
+                    let mut summary = Vec::new();
+                    let mut failures = Vec::new();
+                    for edit in edits {
+                        match sisyphus_tools_system::file::edit(
+                            std::path::Path::new(&edit.path),
+                            &edit.old_string,
+                            &edit.new_string,
+                        ) {
+                            Ok(()) => summary.push(format!("Applied edit to {}", edit.path)),
+                            Err(e) => failures.push(format!("{}: {e}", edit.path)),
+                        }
                     }
-                }
-                if !failures.is_empty() {
-                    return Err(format!(
-                        "failed to apply {}/{} edit(s): {}",
-                        failures.len(),
-                        summary.len() + failures.len(),
-                        failures.join("; ")
-                    ));
-                }
-                summary.join("\n")
+                    if !failures.is_empty() {
+                        return Err(format!(
+                            "failed to apply {}/{} edit(s): {}",
+                            failures.len(),
+                            summary.len() + failures.len(),
+                            failures.join("; ")
+                        ));
+                    }
+                    Ok(summary.join("\n"))
+                })
+                .await??
             },
         };
 
@@ -417,12 +454,13 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     /// 运行验证命令并返回 `(是否通过, 合并输出)`。
     ///
     /// 最终闸门需要把失败输出喂给修复环节，因此不能只返回 bool。
-    fn run_verification_output(command: &str) -> Result<(bool, String), String> {
-        let out = sisyphus_tools_core::process::run_command_blocking(
+    async fn run_verification_output(command: &str) -> Result<(bool, String), String> {
+        let out = sisyphus_tools_core::process::run_command(
             "sh",
             ["-c", command],
             sisyphus_tools_core::process::CommandOpts::default(),
         )
+        .await
         .map_err(|e| e.to_string())?;
         let mut combined = out.stdout.clone();
         if !out.stderr.is_empty() {
@@ -435,25 +473,20 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     }
 
     /// Run a verification command and report whether it exited cleanly.
-    fn run_verification(command: &str) -> Result<bool, String> {
-        let out = sisyphus_tools_core::process::run_command_blocking(
-            "sh",
-            ["-c", command],
-            sisyphus_tools_core::process::CommandOpts::default(),
-        )
-        .map_err(|e| e.to_string())?;
-        Ok(out.exit_code == 0)
+    async fn run_verification(command: &str) -> Result<bool, String> {
+        let (passed, _) = Self::run_verification_output(command).await?;
+        Ok(passed)
     }
 
     pub async fn verify_step(&self, step: &DevStep, result: &StepResult) -> Result<bool, String> {
         match &step.verification {
-            VerificationMethod::CargoCheck => Ok(Self::run_verification("cargo check")?),
-            VerificationMethod::CargoTest => Ok(Self::run_verification("cargo test")?),
+            VerificationMethod::CargoCheck => Self::run_verification("cargo check").await,
+            VerificationMethod::CargoTest => Self::run_verification("cargo test").await,
             VerificationMethod::LspDiagnostics { path: _ } => {
                 // Not implemented in CLI context; assume pass
                 Ok(true)
             },
-            VerificationMethod::Command { command } => Ok(Self::run_verification(command)?),
+            VerificationMethod::Command { command } => Self::run_verification(command).await,
             VerificationMethod::LlmReview { criteria } => {
                 let system_prompt = "You are a QA engineer. Review the provided output against the criteria. Answer ONLY 'yes' or 'no'.";
                 let user_prompt = format!(
@@ -595,7 +628,8 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
     ) -> Result<String, String> {
         const SYSTEM: &str = "You are a code fixer. Return ONLY JSON. Preferred: {\"files\":[{\"path\":\"...\",\"content\":\"<complete corrected file>\"}]}. Alternative: [{\"path\":\"...\",\"old_string\":\"...\",\"new_string\":\"...\"}].";
         let response = self.llm.chat(SYSTEM, prompt, true).await.map_err(|e| e.to_string())?;
-        apply_repair_response(&response, verification_output)
+        let verification_output = verification_output.to_string();
+        run_blocking(move || apply_repair_response(&response, &verification_output)).await?
     }
 
     /// 运行客观验收门（用户通过 `--verify-cmd` 指定），失败时带着输出做有界自动修复。
@@ -614,7 +648,7 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
         let mut initial_passed: Option<bool> = None;
 
         loop {
-            let (passed, output) = match Self::run_verification_output(&command) {
+            let (passed, output) = match Self::run_verification_output(&command).await {
                 Ok(v) => v,
                 // 命令跑不起来（例如工作目录里没有 Cargo.toml）也是「未通过」，
                 // 但绝不能当成通过 —— 否则闸门形同虚设。
@@ -635,8 +669,11 @@ Goal (repeat): {goal}\n\n{PLAN_SCHEMA_REMINDER}\n\nPlan this goal."
             }
 
             fix_attempts += 1;
-            let file_context = gate_file_context(&output);
-            let change_diff = gate_change_diff();
+            let output_for_context = output.clone();
+            let file_context = run_blocking(move || gate_file_context(&output_for_context))
+                .await
+                .unwrap_or_default();
+            let change_diff = run_blocking(gate_change_diff).await.unwrap_or_default();
             let prompt = format!(
                 "The objective verification command failed and MUST pass.\n\
                  Goal: {goal}\n\

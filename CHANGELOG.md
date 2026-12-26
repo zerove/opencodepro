@@ -29,18 +29,15 @@
 > 阶段 8 收尾：可观测性 + 开发者体验 + 文档 + 供应链加固
 
 ### Added
-- （从 [Unreleased] 段迁移，按主题分组）
+- （从 [Unreleased] 段迁移，按主题分组；每条尽量给出验证命令/证据路径）
 
-- **ADR-019 N=3 TLS 证据采集流水线**：`scripts/run-control-plane-tls-evidence-n3.sh` + `make
-  evidence-control-plane-tls-n3`（bridge PKI → 每节点 bridge 配置（cluster + control_plane + static
-  peers + mTLS allowlist）→ 多 bridge 启动（各自独立 gRPC TLS 端口）→ mTLS harness submit/get → JSON 证据）。
-  已真实执行（loopback / 多节点 TLS，多端口验证）；`control_plane` 单测由 18 passed / 3 ignored 更新。
-- **ADR-019 bridge gRPC 监听地址修复**：`main.rs` 硬编码 `[::1]:50051`，忽略 `[bridge].bridge_address`
-  （env `SISYPHUS_BRIDGE_ADDRESS` / config）——本次修复后从 Config 解析（`http(s)://` 前缀剥离后解析）。
 ### Fixed
 - ...
 
 ### Changed
+- ...
+
+### Removed
 - ...
 
 ### Verified
@@ -56,11 +53,23 @@
 ## [Unreleased]
 
 ### Changed
+- **热点路径性能优化（2026-12-24–25）**：`sisyphus-core` 复用已准备的逻辑模拟结果并透传 goal（`prepare_simulation` 路径减少重复 `simulate_logic` 调用）；`sisyphus-mem` 为重复经验查询缓存文本 embedding、SQLite 每连接应用 `synchronous=NORMAL` 与 `busy_timeout`、经验存储与向量写入并行化；`sisyphus-core`/`sisyphus-bridge` 减少热路径等待与事件克隆；`sisyphus-tools-system` 网页抓取/搜索 DoH 与回退竞速。均为不改语义的等价优化，证据见各提交与 `docs/benchmarks/`。
+- **可观测性补齐（2026-12-24–25）**：core 两条执行器路径均记录节点耗时、reflect/experience 阶段耗时拆解日志；LLM 客户端记录 chat 延迟与 token 用量并增加 shadow 重复调用观测；新增 bridge 日志耗时拆解脚本。
+- **LLM HTTP 客户端统一（2026-12-20–21）**：默认端点、provider、embedding 与旧版 OpenAI 客户端共用单一 `SharedHttpClient`，接线 `SISYPHUS_HTTP_*` 与共享 `RequestGuard`，暴露运行时统计到 API/WebUI 与 TUI 健康面板。
+- **文档与 ADR 状态对齐（2026-12-26）**：`README.md` crate 计数 25→26；`book/src/SUMMARY.md` 收录 `team-architecture.md`；`book/src/architecture.md` ADR 表补齐 015–022；`docs/adr/README.md` 补 ADR-018 并同步 002/009 状态；ADR-002 标 Implemented、ADR-009 对齐更正说明、ADR-018 标 Accepted、ADR-021 增加原 Python 门禁迁入 `sisyphus-audit` 注记；`CONTEXT.md` 活跃路线图指针改为并行编码代理成熟化路线图；`docs/known-issue-weak-model-json-fidelity.md` 清理已删除脚本引用；`docs/plans/p1-p2-roadmap.md` 标注 ADR-019/020 Superseded，`ISSUES_BACKLOG.md` 与 `parallel-coding-agent-maturity-roadmap.md` 增加状态快照。
+- **供应链豁免复核（2026-12-26）**：`deny.toml` 更新复核状态与豁免约定（每条 ignore 需含来源/影响/修复阻塞/跟踪；依赖升级 PR 与季度巡检复跑）；清理已无重复版本的 `nom`/`rand` skip 条目，`cargo deny check`（advisories/bans/licenses/sources）全绿无警告。
+- **gate 脚本口径修正（2026-12-26）**：`scripts/perf-regression-check.sh` CLI 阈值改读基线 JSON `thresholds`（不再写死），并修复 heredoc 后 `rc=$?` 覆盖失败码导致超阈值仍 exit 0 的缺陷；`scripts/single-node-bench-sample.sh` 移除会误杀调用方 shell 的 `pkill -f`（改 `kill $BPID` + `wait`），并加二进制缺失/未就绪 fail-fast。
 - **bridge handlers 与 mem store 双拆分（结构性第十三批，2026-12-15）**：`crates/sisyphus-bridge/src/http/handlers.rs`（2147 行）拆为 `handlers/` 下 12 个功能子模块（`skills`/`workspace`/`wiring`/`goals`/`sops`/`experience`/`cluster`/`roadmap`/`proposals`/`sessions`/`tools_mcp`/`cogmap`），健康检查薄入口保留门面，`http/mod.rs` 的 `use handlers::*` 与 `crate::http::handlers::team_execute_handler` 路径不变；`crates/sisyphus-mem/src/store.rs`（2149 行）拆为 `store/{core_def,core,rows,state_store,trace,tests}.rs`，门面保留原治理注释与 `// adg:allow-file` 豁免行（SQL 与连接池生命周期未变、理由仍适用），`crate::store::{MfsStore, ApplyResult, CognitiveTraceRecord}` 与 crate 内 `list_state_keys_with_prefix`（`pub(crate)` 重导出）路径不变。跨子模块仅提升 `pub(crate)` 可见性（`rows` 三项、`new_internal`、`with_pool_internal`、`flush_batch`、handlers 子模块函数），未改任何 handler 逻辑、SQL 文本、路由或 JSON 字段。验证：两 crate `justrust check` 与全目标 clippy、`justrust test -p sisyphus-mem --lib`（76 通过）、`make ci-quick`、`make check-all` 均全绿；测试标记数拆分前后一致（handlers 22、store 23）。
 - **WebUI 拆分十子模块（结构性第十二批，2026-12-15）**：`webui/src/lib.rs`（2344 行）拆为 `webui/src/{state,types,pages,htmx,streams,metrics,api,bridge,router,test_support}.rs`，行为不变。`state` 承载 `AppState` 与 `MetricsCollector`，`types` 收敛全部 API 与 bridge 契约 DTO（含集群只读视图，`api.rs` 内重复块已删除），`pages` 承载整页 HTML 处理器，`htmx` 承载局部片段，`streams` 承载 SSE 与 WebSocket，`metrics` 承载 Prometheus 端点，`api` 承载 JSON API，`bridge` 承载 bridge 客户端辅助（含 DAG 布局与 SVG 渲染），`router` 承载认证中间件与路由组装，`test_support` 收敛共享测试构造；门面以 `pub use` 保持 `app`/`app_with_token`/`app_with_config`/`AppState`/`MetricsCollector` 的 crate 根路径不变。过程中补回切分时落入区间外的 `fetch_cluster_status`/`fetch_control_lease` 并归位错置于 router 测试段的混沌概率用例。验证：`justrust check -p sisyphus-webui`、全目标 clippy、`justrust test -p sisyphus-webui`（32 通过，与拆前一致）、`make ci-quick`、`make check-all` 均全绿；测试标记数拆分前后同为 32（webui 文件集），重复扫描无新增。
 - **SSE 处理器拆分三子模块（结构性第十一批，2026-12-15）**：`crates/sisyphus-bridge/src/http/sse_handlers.rs`（2089 行）拆为 `sse_handlers/{mod,core,broadcast,ops,test_support}.rs`，行为不变。`core` 承载 SSE 流端点、查询参数与过滤语义，`broadcast` 承载发布端点与团队事件转发，`ops` 承载 Prometheus 指标与健康检查，`test_support` 收敛原测试内共享的 `make_test_state` 与 `custom_with_goal`，门面以 `pub use` 保持 `crate::http::sse_handlers::*` 公开路径不变。验证：`justrust check -p sisyphus-bridge`、bridge 全目标 clippy、`justrust test -p sisyphus-bridge --lib sse_handlers`（46 通过，与拆前一致）、`make ci-quick`、`make check-all`、bridge 重型专项 `cargo test -p sisyphus-bridge --no-default-features --lib`（226 通过 / 6 ignored）均全绿；测试标记数拆分前后同为 6184（stash 对比实测），`make audit-dup-scan` 无未登记重复。
 
 ### Added
+- **CI 测试盲区补齐（2026-12-26）**：`ci.yml` 的 `bridge-integration-test` 从 8 个扩到 19 个 no-sandbox bridge 集成测试文件（timeout 15→30；`skill_market_rest_test` 仍由 `bridge-test-full` 覆盖）；`test-sandbox` 改跑 `cargo test -p sisyphus-sandbox` 覆盖 `tests/wasm_test.rs`；`scripts/scan_flaky.py` / `flaky-scan.yml` / `Makefile` / `AGENTS.md` 同步 19 文件清单；`make ci-parity` 增加 `sisyphus-audit` 构建与 `make audit`。
+- **单机性能门禁闭环（2026-12-26）**：nightly `http-client-bench` 通过 `actions/cache` 在 run 间传递历史基线（`.sisyphus/eval-history` 不入库）；`perf-regression` 增加 bridge `--no-default-features` 构建与 `perf-regression-check.sh bridge` 检查；`CONSTRAINTS.md` 登记阈值唯一来源与 `bench-core` critcmp 仅 `::warning::` 观察项口径。
+- **认知阶段指标暴露与 TUI 展示（2026-12-19–21）**：bridge `/api/metrics` 暴露认知阶段全局快照指标并补 OpenAPI 文档与冒烟/非零导出回归测试；TUI health/cogsum/cogtrace 显示阶段成本快照；`SharedHttpClient` 运行时统计暴露到 API/WebUI 与 TUI 健康面板。
+- **ADR-022 P3 检索评测与 shadow 审计（2026-12-22–23）**：新增 retrieval→selection→execution 代理 harness、held-out DAG 检索/结构相似度探针、影子日志校验器（带 held-out provenance、date-time 格式与 max-invalid-ratio 只读门禁）、P3 冻结模板与只读 `p3-audit-bundle` 汇总命令。
+- **并行编码代理成熟化 P0/P1/P2（2026-12-24）**：M1.2/M1.3/M2.1/M2.2/M2.4/M3.2 落地（工作区协调原语、团队事件 SSE 广播与重放、verify-fix 与根因定向重试、危险命令护栏、确定性评测聚合、`TeamRunConfig`/`SISYPHUS_TEAM_*` 收口）；`docs/plans/parallel-coding-agent-maturity-roadmap.md` 增加状态快照。
+- **`smoke-cognitive-regression` 认知回归守护（2026-12-26）**：`Makefile` 目标 + `scripts/cognitive-smoke-regression.sh` 固化 mock LLM goal 成功路径回归（mock server 并发化），只作调用数/回退信号回归证据，不宣称生产性能。
 - **认知循环阶段耗时观测（ADR-022 P1 可观测部分，2026-12-19）**：`sisyphus-metrics::record_cognitive_stage` 新增 `cognitive_loop_stages_total`（counter，`sop_id`/`stage`）与 `cognitive_loop_stage_duration_seconds`（histogram）；`StrategicManager::run_cognitive_loop` 的 predict/execute/reflect/evolve 四阶段各有作用域内 guard，drop 时记录阶段耗时（迭代号只进 debug trace，不进指标标签以免基数爆炸）。`record_llm_stage_usage` 现按阶段上报 `cognitive_loop_stage_tokens_total`/`cognitive_loop_stage_tokens`（predict/reflect/critique），仅观测不改策略。新增 `crates/sisyphus-metrics/src/lib.rs::test_record_cognitive_stage_emits_stage_label_and_values`、`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_records_stage_cost_metrics`、`crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_sample_report` 与 `crates/sisyphus-core/src/tests.rs::test_cognitive_loop_baseline_multi_sample_report`（5 固定样本：accept/reject/converge/pivot-recovery/non-converged，汇总 success_rate 与按阶段 token 分布）；新增 `scripts/cognitive-stage-baseline.sh` + `make cognitive-stage-baseline` 采集口径。补充评估：静态 token 预算上限开关默认关闭且可配置（`test_token_budget_static_cap_default_off_and_configurable`）；同矩阵 cap 对照（`test_cognitive_loop_baseline_multi_sample_report_with_static_cap`）显示 cap 生效但该 mock 矩阵成功率不变，仍不改默认。
 - **重型测试分层入口与 OOM 规划现状对齐（2026-12-19）**：`Makefile` 新增 `make test-heavy`（`sisyphus-tests` 用 cargo-nextest `--partition hash:1/2` / `2/2` + `--test-threads 1` 串行）与 `make test-bridge-heavy`（bridge `--no-default-features` + sandbox lib，nextest 串行），统一 `CARGO_BUILD_JOBS=1`；`docs/plans/test_oom_mitigation.md` 状态对齐现状（默认排除、CI 分 job、codegen-units、mem-probe 已落地；`#[ignore]` 口径修正）。
 - **集群 3 节点验证与编排模板**（2026-11-22）：新增 `test_three_node_experience_sync_converges`、`test_three_node_partition_recovery_catches_up`（bridge in-process 3 节点收敛/分区恢复）；新增 `docker-compose.cluster.yml`；`SISYPHUS_CLUSTER_PEERS` 环境变量支持（逗号分隔静态 peer 列表）。
@@ -94,10 +103,16 @@
 - **视觉结构化输出登记为待办**（2026-12-12）：TODO 阶段 2 新增未勾选条目 `#visual-structured-output`：`HttpVlmProvider::analyze_image` 未定义输出模式（schema）、`detected_elements` 恒为空；端到端验证需真实视觉模型服务，暂不实施。
 
 ### Fixed
+- **`sisyphus-types` env 测试竞态修复（2026-12-26）**：`env_guard` 提供共享 `lock_test_env()`（毒化自动恢复，含恢复单测），`config/mod.rs` 与 `config/provider.rs` 的 env 读写测试统一持锁，消除并行测试下的环境变量互踩（`--test-threads=16` 连续 64 轮通过）。
+- **修复性能回归脚本失败码被覆盖（2026-12-26）**：`perf-regression-check.sh` 在超阈值时现正确返回 exit 1（此前 `rc=$?` 会重置）。
+- **核心正确性与测试稳定性修复（2026-12-19–26）**：critical logical flaw 检测不再依赖 `is_valid`（`5352ed29`）；测量得到节点失败时直接传播不再重试（`eb60c92a`）；bridge 认知阶段指标在 `/api/metrics` 非零导出（`af6071aa`）；LLM 传输失败计数与 fast-fail 冷却回归语义锁定（`a4af71c8`）；mock LLM server 并发化；修复若干集成测试时序抖动（`c5efc1fd`、`4ecaf990`）；bridge 单测改用内存库隔离并行 SQLite 初始化（`f79b887d`）；evolution fuel 测试容忍 pivot 结果（`a4004885`）。
 - **CI 红灯修复（2026-12-12–16 失败面）**：`sisyphus-tools-audit` 删除未使用 `reqwest`（`cargo machete`）；两个 `test_support.rs` 标 `#![cfg(test)]` 并修 `evals/no_panic_check.rs` 对 out-of-line `#[cfg(test)] mod foo;` 的支持（裁掉误报并防止作用域泄漏到后续生产代码，补 5 个单测）；bridge `--no-default-features` 下 11 项 clippy（未用导入、`vec_init_then_push`、`needless_borrow`、`large_enum_variant`）；`setup_bridge_chaos*` 与 `scripts/bridge-record-smoke.sh` 补 `tool_allow_dangerous = ["bash_exec"]`（`fc449611` 默认拒绝危险工具后的遗漏调用点）；`webui_contract` 调用点扫描从 `lib.rs` 改为 `bridge.rs`（结构性第十二批拆出）。门禁同步：`make ci-bridge` 改 `--no-default-features`、新增 `make ci-parity`，`CONSTRAINTS.md` §1/§6 更新，ADR-019/020 标 Superseded，`TODO.md` 6.5 取消，`CONTEXT.md` 成员数与 ADR 编号修正，`docs/ROADMAP.md` 标历史快照。
 - **反熵拨号分页无进展护栏**（2026-12-12）：服务端 `more` 恒真而游标不前进时，拨号方按原逻辑会用同一游标无限重发同一页（同步永久卡住，与 `page_size = 0` 死循环同构）。新增共用纯函数 `paging_makes_progress`（空串、原地不动或后退游标判停页），`fallback.rs` 与 `service.rs` 两处分页循环接入；配套 `test_paging_makes_progress_guard` 7 断言、集成 `drain_sync` 同口径断言（15/15 通过）。
 - **存量旧格式主键发版提示**：`exp:{timestamp}` 旧行保留但不参与反熵摘要与新格式检索命中；项目处于 0.x，采用清库重建而非迁移脚本，升级前请先备份 `data/*.db`（决策见 `docs/adr/010-experience-anti-entropy.md`「存量行」，`docs/adr/011-lagged-catchup-and-digest-holes.md`「旧格式主键仍无法补齐」同载）。
 - **evals-ci 稳定 case Mock 覆盖率修复**（2026-11-21）：`MockLlmClient` 按 prompt 启发式输出 metis actionable/non-actionable、librarian 三段式 synthesis、scribe bun 更新；`eval-runner`/`schema.json` 新增 `not_keyword`/`not_regex` check_type（Rust `regex` 无 lookahead）；`scripts/evals-ci-run.sh` 稳定集识别扩展。`./scripts/evals-ci-run.sh` 默认稳定集 7/7 pass（artifact `docs/benchmarks/evals-ci/2026-11-21-bf056a9.json`）
+
+### Removed
+- **删除失效的 `links-weekly.yml`（2026-12-26）**：其调用的 `sisyphus-audit links` 已于 `32b6b88e` 随文档门禁删除，workflow 仅余漏删。
 
 ## [v0.4.2] - 2026-11-21
 

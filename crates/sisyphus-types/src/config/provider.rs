@@ -320,6 +320,7 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env_guard::lock_test_env;
 
     #[test]
     fn kind_round_trip_through_str() {
@@ -472,7 +473,8 @@ mod tests {
 
     #[test]
     fn resolve_header_value_env_and_literal() {
-        // SAFETY: 测试专用变量名，守卫保证恢复。
+        let _env_lock = lock_test_env();
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名为测试专用名。
         let _guard =
             unsafe { crate::env_guard::EnvVarGuard::set("SISYPHUS_TEST_HEADER_KEY", "hdr-secret") };
         let cfg = ProviderConfig {
@@ -539,9 +541,10 @@ mod tests {
 
     #[test]
     fn resolve_api_key_from_env() {
+        let _env_lock = lock_test_env();
         // 用守卫而非裸 set_var：断言失败时变量会被自动恢复，
         // 不会永久残留给同二进制的其他测试。
-        // SAFETY: 单线程测试，变量名带 SISYPHUS_TEST_ 前缀。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名带 SISYPHUS_TEST_ 前缀。
         let _guard =
             unsafe { crate::env_guard::EnvVarGuard::set("SISYPHUS_TEST_KEY", "from-env-12345") };
         let cfg = ProviderConfig {

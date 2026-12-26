@@ -854,12 +854,13 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::env_guard::lock_test_env;
     use std::fs;
     use tempfile::tempdir;
 
-    /// 串行化修改 SISYPHUS_*_ANOMALY_DETECTOR_* 环境变量的测试。
-    /// 同进程并行测试间共享 env，必须互斥避免 race。
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // 同二进制内所有读写环境变量的测试共用 `lock_test_env()`：
+    // 并行 libtest 下同一进程的 env 是共享状态，未持锁的断言会读到
+    // 其他测试写入的覆盖值；且锁中毒后助手会自动恢复，不级联 panic。
     #[test]
     fn test_critique_timeout_validation_bounds() {
         let mut c = CognitiveLoopConfig {
@@ -874,7 +875,10 @@ mod tests {
     }
 
     #[tokio::test]
+    // 测试内串行化环境变量读写；current_thread 运行时下持有 std 锁不会死锁。
+    #[allow(clippy::await_holding_lock)]
     async fn test_config_watch_and_reload() {
+        let _env_lock = lock_test_env();
         let dir = tempdir().unwrap();
         let config_path = dir.path().join("config.toml");
 
@@ -918,7 +922,8 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_resolve_env_placeholders_str() {
-        // SAFETY: 单线程测试，变量名带 SISYPHUS_TEST_ 前缀。
+        let _env_lock = lock_test_env();
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名带 SISYPHUS_TEST_ 前缀。
         let _guard =
             unsafe { crate::env_guard::EnvVarGuard::set("SISYPHUS_TEST_VAR", "hello_world") };
         let input = "prefix_{env:SISYPHUS_TEST_VAR}_suffix";
@@ -928,7 +933,8 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_resolve_env_placeholders_with_default() {
-        // SAFETY: 单线程测试，变量名带 SISYPHUS_UNLIKELY_ 前缀。
+        let _env_lock = lock_test_env();
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名带 SISYPHUS_UNLIKELY_ 前缀。
         let _guard =
             unsafe { crate::env_guard::EnvVarGuard::set("SISYPHUS_UNLIKELY_VAR_XYZ", "set_value") };
         let result = resolve_env_placeholders_str("{env:SISYPHUS_UNLIKELY_VAR_XYZ|fallback}");
@@ -956,11 +962,12 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_cache_batch_and_flush() {
+        let _env_lock = lock_test_env();
         static PAIRS: [(&str, &str); 2] = [
             ("SISYPHUS_CACHE_BATCH_SIZE", "250"),
             ("SISYPHUS_CACHE_FLUSH_INTERVAL_MS", "500"),
         ];
-        // SAFETY: 单线程测试，变量名均为配置覆盖专用。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名均为配置覆盖专用。
         let _guard = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
         let mut config = Config::default();
         config.apply_env_overrides();
@@ -970,14 +977,14 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_invalid_numeric_keeps_default_and_valid_overrides() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         // 坏值：解析失败应保持默认（100/100），不 panic。
         {
             static PAIRS: [(&str, &str); 2] = [
                 ("SISYPHUS_CACHE_BATCH_SIZE", "abc"),
                 ("SISYPHUS_CACHE_FLUSH_INTERVAL_MS", "not-a-number"),
             ];
-            // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+            // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
             let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
             let mut config = Config::default();
             config.apply_env_overrides();
@@ -990,7 +997,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
                 ("SISYPHUS_CACHE_BATCH_SIZE", "250"),
                 ("SISYPHUS_CACHE_FLUSH_INTERVAL_MS", "500"),
             ];
-            // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+            // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
             let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
             let mut config = Config::default();
             config.apply_env_overrides();
@@ -1011,8 +1018,8 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
             ("SISYPHUS_TEAM_VERIFY_FIX_ROUNDS", "0"),
             ("SISYPHUS_TEAM_LLM_REMEDIATION_ROUNDS", "4"),
         ];
-        let _serial = ENV_LOCK.lock().unwrap();
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        let _serial = lock_test_env();
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
         let mut config = Config::default();
         config.apply_env_overrides();
@@ -1048,6 +1055,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_llm_timeouts_and_jwt() {
+        let _env_lock = lock_test_env();
         static PAIRS: [(&str, &str); 6] = [
             ("SISYPHUS_LLM_FAST_FAIL_COOLING_SECS", "60"),
             ("SISYPHUS_LLM_REQUEST_TIMEOUT_SECS", "10"),
@@ -1056,7 +1064,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
             ("SISYPHUS_JWT_ACCESS_TTL_SECS", "1800"),
             ("SISYPHUS_JWT_ISSUER", "test-issuer"),
         ];
-        // SAFETY: 单线程测试，变量名均为配置覆盖专用。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名均为配置覆盖专用。
         let _guard = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
         let mut config = Config::default();
         config.apply_env_overrides();
@@ -1070,8 +1078,9 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_sse_replay_capacity_default_and_env_override() {
+        let _env_lock = lock_test_env();
         static PAIRS: [(&str, &str); 1] = [("SISYPHUS_SSE_REPLAY_CAPACITY", "1024")];
-        // SAFETY: 单线程测试，变量名为配置覆盖专用。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名为配置覆盖专用。
         let _guard = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
         let mut config = Config::default();
         assert_eq!(config.sse_replay_capacity, 256, "默认重放窗口 256");
@@ -1081,6 +1090,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_embedding_allow_dummy() {
+        let _env_lock = lock_test_env();
         // 先确保变量**不存在**，再验证默认值。必须用 unset 而非 set：
         // 本用例的第一个断言就是「未设置时应为 false」，预设成 "true"
         // 会让该断言必然失败。
@@ -1091,7 +1101,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
         // 注意守卫只恢复**它自己创建那一刻**的 previous 值，它管不到
         // 创建之后别人对同名变量的改动。所以下面两处显式设置也各自
         // 用独立守卫，而不是靠这一枚「兜住全部」。
-        // SAFETY: 单线程测试，变量名为配置覆盖专用。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试；变量名为配置覆盖专用。
         let _env =
             unsafe { crate::env_guard::EnvVarGuard::unset("SISYPHUS_LLM_EMBEDDING_ALLOW_DUMMY") };
         // 默认值应为 false
@@ -1131,7 +1141,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_anomaly_detector() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         static PAIRS: [(&str, &str); 4] = [
             (
                 "SISYPHUS_COGNITIVE_LOOP_ANOMALY_DETECTOR_FUEL_THRESHOLD",
@@ -1150,7 +1160,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
                 "50",
             ),
         ];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
 
         let mut config = Config::default();
@@ -1164,7 +1174,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
 
     #[test]
     fn test_apply_env_overrides_anomaly_detector_missing_keeps_defaults() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         // 未设置环境变量时应保持 Default 值。用守卫而非裸 remove_var：
         // 后者会永久删掉开发者本机可能已设的同名变量，且不可恢复。
         const KEYS: [&str; 4] = [
@@ -1173,7 +1183,7 @@ sandbox = { max_memory_pages = 10, default_fuel = 1000000, wasm_tools_dir = "too
             "SISYPHUS_COGNITIVE_LOOP_ANOMALY_DETECTOR_ERROR_RATE_THRESHOLD",
             "SISYPHUS_COGNITIVE_LOOP_ANOMALY_DETECTOR_HISTORY_WINDOW",
         ];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _envs = KEYS
             .iter()
             // SAFETY: 同上。
@@ -1237,14 +1247,14 @@ deviation_weight = 0.2
     /// 环境变量能覆盖联邦聚合的全部四个字段。
     #[test]
     fn test_apply_env_overrides_cluster_federated() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         static PAIRS: [(&str, &str); 4] = [
             ("SISYPHUS_CLUSTER_FEDERATED_ENABLED", "true"),
             ("SISYPHUS_CLUSTER_FEDERATED_MIN_QUALITY_SCORE", "0.55"),
             ("SISYPHUS_CLUSTER_FEDERATED_SUCCESS_WEIGHT", "0.9"),
             ("SISYPHUS_CLUSTER_FEDERATED_DEVIATION_WEIGHT", "0.1"),
         ];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
 
         let mut config = Config::default();
@@ -1259,9 +1269,9 @@ deviation_weight = 0.2
     /// 策略权重同步周期：env 覆盖 + 默认值。
     #[test]
     fn test_apply_env_overrides_cluster_strategy_sync_interval_secs() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         static PAIRS: [(&str, &str); 1] = [("SISYPHUS_CLUSTER_STRATEGY_SYNC_INTERVAL_SECS", "25")];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
 
         let mut config = Config::default();
@@ -1272,12 +1282,12 @@ deviation_weight = 0.2
     /// 执行路径消费集群权重：env 覆盖 + 默认关闭。
     #[test]
     fn test_apply_env_overrides_cluster_strategy_selection() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         static PAIRS: [(&str, &str); 2] = [
             ("SISYPHUS_CLUSTER_STRATEGY_SELECTION_ENABLED", "true"),
             ("SISYPHUS_CLUSTER_STRATEGY_SELECTION_MIN_USES", "9"),
         ];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = unsafe { crate::env_guard::env_var_guards(&PAIRS) };
 
         let mut config = Config::default();
@@ -1311,9 +1321,9 @@ deviation_weight = 0.2
     /// 策略权重同步周期默认值（60），且 0 表示「只收不发」是合法的。
     #[test]
     fn test_cluster_strategy_sync_interval_default_and_zero_allowed() {
-        let _guard = ENV_LOCK.lock().unwrap();
+        let _guard = lock_test_env();
         const KEYS: [&str; 1] = ["SISYPHUS_CLUSTER_STRATEGY_SYNC_INTERVAL_SECS"];
-        // SAFETY: ENV_LOCK 已串行化同二进制的环境变量测试。
+        // SAFETY: lock_test_env() 已串行化同二进制的环境变量测试。
         let _env = KEYS
             .iter()
             .map(|k| unsafe { crate::env_guard::EnvVarGuard::unset(k) })

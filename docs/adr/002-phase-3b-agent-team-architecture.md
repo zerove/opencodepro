@@ -1,6 +1,6 @@
 # ADR-002: Phase 3b Multi-Agent Team Architecture
 
-- **Status**: Proposed
+- **Status**: Implemented（2026-12-26 状态同步：AgentRegistry / TeamOrchestrator / gRPC ListAgents 已落地）
 - **Date**: 2026-06-25
 - **Driver**: Sisyphus Phase 3b (代理-模型映射 / 团队模式 / 结果聚合)
 

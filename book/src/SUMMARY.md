@@ -7,6 +7,7 @@
   - [DAG 执行](./dag-execution.md)
   - [认知循环](./cognitive-loop.md)
   - [SOP 编排](./sop-orchestration.md)
+  - [团队协作与调度](./team-architecture.md)
 - [Crate 参考](./crates.md)
   - [sisyphus-types](./crates/types.md)
   - [sisyphus-metrics](./crates/metrics.md)

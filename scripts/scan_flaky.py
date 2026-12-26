@@ -20,7 +20,7 @@
     python3 scripts/scan_flaky.py --suite sandboxd-integration # sandboxd 集成测试
 
 为什么单独有 bridge 集成套件：`SLOW_CRATES` 排除了 sisyphus-bridge 的 **lib**
-测试（依赖 sandboxd 二进制），但 `--no-default-features` 的 8 个集成测试
+测试（依赖 sandboxd 二进制），但 `--no-default-features` 的 19 个集成测试
 文件是 CI 的正式覆盖项。2026-12 的一次真实失败（cluster_integration 的
 meta 目录跨用例污染）正是单次 CI 才暴露、旧扫描从未覆盖的盲区。
 
@@ -69,7 +69,8 @@ SLOW_CRATES = {
 }
 
 # bridge 的 `--no-default-features` 集成测试（与 ci.yml 的
-# "Bridge Integration Tests (no sandbox)" job 保持同一清单）。
+# "Bridge Integration Tests (no sandbox)" job 保持同一清单，共 19 个文件；
+# skill_market_rest_test 需要默认 features，由 bridge-test-full job 覆盖）。
 # 单独成 suite 而不是塞进 workspace_lib_binaries()：
 #   - bridge 的 lib 测试依赖 sandboxd 守护进程，必须留在 SLOW_CRATES；
 #   - 这些是 **test target**（tests/*.rs），不是 lib 测试二进制，
@@ -80,9 +81,20 @@ BRIDGE_INTEGRATION_TESTS = [
     "cluster_integration",
     "chaos_extended",
     "chaos_partition_convergence",
+    "chaos_one_sided_reverse_pull",
     "webui_contract",
     "cognitive_trace_rest_test",
     "hook_overhead",
+    "anomaly_report_rest_test",
+    "anti_entropy_partition_convergence",
+    "auth_validate_rest_test",
+    "cluster_status_rest_test",
+    "execution_event_sse_live",
+    "fuzz_payloads",
+    "openapi_live_contract",
+    "sse_live_contract",
+    "strategy_weights_rest_test",
+    "topology_rest_test",
 ]
 
 # sandboxd 的集成测试：真实 spawn daemon 二进制 + wasmtime 执行 guest。
@@ -292,7 +304,7 @@ def _integration_binaries(
 
 
 def bridge_integration_binaries():
-    """bridge 的 8 个 `--no-default-features` 集成测试二进制。"""
+    """bridge 的 19 个 `--no-default-features` 集成测试二进制。"""
     return _integration_binaries(
         "sisyphus-bridge", BRIDGE_INTEGRATION_TESTS, ("--no-default-features",)
     )
@@ -349,7 +361,7 @@ def main() -> int:
         choices=["lib", "bridge-integration", "sandboxd-integration", "sisyphus-tests"],
         default="lib",
         help="lib=各 crate 的 lib 测试二进制（默认）；"
-             "bridge-integration=bridge 的 8 个 --no-default-features 集成测试；"
+             "bridge-integration=bridge 的 19 个 --no-default-features 集成测试；"
              "sandboxd-integration=sandboxd 的 daemon 集成测试（串行复跑）；"
              "sisyphus-tests=sisyphus-tests 的重型跨 crate 集成测试",
     )

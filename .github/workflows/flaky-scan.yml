@@ -126,7 +126,7 @@ jobs:
   # 每次 push 只跑一遍。2026-12-04 的真实失败（cluster_integration 的
   # MetaLearner 落盘目录被其他用例污染）正是这种单次运行撞见的——
   # 而本 workflow 当时完全不覆盖 bridge，事后无法用重复采样判断它是
-  # 竞态还是确定性缺陷。这里固定与 ci.yml 相同的 8 个测试文件。
+  # 竞态还是确定性缺陷。这里固定与 ci.yml 相同的 19 个测试文件。
   bridge-integration-scan:
     timeout-minutes: 45
     name: Bridge integration flaky scan

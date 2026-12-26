@@ -113,7 +113,8 @@ case "$MODE" in
       echo "CLI_BIN=$CLI_BIN N=$N"
     fi
     if [ ! -x "$CLI_BIN" ]; then
-      echo "[WARN] CLI_BIN not executable: $CLI_BIN" >&2
+      echo "[ERROR] CLI_BIN not executable: $CLI_BIN" >&2
+      exit 1
     fi
     mkdir -p /tmp/opencode/bench-sn
     CLI_BUILD="$(build_kind "$CLI_BIN")"
@@ -175,8 +176,10 @@ PY
     HTTP="${HTTP:-http://127.0.0.1:15291}"
     GRPC="${GRPC:-http://127.0.0.1:15261}"
     if [ ! -x "$BRIDGE_BIN" ]; then
-      echo "[WARN] BRIDGE_BIN not executable: $BRIDGE_BIN" >&2
+      echo "[ERROR] BRIDGE_BIN not executable: $BRIDGE_BIN" >&2
+      exit 1
     fi
+    mkdir -p "$(dirname "$CFG")"
     cat > "$CFG" <<TOML
 bridge_address = "$GRPC"
 http_address = "$HTTP"
@@ -210,8 +213,11 @@ TOML
       kill "$BPID" 2>/dev/null || true
       wait "$BPID" 2>/dev/null || true
       sleep 0.2
-      pkill -f "$BRIDGE_BIN" 2>/dev/null || true
     done
+    if [ ! -s /tmp/sn-ready.txt ]; then
+      echo "[ERROR] bridge 未能在超时内就绪，未采到任何样本" >&2
+      exit 1
+    fi
     if [ "$JSON_OUT" = true ]; then
       BRIDGE_BUILD="$(build_kind "$BRIDGE_BIN")"
       readyj=$(cat /tmp/sn-ready.txt | stats_json)

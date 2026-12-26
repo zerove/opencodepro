@@ -8,7 +8,7 @@
 
 ```
 sisyphus/
-├── crates/           # 25 个 Rust crate
+├── crates/           # 26 个 Rust crate
 │   ├── sisyphus-core/        # DAG 执行、认知循环、SOP 编排
 │   ├── sisyphus-cli/         # TUI 客户端 (ratatui + crossterm)
 │   ├── sisyphus-bridge/      # gRPC + REST 桥接服务 (tonic + axum)

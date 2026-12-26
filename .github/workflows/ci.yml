@@ -419,17 +419,39 @@ jobs:
     name: Bridge Integration Tests (no sandbox)
     runs-on: ubuntu-latest
     needs: lint-light
-    timeout-minutes: 15
+    # 覆盖全部 no-sandbox 集成测试文件（19 个）；skill_market_rest_test 需要
+    # 默认 features（sandbox），由 bridge-test-full job 单独覆盖。新增测试文件
+    # 必须同时进本清单与 scripts/scan_flaky.py 的 BRIDGE_INTEGRATION_TESTS。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-protoc
-      # 8 个 bridge 集成测试文件合并为单个 step（shell loop），减少 CI 中
+      # 19 个 bridge 集成测试文件合并为单个 step（shell loop），减少 CI 中
       # 「一次 cargo test 启动」的开销与失败归因噪音；测试本身不改动。
       - run: |
           set -euo pipefail
-          for t in bridge_integration_test anti_entropy_integration cluster_integration chaos_extended chaos_partition_convergence webui_contract cognitive_trace_rest_test hook_overhead; do
+          for t in \
+            bridge_integration_test \
+            anti_entropy_integration \
+            cluster_integration \
+            chaos_extended \
+            chaos_partition_convergence \
+            chaos_one_sided_reverse_pull \
+            webui_contract \
+            cognitive_trace_rest_test \
+            hook_overhead \
+            anomaly_report_rest_test \
+            anti_entropy_partition_convergence \
+            auth_validate_rest_test \
+            cluster_status_rest_test \
+            execution_event_sse_live \
+            fuzz_payloads \
+            openapi_live_contract \
+            sse_live_contract \
+            strategy_weights_rest_test \
+            topology_rest_test; do
             echo "::group::cargo test -p sisyphus-bridge --no-default-features --test ${t}"
             cargo test -p sisyphus-bridge --no-default-features --test "${t}"
             echo "::endgroup::"
@@ -448,6 +470,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-protoc
       - run: CARGO_BUILD_JOBS=1 make smoke-bridge-record
+
+  # ── Cognitive smoke regression (mock LLM, deterministic) ─────────
+  # 守护 logical_predict_node / embed 不重复、prepare 日志存在等回归信号；
+  # 只作 mock 调用次数与回退信号证据，不宣称生产性能。
+  cognitive-smoke-regression:
+    timeout-minutes: 25
+    name: Cognitive Smoke Regression
+    runs-on: ubuntu-latest
+    needs: lint-light
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/setup-protoc
+      - run: CARGO_BUILD_JOBS=1 make smoke-cognitive-regression
 
   # ── Tests: lightweight crates (full: lib + bin + doctests) ─────────
   test-light:
@@ -499,9 +536,13 @@ jobs:
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@v2
       - uses: ./.github/actions/setup-protoc
-      - run: cargo test -p sisyphus-sandbox --lib
+      # 同时跑 tests/wasm_test.rs（真实 wasmtime 执行/燃料/故障分类契约）；
+      # 之前只跑 --lib，集成文件从未在 CI 执行。
+      - run: cargo test -p sisyphus-sandbox
 
   # ── Integration tests (wasmtime, isolated) ──────────────────────────
+  # PR CI 仅跑 --lib；完整跨 crate 集成测试（tests/ 下 11 个文件）因 wasmtime
+  # 重型依赖与耗时只在 nightly.yml 的 integration-tests job 全量运行。
   test-integration:
     timeout-minutes: 40
     name: Test Integration

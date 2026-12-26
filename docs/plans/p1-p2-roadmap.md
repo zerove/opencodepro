@@ -3,6 +3,8 @@
 > 日期：2026-11-10  
 > 输入：`docs/comparison/opencode-jcode-sisyphus-comparison-2026-11.md`（对标分析）、S1–S4 单机交付基线。  
 > 原则：**引擎优先**；产品化能力必须复用 SOP/DAG/bridge/观测等既有底座；不阻塞于专用 runner（ADR-019 控制面生产准入为外部后置，`cluster.control_plane.enabled=false`）。
+>
+> **状态注记（2026-12-26）**：ADR-019/020 已于 2026-12-16 标 Superseded（减法删除分布式控制面，`LocalConsensus` 替代）；文中 P2-D 与边界条款提及的 ADR-019/020 仅作历史上下文，不再是活跃交付项。
 
 ## 1. 目标与边界
 

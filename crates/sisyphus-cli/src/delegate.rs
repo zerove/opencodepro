@@ -295,8 +295,14 @@ pub async fn run_team_with_config(
                 "--resume 需要检查点路径：请同时指定 --checkpoint <path> 或设置 SISYPHUS_TEAM_CHECKPOINT_OUT"
             )
         })?;
-        let ckpt = crate::tools::team::TeamCheckpoint::load_from_file(&path)
-            .map_err(|e| anyhow::anyhow!("加载团队检查点失败 ({}): {}", path.display(), e))?;
+        let path_for_load = path.clone();
+        // usage-scope: no-llm:checkpoint load is blocking file IO, no LLM usage
+        let ckpt = tokio::task::spawn_blocking(move || {
+            crate::tools::team::TeamCheckpoint::load_from_file(&path_for_load)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("加载团队检查点任务失败: {e}"))?
+        .map_err(|e| anyhow::anyhow!("加载团队检查点失败 ({}): {}", path.display(), e))?;
         println!(
             "🔁 从检查点恢复: {}（已完成 {} 个任务，剩余 {} 个）",
             path.display(),
@@ -464,7 +470,13 @@ pub async fn run_team_with_config(
         };
         let ckpt =
             crate::tools::team::TeamCheckpoint::from_report(plan.clone(), final_context, &report);
-        if let Err(e) = ckpt.save_to_file(path) {
+        let path_for_save = path.to_path_buf();
+        // usage-scope: no-llm:checkpoint save is blocking file IO, no LLM usage
+        let save_res = tokio::task::spawn_blocking(move || ckpt.save_to_file(&path_for_save))
+            .await
+            .map_err(|e| anyhow::anyhow!("保存团队检查点任务失败: {e}"))
+            .and_then(|r| r.map_err(|e| anyhow::anyhow!("{e}")));
+        if let Err(e) = save_res {
             println!("⚠️  保存团队检查点失败 ({}): {}", path.display(), e);
         } else {
             println!("💾 团队检查点已保存(最终): {}", path.display());
@@ -519,10 +531,16 @@ pub async fn run_team_with_config(
         if let Some(cmd) = &fix_cmd {
             println!("\n--- verify-fix 修复尝试 (第 {} 轮) ---", round);
             println!("执行修复命令: {}", cmd);
-            let fix_status = std::process::Command::new("sh").arg("-lc").arg(cmd).status();
+            let cmd_owned = cmd.clone();
+            // usage-scope: no-llm:verify-fix shell command is blocking process exec, no LLM usage
+            let fix_status = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("sh").arg("-lc").arg(&cmd_owned).status()
+            })
+            .await;
             match fix_status {
-                Ok(st) => println!("修复命令退出码: {:?}", st.code()),
-                Err(e) => println!("修复命令执行失败: {e}"),
+                Ok(Ok(st)) => println!("修复命令退出码: {:?}", st.code()),
+                Ok(Err(e)) => println!("修复命令执行失败: {e}"),
+                Err(e) => println!("修复命令任务失败: {e}"),
             }
             did_action = true;
             let verify_paths_fix = collect_verify_paths(&team_context, &report);

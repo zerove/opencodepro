@@ -49,6 +49,8 @@ IO 错误，路径/errno 缺失导致 CI 误诊。
 `make audit-todo-semantic`，CI `Audit sources`，含 3 正例 + 5 反例自检）、
 known-issue 记录。
 
+**实现迁移注记（2026-12-26）**：上述门禁已迁入原生 `sisyphus-audit`（`todo` / `todo-semantic` / `llm-spawns` / `workflows` / `ignored` 等），原 `scripts/audit_*.py` 已删除；`audit_doc_counts.py` 的文档计数门禁在 2026-12 减法首批中删除，计数约定改由 `AGENTS.md` 约定表与评审执行。下文提到的历史脚本名保留为当时的决策记录。
+
 **语义层的边界（写清楚，避免自我加冕）**：脚本只判**客观可判**的退化形态，
 「测试断言内容 ↔ 勾选语义是否真的对得上」仍是人工抽样——ADR 已否决全自动
 LLM 裁决（裁决本身不可审计），因此脚本不假装覆盖那部分。落地时它真的抓到了

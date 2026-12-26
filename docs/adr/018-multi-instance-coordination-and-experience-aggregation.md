@@ -1,6 +1,6 @@
 # ADR-018: 多实例协调与共识、经验聚合范围（v0.4.x 收口）
 
-**Status**: Proposed（2026-11-08，范围收敛；待按子阶段实施）  
+**Status**: Accepted（2026-11-08 范围收敛；2026-12-26 状态同步：v0.4.x 收口已按本 ADR 执行，6.5 控制面 ADR-019/020 已 Superseded）  
 **Deciders**: core team  
 **Related**: ADR-009（分布式 v2 / 集群事件总线）、ADR-010（反熵）、ADR-011（Lagged 补齐）、ADR-015（反向反熵拉取）、ADR-016（联邦经验聚合 Phase A）、ADR-017（策略权重同步 Phase B–G）
 

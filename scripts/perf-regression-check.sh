@@ -92,8 +92,10 @@ if mode == "cli":
             "sisyphus exec echo ok": ("cli_exec_p50_s", 0.05),
             "sisyphus --data-dir /tmp/opencode/bench-sn session list": ("cli_session_list_p50_s", 0.05),
         }
-        for prefix, (thr_key, limit) in limits.items():
+        for prefix, (thr_key, default_limit) in limits.items():
             if cmd == prefix:
+                # 阈值以基线 JSON 为唯一来源；脚本内默认值仅在基线缺该键时兜底。
+                limit = float(thresholds.get(thr_key, default_limit))
                 exceeded, rec = check(thr_key, p50, limit)
                 if p95 > limit * 2:
                     exceeded, rec = True, {
@@ -136,7 +138,6 @@ print(json.dumps(result, indent=2) if os.environ.get("JSON_OUT") else "")
 
 sys.exit(1 if failed else 0)
 PY
-rc=$?
 
 if [ $rc -ne 0 ]; then
   echo "PERF REGRESSION DETECTED（超基线阈值）" >&2

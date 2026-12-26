@@ -6,7 +6,8 @@
 #   cargo deny check advisories   # 仅 advisory
 #   cargo deny check licenses     # 仅 license
 #
-# 状态：2026-09-04 审计
+# 状态：2026-12-26 复核（`cargo deny check` 全绿）；每条豁免登记来源/实际影响/修复阻塞/跟踪，
+# 随依赖升级（ratatui / sqlx / imbl / reqwest 等）或至少每季度复跑 `cargo deny check advisories` 复核，能移出即移出。
 
 [graph]
 all-features = false
@@ -16,6 +17,10 @@ no-default-features = false
 feature-depth = 1
 
 [advisories]
+# 豁免复核约定（2026-12-26）：
+# - 每条 ignore 必须有来源、实际影响、修复阻塞与跟踪项；
+# - 依赖升级 PR 需重跑 `cargo deny check advisories` 并尝试移除已解决豁免；
+# - 每季度巡检一次，逾期豁免需在 PR 说明理由或安排升级。
 # ── 已解决（移出 ignore，需保持依赖更新）────────────────────────────────
 # RUSTSEC-2026-0269 (wasmtime 47.0.3) → 47.0.4 修复（cargo update -p wasmtime）
 # RUSTSEC-2026-0258 (h2 0.4.15) → 0.4.16 修复（cargo update -p h2@0.4.15）
@@ -149,18 +154,13 @@ skip = [
     { name = "bit-set", version = "0.8" },
     { name = "bit-vec", version = "0.6" },
     { name = "bit-vec", version = "0.8" },
-    # nom: 7.x 与 8.x 经不同解析依赖引入
-    { name = "nom", version = "7" },
-    { name = "nom", version = "8" },
     # prost-types: 0.13 与 0.14 经不同 tonic/prost 代际引入
     { name = "prost-types", version = "0.13" },
     { name = "prost-types", version = "0.14" },
     # quick-error: 1.x 与 2.x 经不同旧依赖引入
     { name = "quick-error", version = "1" },
     { name = "quick-error", version = "2" },
-    # rand / rand_xoshiro: 0.9 与 0.10（主线已升 0.10）经不同依赖代际引入
-    { name = "rand", version = "0.9" },
-    { name = "rand", version = "0.10" },
+    # rand_xoshiro: 0.6 与 0.7 经不同依赖代际引入（nom/rand 当前在默认图内无重复版本，不再登记）
     { name = "rand_xoshiro", version = "0.6" },
     { name = "rand_xoshiro", version = "0.7" },
 ]
