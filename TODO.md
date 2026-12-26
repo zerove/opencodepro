@@ -186,17 +186,17 @@
     - 4 个新边界测试（test 22 全绿）
 
 ### 阶段 5: 认知能力深化 (单机优先)
-- [ ] **多智能体协作**: 增强 Agent 间委托协议 (2026-08-11)
-    - [ ] `DelegationPolicy` (retries / timeout_ms / fallback_agents)，经任务 `args["_delegation"]` 约定生效
-    - [ ] 调度器实现委托循环: 重试 → 超时 → 回退代理顺序接管；回退代理预验证 (注册 + 工具前缀匹配)
-    - [ ] 成功结果注入 `_delegated_agent` 标注实际执行代理（可观测性）
-    - [ ] 6 个新测试 (94 lib 测试全绿, clippy 干净)
-- [ ] **可解释性**: 认知循环决策可视化 (2026-08-11)
-    - [ ] 数据侧: `CognitiveTraceBuffer` 环形缓冲 (容量 200)，`CognitiveStep`/`MicroReflection` 双路径捕获，`ExecutionManager::recent_cognitive_trace` 查询接口
-    - [ ] REST 接口: `GET /api/cognitive/trace?limit=N` (默认 100, 上限 200) 暴露最近决策链
-    - [ ] TUI 面板: `:cogtrace` 命令打开决策链视图，表格渲染 (时间/SOP/事件/摘要)，偏差与拒绝着色，Enter 查看预测↔实际与理由/指标，`r` 刷新
-    - [ ] 持久化: 决策写入 SQL (`cognitive_traces` 表)，跨会话留存；`GET /api/cognitive/trace/history?sop_id=&limit=` 历史检索 (上限 1000)；TUI `h` 切换热缓冲 ⇄ SQL 历史 (历史行显示本地时钟时间)；重启恢复集成测试验证 (2026-08-11)
-    - [ ] 健康摘要: `GET /api/cognitive/summary?sop_id=&limit=` 跨会话聚合 (决策分布/偏差/置信度/稳定性/信息增益均值、token 成本、时间窗口)；TUI `:cogsum` 面板含决策分布条形图与健康判定 (STABLE/CAUTION/DRIFTING)；mem 2 测试 + bridge 2 测试 + 契约测试 (2026-08-11)
+- [x] **多智能体协作**: 增强 Agent 间委托协议 (2026-08-11) （证据：`crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_delegation_fallback_agent_takes_over`）
+    - [x] `DelegationPolicy` (retries / timeout_ms / fallback_agents)，经任务 `args["_delegation"]` 约定生效 （证据：`crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_delegation_retry_succeeds_on_second_attempt`）
+    - [x] 调度器实现委托循环: 重试 → 超时 → 回退代理顺序接管；回退代理预验证 (注册 + 工具前缀匹配) （证据：`crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_delegation_fallback_agent_takes_over`）
+    - [x] 成功结果注入 `_delegated_agent` 标注实际执行代理（可观测性） （证据：`crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_delegation_fallback_agent_takes_over`）
+    - [x] 6 个新测试 (94 lib 测试全绿, clippy 干净) （证据：`crates/sisyphus-tools-agent/src/team/orchestrator_tests.rs::test_delegation_exhausts_retries_without_fallback`）
+- [x] **可解释性**: 认知循环决策可视化 (2026-08-11) （证据：`crates/sisyphus-bridge/tests/cognitive_trace_rest_test.rs::test_cognitive_trace_returns_recorded_events`）
+    - [x] 数据侧: `CognitiveTraceBuffer` 环形缓冲 (容量 200)，`CognitiveStep`/`MicroReflection` 双路径捕获，`ExecutionManager::recent_cognitive_trace` 查询接口 （证据：`crates/sisyphus-bridge/tests/cognitive_trace_rest_test.rs::test_cognitive_trace_returns_recorded_events`）
+    - [x] REST 接口: `GET /api/cognitive/trace?limit=N` (默认 100, 上限 200) 暴露最近决策链 （证据：`crates/sisyphus-bridge/tests/cognitive_trace_rest_test.rs::test_cognitive_trace_returns_recorded_events`）
+    - [x] TUI 面板: `:cogtrace` 命令打开决策链视图，表格渲染 (时间/SOP/事件/摘要)，偏差与拒绝着色，Enter 查看预测↔实际与理由/指标，`r` 刷新 （证据：`crates/sisyphus-cli/src/tui/mod_tests.rs::test_cognitive_trace_row_deserialize_from_rest_contract`）
+    - [x] 持久化: 决策写入 SQL (`cognitive_traces` 表)，跨会话留存；`GET /api/cognitive/trace/history?sop_id=&limit=` 历史检索 (上限 1000)；TUI `h` 切换热缓冲 ⇄ SQL 历史 (历史行显示本地时钟时间)；重启恢复集成测试验证 (2026-08-11) （证据：`crates/sisyphus-bridge/tests/cognitive_trace_rest_test.rs::test_cognitive_trace_history_returns_persisted`）
+    - [x] 健康摘要: `GET /api/cognitive/summary?sop_id=&limit=` 跨会话聚合 (决策分布/偏差/置信度/稳定性/信息增益均值、token 成本、时间窗口)；TUI `:cogsum` 面板含决策分布条形图与健康判定 (STABLE/CAUTION/DRIFTING)；mem 2 测试 + bridge 2 测试 + 契约测试 (2026-08-11) （证据：`crates/sisyphus-bridge/tests/cognitive_trace_rest_test.rs::test_cognitive_trace_summary_endpoint`）
 
 ### 阶段 6: 分布式支持 (延后, 待单机全功能稳定后再启动)
 - [x] **联邦学习**: 跨实例经验共享（ADR-016/017/018，peer/ExperienceSync/反熵/策略权重/可观测已落地；默认不新建独立聚合进程）。证据：`crates/sisyphus-bridge/tests/cluster_status_rest_test.rs::cluster_status_endpoint_reports_single_node_view` `make audit`
