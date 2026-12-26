@@ -307,6 +307,12 @@
 - 7.3: ✅ 基准基线刷新（2026-11-08）/ ✅ DAG 渲染性能优化（2026-12-10）/ ✅ TUI/CLI 冷启动 profile（2026-11-08）
 - 7.5: mdbook 缓存 / 部署脚本（systemd / Docker compose / k8s）
 
+**2026-12-26 稳定性收口（本地已验证，已提交 296060bc）**:
+- P0：`sisyphus-types` env 测试竞态修复（共享 `lock_test_env()` + 毒化恢复）；删除失效 `.github/workflows/links-weekly.yml`；CI run `51873538337`（6e6e0b3a）确认 success。
+- P1：CI 测试盲区补齐（bridge no-sandbox 集成测试 19 文件纳入 CI/flaky-scan，`test-sandbox` 覆盖 `wasm_test.rs`，`ci-parity` 含 audit）；性能门禁修正（`perf-regression-check.sh` 读基线阈值并修复 rc 覆盖 bug，`single-node-bench-sample.sh` 去 pkill/fail-fast，nightly http-client-bench cache + bridge perf-regression）；deny.toml 复核（`cargo deny check` 全绿，清理 stale skip）；文档/ADR/路线图/CHANGELOG 对齐。
+- P2：`smoke-cognitive-regression` 接入 CI 并本地 PASS（mock 调用数/回退信号守护，非生产性能证据）；async 阻塞点修复（developer step IO/验证命令/repair、delegate checkpoint+verify-fix shell、test_gen async read）；P2-9 真实 workload 基线仍 BLOCKED（缺凭据）；`developer.rs` checkpoint save/load/clear 仍为低频同步 fs 小尾巴。
+- 待续：`TODO.md` 历史未勾选项逐条核对（需证据映射）、真实 workload 基线、ADR-022 后续决策项收敛。
+
 **后续 1-2 周路线（基于当前实际状态）**:
 1. **Otel 端点配置化扫尾 (P2)**: 确认 bridge / 各工具子 crate 都读同一 config、不重复。
 2. ✅ **mutation testing 试点 (P2)** (2026-09-02): 完成。cargo-mutants 27.1.0 在 sisyphus-types 跑 10 分钟
