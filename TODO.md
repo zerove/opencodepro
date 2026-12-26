@@ -14,8 +14,8 @@
 > 目录下的文件以任意 fn 名全路径引用。
 
 ### 阶段 1: 基础设施维护与代码卫生 (Maintenance & Hygiene)
-- [ ] **清除重构残留**: 修复 `cargo check` 报告的所有未使用导入和变量 (2026-08, 已由 nightly clippy 全量验证)
-- [ ] **死代码清理**: 移除未使用的结构体、方法和常量 (2026-08, clippy 全量通过)
+- [x] **清除重构残留**: 修复 `cargo check` 报告的所有未使用导入和变量 (2026-08, 已由 nightly clippy 全量验证) （证据：`make ci-quick`）
+- [x] **死代码清理**: 移除未使用的结构体、方法和常量 (2026-08, clippy 全量通过) （证据：`make ci-quick`）
 - [ ] **错误处理审计**: 生产代码 `unwrap()`/`expect()` 审计完成 (2026-08-09, 残余均为 build.rs/测试基础设施/文档示例)
   - 修复 `integration_stress.rs` 的 expect → 错误传播
 - [x] **chrono → jiff 迁移**: RUSTSEC-2026-0543（chrono unmaintained）+ `cmd_time_convert` 需 `Local` 时区，迁移到 `jiff` 0.1（2026-11-18 完成，证据：`crates/sisyphus-types/src/time.rs::test_now_iso_is_valid_rfc3339_utc_with_millis`）
@@ -152,8 +152,8 @@
     - 注：这些断言都在真实双节点集群测试里，不是空跑
 - [ ] **GitHub Actions CI 全绿** (2026-08-09, 27/27 jobs; 修复 linker/clippy/protoc/组件缺失)
 - [ ] **WebUI 中文化**
-- [ ] **eval 评测套件** (57 例, schema 校验 + mock/真实双模式)
-- [ ] **性能基准基线** (`docs/benchmarks/v2-baseline-2026-08-09.md`)
+- [x] **eval 评测套件** (57 例, schema 校验 + mock/真实双模式) （证据：`scripts/evals-ci-run.sh`）
+- [x] **性能基准基线** (`docs/benchmarks/v2-baseline-2026-08-09.md`) （无测试：基线文档已存在 docs/benchmarks/v2-baseline-2026-08-09.md）
 
 ## 进行中 / 待办
 
